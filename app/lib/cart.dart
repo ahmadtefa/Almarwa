@@ -1,25 +1,27 @@
 import 'money.dart';
 
 class CartLine {
-  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0});
+  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false});
+  final bool isWeight;
   final int itemId;
   final String name;
   final int pricePiasters;
   int qty;
   int lineDiscountPiasters;
-  int get total => pricePiasters * qty - lineDiscountPiasters;
+  int get total => lineAmount(isWeight, pricePiasters, qty) - lineDiscountPiasters;
 }
 
 class Cart {
   final List<CartLine> lines = [];
   int discountPiasters = 0;
 
-  void add(int id, String name, int price) {
+  /// [qty] is pieces, or grams for weight items.
+  void add(int id, String name, int price, {bool isWeight = false, int qty = 1}) {
     final i = lines.indexWhere((l) => l.itemId == id);
     if (i >= 0) {
-      lines[i].qty++;
+      lines[i].qty += qty;
     } else {
-      lines.add(CartLine(itemId: id, name: name, pricePiasters: price));
+      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight));
     }
   }
 
@@ -47,5 +49,5 @@ class Cart {
         'cardPiasters': card,
       };
 
-  String describe() => lines.map((l) => '${l.name} × ${l.qty} = ${fmtMoney(l.total)}').join('\n');
+  String describe() => lines.map((l) => '${l.name} × ${fmtQty(l.isWeight, l.qty)} = ${fmtMoney(l.total)}').join('\n');
 }

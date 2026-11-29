@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../money.dart';
 import 'ui.dart';
 
 class StockScreen extends StatefulWidget {
@@ -23,9 +24,16 @@ class _StockScreenState extends State<StockScreen> {
 
   Future<void> _act(Map<String, dynamic> it, String kind) async {
     final title = {'receive': 'استلام بضاعة', 'count': 'جرد (الكمية الفعلية)', 'write-off': 'إعدام'}[kind]!;
-    final n = await ask(context, '$title - ${it['name']}', label: kind == 'count' ? 'الكمية المعدودة' : 'الكمية', number: true);
-    final v = int.tryParse(n ?? '');
-    if (v == null) { if (n != null && mounted) toast(context, 'الكمية غير صحيحة. اكتب عدد صحيح.', error: true); return; }
+    final n = await ask(context, '$title - ${it['name']}', label: (kind == 'count' ? 'الكمية المعدودة' : 'الكمية') + (it['unitType'] == 'WEIGHT' ? ' بالكيلو' : ''), number: it['unitType'] != 'WEIGHT');
+    final isW = it['unitType'] == 'WEIGHT';
+    int? v;
+    if (isW) {
+      final g = parseGrams(n ?? '');
+      v = g ?? (kind == 'count' && (n ?? '').trim() == '0' ? 0 : null);
+    } else {
+      v = int.tryParse(n ?? '');
+    }
+    if (v == null) { if (n != null && mounted) toast(context, isW ? 'الوزن غير صحيح. اكتب رقم بالكيلو مثل 12.5.' : 'الكمية غير صحيحة. اكتب عدد صحيح.', error: true); return; }
     final body = <String, dynamic>{'itemId': it['id']};
     if (kind == 'count') body['counted'] = v; else body['qty'] = v;
     if (kind == 'write-off') {
@@ -49,7 +57,7 @@ class _StockScreenState extends State<StockScreen> {
           for (final i in items)
             ListTile(
               title: Text(i['name']),
-              subtitle: Text('الرصيد ${i['stock']}${lowIds.contains(i['id']) ? ' - ناقص' : ''}'),
+              subtitle: Text('الرصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${lowIds.contains(i['id']) ? ' - ناقص' : ''}'),
               trailing: owner ? Wrap(spacing: 4, children: [
                 OutlinedButton(onPressed: () => _act(i as Map<String, dynamic>, 'receive'), child: const Text('استلام')),
                 OutlinedButton(onPressed: () => _act(i as Map<String, dynamic>, 'count'), child: const Text('جرد')),

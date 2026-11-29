@@ -27,13 +27,30 @@ class _CashierScreenState extends State<CashierScreen> {
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
   }
 
+  /// Adds an item; weight items ask for the weight in kg first.
+  Future<void> _addItem(Map<String, dynamic> i) async {
+    final isW = i['unitType'] == 'WEIGHT';
+    var qty = 1;
+    if (isW) {
+      final t = await ask(context, 'الوزن بالكيلو - ${i['name']}', label: 'مثال 0.250');
+      if (t == null) return;
+      final g = parseGrams(t);
+      if (g == null) {
+        if (mounted) toast(context, 'الوزن غير صحيح. اكتب رقم بالكيلو مثل 0.25 أو 1.5.', error: true);
+        return;
+      }
+      qty = g;
+    }
+    setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty));
+  }
+
   Future<void> _submit(String code) async {
     final q = code.trim();
     if (q.isEmpty) return;
     // barcode first (exact), then name search
     try {
       final i = await widget.api.get('/items/barcode/${Uri.encodeComponent(q)}');
-      setState(() => cart.add(i['id'], i['name'], i['pricePiasters']));
+      await _addItem(i);
       results = [];
     } on ApiError catch (e) {
       if (e.status != 404) {
@@ -74,7 +91,7 @@ class _CashierScreenState extends State<CashierScreen> {
               try {
                 await printReceipt(ReceiptData(
                   shopName: '${shop['shopName']}', footer: '${shop['receiptFooter']}', number: sale['number'], at: DateTime.now(),
-                  lines: [for (final l in cart.lines) ReceiptLine(l.name, l.qty, l.pricePiasters, l.total)],
+                  lines: [for (final l in cart.lines) ReceiptLine(l.name, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
                   subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
                   cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']));
               } catch (_) {
@@ -122,17 +139,17 @@ class _CashierScreenState extends State<CashierScreen> {
                   ? ListView(children: [
                       for (final i in results)
                         ListTile(title: Text(i['name']), subtitle: Text('رصيد ${i['stock']}'), trailing: Text(fmtMoney(i['pricePiasters'])),
-                            onTap: () => setState(() { cart.add(i['id'], i['name'], i['pricePiasters']); results = []; focus.requestFocus(); }))
+                            onTap: () async { await _addItem(i as Map<String, dynamic>); setState(() => results = []); focus.requestFocus(); })
                     ])
                   : ListView(children: [
                       for (final l in cart.lines)
                         ListTile(
                           title: Text(l.name),
-                          subtitle: Text('${fmtMoney(l.pricePiasters)} × ${l.qty}'),
+                          subtitle: Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? ' / كجم' : ''} × ${fmtQty(l.isWeight, l.qty)}'),
                           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                            IconButton(icon: const Icon(Icons.remove), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty - 1))),
-                            Text('${l.qty}'),
-                            IconButton(icon: const Icon(Icons.add), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty + 1))),
+                            IconButton(icon: const Icon(Icons.remove), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty - (l.isWeight ? 100 : 1)))),
+                            Text(fmtQty(l.isWeight, l.qty)),
+                            IconButton(icon: const Icon(Icons.add), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty + (l.isWeight ? 100 : 1)))),
                             SizedBox(width: 80, child: Text(fmtMoney(l.total), textAlign: TextAlign.end)),
                           ]),
                         )

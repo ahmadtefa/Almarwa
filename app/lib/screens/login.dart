@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -18,6 +19,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     url.text = widget.api.baseUrl;
+    // remember the server address per PC (cashier PCs point at the shop server)
+    SharedPreferences.getInstance().then((p) {
+      final saved = p.getString('serverUrl');
+      if (saved != null && mounted) setState(() => url.text = saved);
+    }).catchError((_) {});
   }
 
   Future<void> _login() async {
@@ -25,6 +31,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       widget.api.baseUrl = url.text.trim();
       await widget.api.login(u.text.trim(), p.text);
+      try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (_) {}
       if (widget.api.mustChangePassword) {
         oldP.text = p.text;
         setState(() => changing = true);

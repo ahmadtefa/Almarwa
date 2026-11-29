@@ -7,8 +7,8 @@ import { fail } from '../common/errors';
 export class ItemsController {
   constructor(private db: PrismaService) {}
 
-  @Get() list(@Query('q') q?: string) {
-    return this.db.item.findMany({ where: { active: true, ...(q ? { OR: [
+  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string) {
+    return this.db.item.findMany({ include: { category: true }, where: { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(q ? { OR: [
       { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) }, orderBy: { name: 'asc' }, take: 50 });
   }
   @Get('barcode/:code') async byBarcode(@Param('code') code: string) {
@@ -20,12 +20,12 @@ export class ItemsController {
     this.check(b);
     if (b.barcode && (await this.db.item.findUnique({ where: { barcode: b.barcode } })))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
-    return this.db.item.create({ data: { name: b.name, barcode: b.barcode || null, unit: b.unit ?? 'قطعة',
+    return this.db.item.create({ data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, minStock: b.minStock ?? 0 } });
   }
   @OwnerOnly() @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any) {
     this.check(b);
-    return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unit,
+    return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, minStock: b.minStock, active: b.active } });
   }
   private check(b: any) {

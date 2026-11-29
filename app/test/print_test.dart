@@ -18,7 +18,7 @@ void main() {
   test('receipt and labels PDFs build with the Arabic font', () async {
     final r = await buildReceiptPdf(ReceiptData(
       shopName: 'بقالة النور', footer: 'شكراً لزيارتكم', number: 12, at: DateTime(2026, 11, 29, 13, 45),
-      lines: [ReceiptLine('شاي ليبتون ٢٥ فتلة', 2, 4500, 9000), ReceiptLine('سكر كيلو', 1, 3200, 3200)],
+      lines: [ReceiptLine('شاي ليبتون ٢٥ فتلة', '2', 4500, 9000), ReceiptLine('سكر كيلو', '0.25', 3200, 800)],
       subtotal: 12200, discount: 200, total: 12000, cash: 15000, card: 0, change: 3000));
     expect(String.fromCharCodes(r.take(4)), '%PDF');
     final l = await buildLabelsPdf([LabelItem('شاي ليبتون ٢٥ فتلة', internalBarcode(5), 4500, 2)]);

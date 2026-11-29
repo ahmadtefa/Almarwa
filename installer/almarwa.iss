@@ -12,17 +12,22 @@ Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+[Tasks]
+Name: "server"; Description: "تثبيت السيرفر على هذا الجهاز (اتركه مفعّل على جهاز المحل الرئيسي فقط)"; GroupDescription: "نوع التثبيت"
+
 [Dirs]
-Name: "{commonappdata}\AlmarwaLite"; Permissions: users-modify
+Name: "{commonappdata}\AlmarwaLite"; Permissions: users-modify; Tasks: server
 [Files]
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-Source: "stage\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs ignoreversion
+Source: "stage\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs ignoreversion; Tasks: server
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
-Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""
+Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Tasks: server
 [Run]
-Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100 profile=private"; Flags: runhidden; Tasks: server
+Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden; Tasks: server
 Filename: "{app}\almarwa_lite.exe"; Description: "تشغيل البرنامج"; Flags: nowait postinstall skipifsilent
 [UninstallRun]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Almarwa Lite"""; Flags: runhidden; RunOnceId: "delfw"
 Filename: "taskkill"; Parameters: "/F /IM node.exe /FI ""MODULES eq node.exe"""; Flags: runhidden; RunOnceId: "stopnode"

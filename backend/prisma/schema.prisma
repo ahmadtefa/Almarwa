@@ -18,6 +18,11 @@ enum MoveType {
   ADJUST
   WRITE_OFF
 }
+enum UnitType {
+  PIECE
+  WEIGHT
+}
+
 enum SaleStatus {
   POSTED
   RETURNED
@@ -39,9 +44,19 @@ model Setting {
   key String @id
   value String
 }
+model Category {
+  id Int @id @default(autoincrement())
+  name String @unique
+  items Item[]
+}
+
+// WEIGHT items: stock and sale quantities are integer grams, price/cost are per kg.
 model Item {
   id Int @id @default(autoincrement())
   name String
+  categoryId Int?
+  category Category? @relation(fields: [categoryId], references: [id])
+  unitType UnitType @default(PIECE)
   barcode String? @unique
   unit String @default("قطعة")
   costPiasters Int @default(0)

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
+import { lineAmount } from '../common/money';
 
 export interface SaleInput {
   lines: { itemId: number; qty: number; lineDiscountPiasters?: number }[];
@@ -27,12 +28,12 @@ export class SalesService {
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
-        if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, 'اكتب عدد صحيح أكبر من صفر.');
+        if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         const ld = l.lineDiscountPiasters ?? 0;
-        const gross = it!.pricePiasters * l.qty;
+        const gross = lineAmount(it!.unitType, it!.pricePiasters, l.qty);
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
         subtotal += gross - ld;
-        return { itemId: it!.id, qty: l.qty, unitPricePiasters: it!.pricePiasters, unitCostPiasters: it!.costPiasters, lineDiscountPiasters: ld };
+        return { itemId: it!.id, qty: l.qty, unitPricePiasters: it!.pricePiasters, unitCostPiasters: it!.costPiasters, lineDiscountPiasters: ld, unitType: it!.unitType };
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
@@ -53,7 +54,7 @@ export class SalesService {
       const sale = await tx.sale.create({ data: {
         number: c[0].value, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
-        lines: { create: lines } }, include: { lines: true } });
+        lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty, userId, undefined, sale.id);
       return sale;

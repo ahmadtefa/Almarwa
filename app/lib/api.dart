@@ -46,6 +46,7 @@ class Api {
   Future<dynamic> get(String p) => _send('GET', p);
   Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
   Future<dynamic> put(String p, Object b) => _send('PUT', p, b);
+  Future<dynamic> delete(String p) => _send('DELETE', p);
 
   Future<void> login(String u, String p) async {
     final d = await post('/auth/login', {'username': u, 'password': p});

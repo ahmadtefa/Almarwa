@@ -6,8 +6,8 @@ import 'money.dart';
 
 class ReceiptLine {
   ReceiptLine(this.name, this.qty, this.unit, this.total);
-  final String name;
-  final int qty, unit, total;
+  final String name, qty;
+  final int unit, total;
 }
 
 class ReceiptData {

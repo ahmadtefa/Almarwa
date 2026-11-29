@@ -7,14 +7,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
   test('money format and parse use integer piasters', () {
     expect(fmtMoney(123456), '1,234.56');
     expect(parseMoney('12.5'), 1250);
     expect(parseMoney('١٢٫٥٠'), 1250);
     expect(parseMoney('abc'), isNull);
     expect(parseMoney('1.234'), isNull);
+  });
+
+  test('weight: grams parsing, qty text, line amount match the server', () {
+    expect(parseGrams('0.25'), 250);
+    expect(parseGrams('١٫٥'), 1500);
+    expect(parseGrams('0'), isNull);
+    expect(parseGrams('1.2345'), isNull);
+    expect(fmtQty(true, 250), '0.25');
+    expect(fmtQty(true, 1500), '1.5');
+    expect(fmtQty(false, 3), '3');
+    expect(lineAmount(true, 20000, 250), 5000);
+    final c = Cart()..add(9, 'جبنة', 20000, isWeight: true, qty: 250)..add(9, 'جبنة', 20000, isWeight: true, qty: 250);
+    expect(c.lines.single.qty, 500);
+    expect(c.subtotal, 10000);
   });
 
   test('cart totals, merge same item, discount', () {
@@ -42,6 +58,8 @@ void main() {
       return http.Response('[]', 200);
     });
     await t.pumpWidget(AlmarwaApp(api: Api('http://x', client: client)));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'http://shop-pc:3100'), findsOneWidget); // saved address restored
     await t.enterText(find.byKey(const Key('user')), 'admin');
     await t.enterText(find.byKey(const Key('pass')), 'wrong');
     await t.tap(find.byKey(const Key('loginBtn')));

@@ -18,3 +18,27 @@ int? parseMoney(String input) {
   if (m == null) return null;
   return int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0'));
 }
+
+/// Line amount in piasters. Weight items: price per kg, qty in grams (same rounding as the server).
+int lineAmount(bool isWeight, int pricePiasters, int qty) =>
+    isWeight ? (pricePiasters * qty / 1000).round() : pricePiasters * qty;
+
+/// Quantity text: pieces as is, weight in kg (250 g -> "0.25").
+String fmtQty(bool isWeight, int qty) {
+  if (!isWeight) return '$qty';
+  final t = (qty / 1000).toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  return t;
+}
+
+/// Parses kg text ("0.25", "٠٫٢٥", "1.5") to grams; null when invalid or not > 0.
+int? parseGrams(String input) {
+  var t = input.trim().replaceAll('٫', '.').replaceAll(',', '.');
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  for (var i = 0; i < 10; i++) {
+    t = t.replaceAll(ar[i], '$i');
+  }
+  final m = RegExp(r'^(\d+)(?:\.(\d{1,3}))?$').firstMatch(t);
+  if (m == null) return null;
+  final g = int.parse(m.group(1)!) * 1000 + int.parse((m.group(2) ?? '').padRight(3, '0'));
+  return g > 0 ? g : null;
+}

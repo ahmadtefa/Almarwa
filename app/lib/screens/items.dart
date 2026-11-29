@@ -13,15 +13,43 @@ class ItemsScreen extends StatefulWidget {
 }
 
 class _ItemsScreenState extends State<ItemsScreen> {
-  List<dynamic> items = [];
+  List<dynamic> items = [], cats = [];
+  int? filterCat;
   final q = TextEditingController();
 
   @override
   void initState() { super.initState(); _load(); }
 
   Future<void> _load() async {
-    final r = await guard(context, () => widget.api.get('/items?q=${Uri.encodeComponent(q.text.trim())}'));
-    if (r != null && mounted) setState(() => items = r as List);
+    final qs = 'q=${Uri.encodeComponent(q.text.trim())}${filterCat != null ? '&categoryId=$filterCat' : ''}';
+    final r = await guard(context, () => widget.api.get('/items?$qs'));
+    final c = await guard(context, () => widget.api.get('/categories'));
+    if (!mounted) return;
+    setState(() {
+      if (r != null) items = r as List;
+      if (c != null) cats = c as List;
+      if (filterCat != null && !cats.any((x) => x['id'] == filterCat)) filterCat = null;
+    });
+  }
+
+  Future<void> _cats() async {
+    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      title: const Text('التصنيفات'),
+      content: SizedBox(width: 320, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final c in cats)
+          ListTile(title: Text(c['name']), trailing: IconButton(icon: const Icon(Icons.delete_outline), tooltip: 'حذف (الأصناف تفضل من غير تصنيف)', onPressed: () async {
+            final r = await guard(context, () => widget.api.delete('/categories/${c['id']}'));
+            if (r != null) { await _load(); setD(() {}); }
+          })),
+        TextButton.icon(onPressed: () async {
+          final n = await ask(context, 'تصنيف جديد', label: 'الاسم');
+          if (n == null) return;
+          final r = await guard(context, () => widget.api.post('/categories', {'name': n}));
+          if (r != null) { await _load(); setD(() {}); }
+        }, icon: const Icon(Icons.add), label: const Text('تصنيف جديد')),
+      ])),
+      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
+    )));
   }
 
   Future<void> _edit([Map<String, dynamic>? it]) async {
@@ -29,27 +57,43 @@ class _ItemsScreenState extends State<ItemsScreen> {
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
+    var weight = it?['unitType'] == 'WEIGHT';
+    int? cat = it?['categoryId'];
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
         title: Text(it == null ? 'صنف جديد' : 'تعديل صنف'),
-        content: SizedBox(width: 340, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SizedBox(width: 340, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
           TextField(controller: bc, decoration: const InputDecoration(labelText: 'الباركود (اختياري)')),
-          TextField(controller: price, decoration: const InputDecoration(labelText: 'سعر البيع')),
-          TextField(controller: cost, decoration: const InputDecoration(labelText: 'سعر التكلفة')),
-          TextField(controller: min, decoration: const InputDecoration(labelText: 'حد الطلب (تنبيه نقص)')),
-        ])),
+          DropdownButtonFormField<int?>(
+            initialValue: cat,
+            decoration: const InputDecoration(labelText: 'التصنيف'),
+            items: [const DropdownMenuItem<int?>(value: null, child: Text('بدون تصنيف')), for (final c in cats) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
+            onChanged: (v) => setD(() => cat = v),
+          ),
+          CheckboxListTile(
+            key: const Key('weightBox'),
+            value: weight,
+            onChanged: it == null ? (v) => setD(() => weight = v ?? false) : null,
+            title: const Text('بيع بالوزن (السعر للكيلو)'),
+            subtitle: it == null ? null : const Text('مينفعش يتغير بعد الإضافة'),
+          ),
+          TextField(controller: price, decoration: InputDecoration(labelText: weight ? 'سعر بيع الكيلو' : 'سعر البيع')),
+          TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
+          TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
+        ]))),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
         ],
-      ),
+      )),
     );
     if (ok != true || !mounted) return;
     final p = parseMoney(price.text), c = parseMoney(cost.text.isEmpty ? '0' : cost.text);
     if (p == null || c == null) { toast(context, 'السعر غير صحيح. اكتب أرقام فقط مثل 25 أو 25.50.', error: true); return; }
-    final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'minStock': int.tryParse(min.text) ?? 0};
+    final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'minStock': int.tryParse(min.text) ?? 0,
+      'categoryId': cat, if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) _load();
   }
@@ -65,7 +109,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (code.isEmpty) {
       // item has no barcode: give it a valid internal one, saved on the item so scanning works at the till
       code = internalBarcode(it['id'] as int);
-      final r = await guard(context, () => widget.api.put('/items/${it['id']}', {'name': it['name'], 'barcode': code, 'pricePiasters': it['pricePiasters'], 'costPiasters': it['costPiasters'], 'minStock': it['minStock']}));
+      final r = await guard(context, () => widget.api.put('/items/${it['id']}', {'name': it['name'], 'barcode': code, 'pricePiasters': it['pricePiasters'], 'costPiasters': it['costPiasters'], 'minStock': it['minStock'], 'categoryId': it['categoryId']}));
       if (r == null) return;
       _load();
     }
@@ -85,14 +129,22 @@ class _ItemsScreenState extends State<ItemsScreen> {
         Row(children: [
           Expanded(child: TextField(controller: q, decoration: const InputDecoration(labelText: 'بحث بالاسم أو الباركود'), onSubmitted: (_) => _load())),
           const SizedBox(width: 8),
+          DropdownButton<int?>(
+            key: const Key('catFilter'),
+            value: filterCat,
+            hint: const Text('كل التصنيفات'),
+            items: [const DropdownMenuItem<int?>(value: null, child: Text('كل التصنيفات')), for (final c in cats) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
+            onChanged: (v) { setState(() => filterCat = v); _load(); },
+          ),
+          if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
           if (owner) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
         ]),
         Expanded(child: ListView(children: [
           for (final i in items)
             ListTile(
               title: Text(i['name']),
-              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${i['stock']}'),
-              trailing: Text(fmtMoney(i['pricePiasters'])),
+              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}'),
+              trailing: Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
               leading: owner ? IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)) : null,
               onTap: owner ? () => _edit(i as Map<String, dynamic>) : null,
             ),

@@ -42,3 +42,7 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Receipt printing: 80mm roll PDF, Arabic RTL, bundled Noto Naskh Arabic + Noto Sans (SIL OFL, `app/assets/fonts/OFL.txt`); button on the receipt dialog opens the system print dialog.
 - Barcode labels: 50x30mm, Code128, name + price; items without a barcode get a valid internal EAN-13 style code saved on the item.
 - Checked visually from rendered PDFs. Not yet tested on a real Windows printer.
+
+## Delivered in batch 5
+- Categories (owner manages; filter in items screen; deleting a category keeps its items) and weight items: sold per kg, quantity entered in kg, stored as integer grams, line amount rounded like the server; stock, count, write-off, receipts, labels work in kg. Unit type cannot change after creation.
+- Multi-PC: Setup task "install server on this PC" (default on); cashier PCs untick it and type the server address once (remembered). Firewall rule TCP 3100 on Private networks only, removed on uninstall. Steps in `docs/MULTI-PC.md` (Arabic).

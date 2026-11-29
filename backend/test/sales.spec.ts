@@ -126,3 +126,45 @@ describe('settings, backup, licence', () => {
     expect((await request(h).get('/items').set(auth())).status).toBe(200);
   });
 });
+
+describe('categories and weight items', () => {
+  let app: INestApplication, db: PrismaService, tok = '';
+  const auth = () => ({ Authorization: `Bearer ${tok}` });
+  beforeAll(async () => {
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = m.createNestApplication(); await app.init(); db = app.get(PrismaService);
+    await db.$executeRawUnsafe('TRUNCATE "StockMove","SaleLine","Sale","Shift","Item","Category","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    tok = (await request(app.getHttpServer()).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+  });
+  afterAll(async () => { await app.close(); });
+
+  it('category filter, duplicate rejected, delete keeps items', async () => {
+    const h = app.getHttpServer();
+    const c = (await request(h).post('/categories').set(auth()).send({ name: 'خضار' })).body;
+    expect((await request(h).post('/categories').set(auth()).send({ name: 'خضار' })).status).toBe(400);
+    await request(h).post('/items').set(auth()).send({ name: 'طماطم', pricePiasters: 1000, categoryId: c.id, unitType: 'WEIGHT' });
+    await request(h).post('/items').set(auth()).send({ name: 'علبة', pricePiasters: 500 });
+    expect((await request(h).get(`/items?categoryId=${c.id}`).set(auth())).body.length).toBe(1);
+    await request(h).delete(`/categories/${c.id}`).set(auth()).expect(200);
+    expect((await request(h).get('/items').set(auth())).body.length).toBe(2);
+  });
+
+  it('weight item: price per kg, quantity in grams, stock and profit', async () => {
+    const h = app.getHttpServer();
+    const it = (await request(h).post('/items').set(auth()).send({ name: 'جبنة رومي', pricePiasters: 20000, costPiasters: 15000, unitType: 'WEIGHT' })).body;
+    expect(it.unit).toBe('كجم');
+    await request(h).post('/stock/receive').set(auth()).send({ itemId: it.id, qty: 5000 }).expect(201);
+    await request(h).post('/shift/open').set(auth()).send({ floatPiasters: 0 });
+    const s = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: it.id, qty: 250 }] });
+    expect(s.status).toBe(201);
+    expect(s.body.totalPiasters).toBe(5000);   // 0.250 kg x 200.00 = 50.00
+    expect((await db.item.findUnique({ where: { id: it.id } }))!.stock).toBe(4750);
+    const over = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: it.id, qty: 5000 }] });
+    expect(over.status).toBe(400);
+    const rep = (await request(h).get('/reports/daily').set(auth())).body;
+    expect(rep.profitEstimatePiasters).toBe(1250); // 0.25 x (200-150) = 12.50
+    expect((await request(h).get('/reports/stock-value').set(auth())).body.stockValueAtCostPiasters).toBe(71250); // 4.75 x 150
+  });
+});
