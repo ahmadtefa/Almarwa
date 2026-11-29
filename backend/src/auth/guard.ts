@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
+import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
 
 export const OwnerOnly = () => SetMetadata('ownerOnly', true);
@@ -10,7 +11,7 @@ export const Public = () => SetMetadata('public', true);
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private jwt: JwtService, private ref: Reflector, private db: PrismaService) {}
+  constructor(private jwt: JwtService, private ref: Reflector, private db: PrismaService, private lic: LicenseService) {}
   async canActivate(ctx: ExecutionContext) {
     const h = [ctx.getHandler(), ctx.getClass()];
     if (this.ref.getAllAndOverride('public', h)) return true;
@@ -23,6 +24,11 @@ export class AuthGuard implements CanActivate {
     req.user.role = u.role;
     if (u.mustChangePassword && !this.ref.getAllAndOverride('allowMustChange', h))
       fail('لازم تغيّر كلمة المرور قبل ما تكمل.', 'افتح «تغيير كلمة المرور» واكتب كلمة جديدة.', 403);
+    // expired licence: read-only (viewing, reports, backup, activation still work)
+    const path: string = req.path ?? '';
+    if (req.method !== 'GET' && !path.startsWith('/license') && !path.startsWith('/backup') && !path.startsWith('/auth/change-password')
+        && (await this.lic.status()).mode === 'expired')
+      fail('انتهت فترة التجربة أو الترخيص.', 'افتح «الترخيص» وفعّل البرنامج بكود من المورّد. بياناتك محفوظة وتقدر تشوفها.', 402);
     if (this.ref.getAllAndOverride('ownerOnly', h) && req.user.role !== 'OWNER')
       fail('الإجراء ده لصاحب المحل فقط.', 'ادخل بحساب صاحب المحل.', 403);
     return true;

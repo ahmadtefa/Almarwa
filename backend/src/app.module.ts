@@ -11,11 +11,16 @@ import { StockService } from './stock/stock.service';
 import { SalesController } from './sales/sales.controller';
 import { SalesService } from './sales/sales.service';
 import { ShiftsService } from './shifts/shifts.service';
+import { SettingsController } from './settings/settings.controller';
+import { LicenseController } from './license/license.controller';
+import { LicenseService } from './license/license.service';
+import { BackupController } from './backup/backup.controller';
+import { BackupService } from './backup/backup.service';
 import { ReportsController } from './reports/reports.controller';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [AuthController, ItemsController, StockController, SalesController, ReportsController],
-  providers: [PrismaService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [AuthController, ItemsController, StockController, SalesController, ReportsController, SettingsController, LicenseController, BackupController],
+  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

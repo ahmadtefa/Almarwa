@@ -5,3 +5,5 @@ dist/
 app/build/
 app/.dart_tool/
 dist/
+installer/stage/
+backend/license-public-key.txt.bak

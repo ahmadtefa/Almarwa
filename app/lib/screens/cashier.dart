@@ -17,6 +17,13 @@ class _CashierScreenState extends State<CashierScreen> {
   final scan = TextEditingController();
   final focus = FocusNode();
   List<dynamic> results = [];
+  Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
+  }
 
   Future<void> _submit(String code) async {
     final q = code.trim();
@@ -57,7 +64,7 @@ class _CashierScreenState extends State<CashierScreen> {
       context: context,
       builder: (_) => AlertDialog(
         title: Text('فاتورة رقم ${sale['number']}'),
-        content: Text('${cart.describe()}\n\nالإجمالي: ${fmtMoney(sale['totalPiasters'])}\nنقدي: ${fmtMoney(sale['cashPiasters'])}  كارت: ${fmtMoney(sale['cardPiasters'])}\nالباقي للعميل: ${fmtMoney(sale['changePiasters'])}'),
+        content: Text('${shop['shopName']}\n${cart.describe()}\n\nالإجمالي: ${fmtMoney(sale['totalPiasters'])}\nنقدي: ${fmtMoney(sale['cashPiasters'])}  كارت: ${fmtMoney(sale['cardPiasters'])}\nالباقي للعميل: ${fmtMoney(sale['changePiasters'])}\n${shop['receiptFooter']}'),
         actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('تمام'))],
       ),
     );

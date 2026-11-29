@@ -46,6 +46,22 @@ jobs:
         run: |
           flutter pub get
           flutter build windows --release
+      - name: Build server bundle (node + backend + private PostgreSQL)
+        shell: pwsh
+        run: |
+          Push-Location backend
+          npm ci
+          npm run build
+          npm prune --omit=dev
+          if (-not (Test-Path node_modules/.prisma/client)) { throw "prisma client missing after prune" }
+          if (-not (Test-Path node_modules/@embedded-postgres/windows-x64)) { throw "windows PostgreSQL binaries missing" }
+          Pop-Location
+          $s = "installer/stage/server"
+          New-Item -ItemType Directory -Force "$s/backend" | Out-Null
+          Copy-Item (Get-Command node).Source "$s/node.exe"
+          Copy-Item installer/server/* $s
+          Copy-Item -Recurse backend/dist, backend/prisma, backend/node_modules, backend/package.json "$s/backend"
+          if (Test-Path backend/license-public-key.txt) { Copy-Item backend/license-public-key.txt "$s/backend" }
       - name: Build Setup (single file)
         shell: pwsh
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }

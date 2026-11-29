@@ -5,6 +5,7 @@ import 'items.dart';
 import 'stock.dart';
 import 'shift.dart';
 import 'reports.dart';
+import 'settings.dart';
 
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.api, required this.onLogout});
@@ -25,6 +26,7 @@ class _ShellState extends State<Shell> {
       ('الأصناف', Icons.inventory_2, ItemsScreen(api: widget.api)),
       ('المخزن', Icons.warehouse, StockScreen(api: widget.api)),
       if (owner) ('التقارير', Icons.bar_chart, ReportsScreen(api: widget.api)),
+      if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: widget.api)),
     ];
     if (i >= pages.length) i = 0;
     return Scaffold(

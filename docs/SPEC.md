@@ -31,3 +31,9 @@ Decisions taken by reputable-POS practice (Ahmed: no design questions, keep it v
 
 ## Not in v1
 Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (Add per demand.)
+
+## Delivered in batch 3
+- Settings (shop name, receipt footer, max cashier discount), licence (15-day trial, then offline Ed25519 activation tied to the device, seats = users; expired = read-only), backup (JSON gz, weekly, verified, keeps last 3, restore with safety copy).
+- Single install: Setup bundles the app + node + backend + a private PostgreSQL started by the backend (no separate DB install). Data in %ProgramData%\AlmarwaLite. Server starts at Windows login.
+- Licence tool: `tools/license-tool.js` (vendor only). `keygen` once, put public.pem content in `backend/license-public-key.txt`, keep private.pem secret.
+- Not yet: receipt printing (needs a bundled Arabic font), barcode label printing, multi-PC firewall guidance.
