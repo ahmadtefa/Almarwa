@@ -106,6 +106,85 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "smoke test failed" }
+      - name: Old-encoding (WIN1252) data folder is rebuilt, or protected when it has data
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $pw = ConvertTo-SecureString 'Sm0ke-Test-Pw-9271!' -AsPlainText -Force
+          $cred = New-Object System.Management.Automation.PSCredential('.\almsmoke', $pw)
+          $app = "C:\Program Files\AlmarwaLite"
+          $node = "$app\server\almarwa-node.exe"
+          $be = "$app\server\backend"
+          @'
+          import EmbeddedPostgres from 'embedded-postgres';
+          import pgm from 'pg';
+          import fsp from 'node:fs/promises';
+          const orig = fsp.chmod.bind(fsp);
+          fsp.chmod = async (...a) => { try { return await orig(...a); } catch (e) { if (e.code === 'EPERM' || e.code === 'EACCES') return; throw e; } };
+          const [mode, dir, port] = process.argv.slice(2);
+          const client = async (db) => { const c = new pgm.Client({ host: 'localhost', port: +port, user: 'almarwa', password: 'almarwa-local', database: db }); await c.connect(); return c; };
+          if (mode === 'query') {
+            const c = await client('almarwa');
+            const enc = (await c.query("select pg_encoding_to_char(encoding) e from pg_database where datname='almarwa'")).rows[0].e;
+            await c.query('create temp table t(x text)');
+            const word = 'مروه قليل ق ض ظ';
+            await c.query('insert into t values ($1)', [word]);
+            const back = (await c.query('select x from t')).rows[0].x;
+            await c.end();
+            console.log('encoding=' + enc + ' roundtrip=' + (back === word));
+            process.exit(enc === 'UTF8' && back === word ? 0 : 3);
+          }
+          const pg = new EmbeddedPostgres({ databaseDir: dir, user: 'almarwa', password: 'almarwa-local', port: +port, persistent: true, initdbFlags: ['--encoding=WIN1252', '--locale=C'] });
+          if (mode === 'make-empty' || mode === 'make-data') {
+            await pg.initialise(); await pg.start(); await pg.createDatabase('almarwa');
+            if (mode === 'make-data') { const c = await client('almarwa'); await c.query('create table "Item"(id int)'); await c.query('insert into "Item" values (1)'); await c.end(); }
+          } else { await pg.start(); }
+          if (mode === 'count') { const c = await client('almarwa'); const r = await c.query('select count(*)::int n from "Item"'); const e = (await c.query("select pg_encoding_to_char(encoding) e from pg_database where datname='almarwa'")).rows[0].e; console.log('items=' + r.rows[0].n + ' encoding=' + e); await c.end(); }
+          await pg.stop();
+          process.exit(0);
+          '@ | Set-Content -Encoding utf8 "$be\legacy.mjs"
+
+          function Prep($d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$d\tmp" | Out-Null; icacls $d /grant "Users:(OI)(CI)M" /T /C | Out-Null }
+          function RunNode($d, $argline, $wait) {
+            $cmd = "set ALMARWA_DATA=$d&& set TEMP=$d\tmp&& set TMP=$d\tmp&& set WORKERS=1&& `"$node`" $argline"
+            return Start-Process cmd.exe -ArgumentList "/c $cmd" -WorkingDirectory $be -Credential $cred -PassThru -Wait:$wait -RedirectStandardOutput "$d\o$([guid]::NewGuid().ToString('N').Substring(0,6)).log" -RedirectStandardError "$d\e$([guid]::NewGuid().ToString('N').Substring(0,6)).log" -ErrorAction Stop
+          }
+          function Logs($d) { Get-Content "$d\o*.log","$d\e*.log" -ErrorAction SilentlyContinue | Select-Object -Last 40 }
+          function KillAll { Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3 }
+          function WaitPing { for ($i = 0; $i -lt 90; $i++) { Start-Sleep 2; try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { return $true } } catch {} }; return $false }
+          $fail = @()
+
+          # case 1: empty old-encoding cluster must be rebuilt as UTF8 and store Arabic
+          $d1 = "C:\ProgramData\AlmarwaLegacyEmpty"; Prep $d1
+          $m = RunNode $d1 "legacy.mjs make-empty `"$d1\pgdata`" 55432" $true
+          if ($m.ExitCode -ne 0) { Logs $d1; $fail += "case1: could not create the WIN1252 cluster" }
+          KillAll
+          $s = RunNode $d1 "dist/main.js" $false
+          if (WaitPing) {
+            $q = RunNode $d1 "legacy.mjs query x 55432" $true
+            Write-Host "case1 query exit=$($q.ExitCode)"
+            if ($q.ExitCode -ne 0) { $fail += "case1: encoding or Arabic round trip wrong" }
+          } else { $fail += "case1: server did not start on the old-encoding folder" }
+          Logs $d1
+          KillAll
+
+          # case 2: old-encoding cluster WITH data must stop with the Arabic message and stay untouched
+          $d2 = "C:\ProgramData\AlmarwaLegacyData"; Prep $d2
+          $m = RunNode $d2 "legacy.mjs make-data `"$d2\pgdata`" 55432" $true
+          if ($m.ExitCode -ne 0) { Logs $d2; $fail += "case2: could not create the WIN1252 cluster with data" }
+          KillAll
+          $s = RunNode $d2 "dist/main.js" $true
+          $out = (Logs $d2) -join "`n"
+          Write-Host $out
+          if ($s.ExitCode -eq 0) { $fail += "case2: server should have refused to start" }
+          if ($out -notmatch 'ترميز') { $fail += "case2: Arabic encoding message not printed" }
+          KillAll
+          $c = RunNode $d2 "legacy.mjs count `"$d2\pgdata`" 55432" $true
+          Write-Host (Get-Content "$d2\o*.log" -ErrorAction SilentlyContinue | Select-Object -Last 3)
+          if ($c.ExitCode -ne 0 -or ((Get-Content "$d2\o*.log" -Raw) -notmatch 'items=1 encoding=WIN1252')) { $fail += "case2: data was changed" }
+          KillAll
+          if ($fail.Count) { $fail | ForEach-Object { Write-Host "FAIL $_" }; throw "legacy-encoding checks failed" }
+          Write-Host "legacy-encoding checks ok"
       - name: Build Setup (single file)
         shell: pwsh
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }
