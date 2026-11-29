@@ -19,5 +19,6 @@ for (const [f, t] of all) {
 if (!/AppId=\{\{7B1E6C0A/.test(iss)) bad.push('almarwa.iss: AppId changed (must stay unique and stable)');
 if (!/DefaultDirName=\{autopf\}\\AlmarwaLite/.test(iss)) bad.push('almarwa.iss: install dir must be AlmarwaLite');
 if (!/almarwa-node\.exe/.test(iss)) bad.push('almarwa.iss: stop-server step must target almarwa-node.exe only');
+if (!/start-server\.vbs[^\n]*runasoriginaluser/.test(iss)) bad.push('almarwa.iss: the post-install server start must use runasoriginaluser (PostgreSQL refuses an administrator token)');
 if (bad.length) { console.error('Coexistence check FAILED:\n- ' + bad.join('\n- ')); process.exit(1); }
 console.log('Coexistence check OK');

@@ -26,7 +26,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
 Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Tasks: server
 [Run]
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100-3109 profile=private"; Flags: runhidden; Tasks: server
-Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden; Tasks: server
+Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden runasoriginaluser; Tasks: server
 Filename: "{app}\almarwa_lite.exe"; Description: "تشغيل البرنامج"; Flags: nowait postinstall skipifsilent
 [UninstallRun]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Almarwa Lite"""; Flags: runhidden; RunOnceId: "delfw"

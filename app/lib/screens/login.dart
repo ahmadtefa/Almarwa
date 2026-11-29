@@ -42,7 +42,10 @@ class _LoginScreenState extends State<LoginScreen> {
         widget.onDone();
       }
     } on ApiError catch (e) {
-      setState(() => error = e.message);
+      final local = url.text.contains('localhost') || url.text.contains('127.0.0.1');
+      setState(() => error = e.status == 0 && local
+          ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اعمل خروج ودخول لويندوز أو شغّل «Almarwa Server» من قائمة Start.'
+          : e.message);
     } finally {
       if (mounted) setState(() => busy = false);
     }

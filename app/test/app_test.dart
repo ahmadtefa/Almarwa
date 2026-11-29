@@ -124,4 +124,16 @@ void licenseTests() {
     expect(c.refreshPrices({1: 1200}), ['شاي']);
     expect(c.total, 2400);
   });
+
+  testWidgets('server not up yet on this PC: login explains the first start takes about a minute', (t) async {
+    SharedPreferences.setMockInitialValues({'serverUrl': 'http://localhost:3100'});
+    final client = MockClient((req) async => throw Exception('refused'));
+    await t.pumpWidget(AlmarwaApp(api: Api('http://localhost:3100', client: client)));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('user')), 'admin');
+    await t.enterText(find.byKey(const Key('pass')), 'x');
+    await t.tap(find.byKey(const Key('loginBtn')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('حوالي دقيقة'), findsOneWidget);
+  });
 }

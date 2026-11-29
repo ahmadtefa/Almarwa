@@ -67,6 +67,36 @@ jobs:
             if ((Get-Content distribution/public-key.pem -Raw) -match 'PRIVATE KEY') { throw "distribution/public-key.pem holds a PRIVATE key: remove it from the repo and rotate the key" }
             Copy-Item distribution/public-key.pem "$s/backend/public-key.pem"
           } else { Write-Warning "distribution/public-key.pem missing: this Setup runs the trial only and cannot be activated" }
+      - name: Check staged server files
+        shell: pwsh
+        run: |
+          $s = "installer/stage/server"
+          $need = @("almarwa-node.exe","start-server.cmd","start-server.vbs","backend/dist/main.js","backend/prisma/schema.prisma","backend/package.json","backend/node_modules/.prisma/client","backend/node_modules/@embedded-postgres/windows-x64")
+          foreach ($n in $need) { if (-not (Test-Path "$s/$n")) { throw "missing in Setup server bundle: $n" } else { Write-Host "ok  $n" } }
+          if (Test-Path "$s/backend/public-key.pem") { Write-Host "ok  public-key.pem (activation enabled)" } else { Write-Warning "public-key.pem missing: trial only" }
+          Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 FullName
+          "{0:N0} MB staged" -f ((Get-ChildItem $s -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: Smoke-test the staged server (informative; the runner token is administrator, real PCs start it as a normal user)
+        continue-on-error: true
+        shell: pwsh
+        env: { ALMARWA_DATA: '${{ runner.temp }}\almarwa-smoke', WORKERS: '1' }
+        run: |
+          New-Item -ItemType Directory -Force $env:ALMARWA_DATA | Out-Null
+          Push-Location installer/stage/server/backend
+          $p = Start-Process -FilePath "../almarwa-node.exe" -ArgumentList "dist/main.js" -PassThru -NoNewWindow -RedirectStandardOutput "$env:ALMARWA_DATA\out.log" -RedirectStandardError "$env:ALMARWA_DATA\err.log"
+          Pop-Location
+          $ok = $false
+          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
+            Start-Sleep 2
+            try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { $ok = $true } } catch {}
+          }
+          if ($ok) {
+            $l = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
+            Write-Host "server up on 3100, first login mustChangePassword=$($l.mustChangePassword)"
+          } else { Write-Host "server did not answer in 180 s" }
+          Get-Content "$env:ALMARWA_DATA\out.log","$env:ALMARWA_DATA\err.log" -ErrorAction SilentlyContinue | Select-Object -Last 60
+          taskkill /F /T /PID $p.Id | Out-Null
+          if (-not $ok) { throw "smoke test failed" }
       - name: Build Setup (single file)
         shell: pwsh
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }
