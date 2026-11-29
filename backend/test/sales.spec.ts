@@ -88,6 +88,10 @@ describe('settings, backup', () => {
     const b = await request(h).post('/backup/now').set(auth()).expect(201);
     expect(b.body.rows.Item).toBe(1);
     await request(h).post('/stock/write-off').set(auth()).send({ itemId: item.id, qty: 7, reason: 'تالف' }).expect(201);
+    await request(h).post('/shift/open').set(auth()).send({ floatPiasters: 0 }).expect(201);
+    const blocked = await request(h).post('/backup/restore').set(auth()).send({ file: b.body.file });
+    expect(blocked.status).toBe(409); expect(blocked.body.fix).toContain('اقفل الوردية');
+    await request(h).post('/shift/close').set(auth()).send({ countedPiasters: 0 }).expect(201);
     await request(h).post('/backup/restore').set(auth()).send({ file: b.body.file }).expect(201);
     expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(7);
     // sequences continue after restore

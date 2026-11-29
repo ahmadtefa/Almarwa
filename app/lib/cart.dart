@@ -26,6 +26,20 @@ class Cart {
     return '$_id-${h.toRadixString(36)}';
   }
 
+  Map<String, dynamic> toJson() => {
+        'discount': discountPiasters,
+        'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters}],
+      };
+
+  static Cart fromJson(Map<String, dynamic> j) {
+    final c = Cart();
+    c.discountPiasters = (j['discount'] as num?)?.toInt() ?? 0;
+    for (final l in (j['lines'] as List? ?? [])) {
+      c.lines.add(CartLine(itemId: l['id'], name: l['name'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0));
+    }
+    return c;
+  }
+
   /// Updates prices from the server list (after a price change). Returns the names that changed.
   List<String> refreshPrices(Map<int, int> current) {
     final changed = <String>[];

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../cart.dart';
 import '../money.dart';
@@ -26,6 +28,7 @@ class _CashierScreenState extends State<CashierScreen> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_hwKey);
+    _loadHeld();
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
   }
 
@@ -220,15 +223,32 @@ class _CashierScreenState extends State<CashierScreen> {
     );
   }
 
+  /// Held sales survive closing the app or a power cut (kept on this PC).
+  Future<void> _loadHeld() async {
+    try {
+      final raw = (await SharedPreferences.getInstance()).getString('heldCarts');
+      if (raw == null || !mounted) return;
+      final list = [for (final j in jsonDecode(raw) as List) Cart.fromJson(j as Map<String, dynamic>)];
+      setState(() => held..clear()..addAll(list));
+    } catch (_) {/* unreadable list: start with none rather than block selling */}
+  }
+
+  Future<void> _saveHeld() async {
+    try { await (await SharedPreferences.getInstance()).setString('heldCarts', jsonEncode([for (final c in held) c.toJson()])); } catch (_) {}
+  }
+
   void _hold() {
     if (cart.isEmpty) return;
     setState(() { held.add(cart); cart = Cart(); });
+    _saveHeld();
     _refocus();
   }
 
   void _resume() {
     if (held.isEmpty || !cart.isEmpty) return;
     setState(() => cart = held.removeLast());
+    _saveHeld();
+    _refreshPrices(); // prices may have changed while it was held: the price at payment time wins
     _refocus();
   }
 

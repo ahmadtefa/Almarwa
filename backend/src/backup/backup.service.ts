@@ -67,6 +67,8 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     const snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString());
     if (snap.version !== 1) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
+    if (await this.db.shift.findFirst({ where: { closedAt: null } }))
+      fail('فيه وردية مفتوحة، ومينفعش نرجّع نسخة احتياطية دلوقتي.', 'اقفل الوردية الأول من شاشة الوردية وبعدين جرّب الاسترجاع تاني.', 409);
     await this.create(); // safety copy of the current state before replacing it
     await this.db.$transaction(async tx => {
       await tx.$executeRawUnsafe(`TRUNCATE ${[...TABLES].reverse().map(t => `"${t}"`).join(',')} RESTART IDENTITY CASCADE`);

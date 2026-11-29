@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 http.Response _json(Object o, [int code = 200]) =>
     http.Response.bytes(utf8.encode(jsonEncode(o)), code, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -29,6 +30,7 @@ void main() {
   Map<String, dynamic>? lastSale;
   setUp(() {
     priceChanged = false; salePosts = 0; lastSale = null;
+    SharedPreferences.setMockInitialValues({});
     final client = MockClient((req) async {
       final p = req.url.path;
       if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
@@ -149,5 +151,27 @@ void main() {
     await t.pumpAndSettle();
     expect(lastSale!['clientKey'], isA<String>());
     expect((lastSale!['lines'] as List).first['unitPricePiasters'], 1000);
+  });
+
+  testWidgets('held sale survives closing the app; price at resume is the current price', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '111'); await _scan(t, '111');
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '20.00');
+    await t.sendKeyEvent(LogicalKeyboardKey.f6); // hold
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '0.00');
+    await t.pumpWidget(const SizedBox()); // app closed
+    await t.pumpAndSettle();
+    priceChanged = true; // price is now 12.00 on the server
+    await t.pumpWidget(app()); // app opened again
+    await t.pumpAndSettle();
+    expect(find.text('استرجاع (1)'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.f7); // resume
+    await t.pumpAndSettle();
+    expect(find.text('شاي'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '24.00'); // 2 x 12.00
+    expect(find.text('استرجاع (0)'), findsOneWidget);
   });
 }

@@ -64,3 +64,15 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Retry safety: each cart has an idempotency key (changes when the cart changes); the server returns the already saved sale for the same key (also for simultaneous duplicates, unique key). Numbers stay gapless.
 - Stocktake locks the item row (FOR UPDATE) so a sale committing meanwhile cannot make the counted difference stale.
 - Shift close validates the counted amount (whole number of piasters, 0 or more); a bad value leaves the shift open with an Arabic fix-it message.
+
+## Shop practice decisions (POS scenario review)
+- Rounding: money is integer piasters; weight lines are rounded to the nearest piaster once per line; totals are sums of lines (no rounding drift).
+- Held sale: saved on this PC (survives closing the app or a power cut). Stock is not reserved. On resume, prices are refreshed to the current price; the cashier sees the new total before paying.
+- Zero-stock sale: refused with a message ("الكمية أكبر من الرصيد"). Stock never goes negative. Fix: receive stock first.
+- Return: whole invoice, by invoice number only. No return without a receipt. Refund is counted on the shift that pays it (needs an open shift).
+- Shift: expected = float + cash kept - cash refunds; card excluded; shortage/surplus shown at close.
+- Low stock: stock <= the item's minimum (set per item); orange banner and "ناقص".
+- Receipt: 80mm roll via the system print dialog; long names wrap/clip to one line.
+- Restore: refused while a shift is open (close it first); a safety copy of current data is made before replacing.
+- Power cut: a sale (lines, stock, counter) is one transaction, all or nothing. Held sales are kept; the cart being typed is lost.
+- Not supported (by design): scale-embedded weight barcodes, connected scale, partial return, pay-outs from the drawer.
