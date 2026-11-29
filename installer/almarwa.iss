@@ -9,7 +9,7 @@ DefaultGroupName={#AppName}
 OutputDir=..\dist
 OutputBaseFilename=Almarwa-Lite-Setup
 SetupIconFile=..\app\windows\runner\resources\app_icon.ico
-UninstallDisplayIcon={app}\almarwa_lite.exe
+UninstallDisplayIcon={app}\app_icon.ico
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -21,12 +21,14 @@ Name: "server"; Description: "تثبيت السيرفر على هذا الجها
 Name: "{commonappdata}\AlmarwaLite"; Permissions: users-modify; Tasks: server
 [Files]
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "..\app\windows\runner\resources\app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stage\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs ignoreversion; Tasks: server
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
+Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
 Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Tasks: server
 [Run]
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist; StatusMsg: "تحديث أيقونات ويندوز..."
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100-3109 profile=private"; Flags: runhidden; Tasks: server
 Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden runasoriginaluser; Tasks: server
 Filename: "{app}\almarwa_lite.exe"; Description: "تشغيل البرنامج"; Flags: nowait postinstall skipifsilent

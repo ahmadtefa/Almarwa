@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePort } from './common/ports';
+import { applySchema } from './schema-push';
 
 /**
  * The PostgreSQL library tries to chmod postgres.exe at start. On Windows that is meaningless (no exec bit),
@@ -116,41 +116,8 @@ export async function ensureDatabase(): Promise<void> {
     if (!existsSync(f)) writeFileSync(f, randomBytes(48).toString('hex'), { mode: 0o600 });
     process.env.JWT_SECRET = readFileSync(f, 'utf8').trim();
   }
-  // Columns that older installs lack. Adding a UNIQUE column to a table that already has rows makes
-  // `prisma db push` stop and ask a yes/no question; nobody can answer it here. These statements add them
-  // first (nullable, so nothing is lost and no duplicates are possible). A fresh database has no tables yet
-  // and simply skips them.
-  await addKnownAdditiveColumns();
-  // apply schema (never accepts data loss: a destructive change fails loudly instead).
-  // stdin is closed on purpose: if Prisma ever needs an answer it stops with an error instead of waiting forever.
+  // apply schema (never accepts data loss: a destructive change fails loudly instead)
   stamp('تجهيز جداول البرنامج...');
-  try {
-    execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'db', 'push', '--skip-generate'],
-      { env: { ...process.env, CI: '1' }, stdio: ['ignore', 'inherit', 'inherit'], timeout: 300_000 });
-  } catch (e: any) {
-    throw new Error(`فشل تجهيز جداول البرنامج (${e?.code === 'ETIMEDOUT' ? 'أخد أكتر من 5 دقايق' : 'شوف السطور اللي فوق في السجل'}). جرّب تقفل برنامج الحماية مؤقتًا أو تضيف مجلد البرنامج وC:\\ProgramData\\AlmarwaLite للاستثناءات، وبعدين شغّل «Almarwa Server» تاني.`);
-  }
+  applySchema(process.env);
   stamp('الجداول جاهزة.');
-}
-
-async function addKnownAdditiveColumns(): Promise<void> {
-  const statements = [
-    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "badgeHash" TEXT`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS "User_badgeHash_key" ON "User"("badgeHash")`,
-    `ALTER TABLE "Sale" ADD COLUMN IF NOT EXISTS "clientKey" TEXT`,
-    `CREATE UNIQUE INDEX IF NOT EXISTS "Sale_clientKey_key" ON "Sale"("clientKey")`,
-  ];
-  let client: any;
-  try {
-    const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
-    const pgm = await esmImport('pg');
-    const Client = (pgm.default ?? pgm).Client;
-    client = new Client({ connectionString: process.env.DATABASE_URL });
-    await client.connect();
-  } catch { return; }
-  try {
-    for (const sql of statements) {
-      try { await client.query(sql); } catch { /* table not there yet (fresh database) or already done */ }
-    }
-  } finally { try { await client.end(); } catch { /* ignore */ } }
 }

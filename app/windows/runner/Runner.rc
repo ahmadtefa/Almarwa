@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.almarwa" "\0"
-            VALUE "FileDescription", "almarwa_lite" "\0"
+            VALUE "FileDescription", "Almarwa Lite" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "almarwa_lite" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.almarwa. All rights reserved." "\0"
             VALUE "OriginalFilename", "almarwa_lite.exe" "\0"
-            VALUE "ProductName", "almarwa_lite" "\0"
+            VALUE "ProductName", "Almarwa Lite" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
