@@ -28,7 +28,7 @@ export class AuthGuard implements CanActivate {
     const path: string = req.path ?? '';
     if (req.method !== 'GET' && !path.startsWith('/license') && !path.startsWith('/backup') && !path.startsWith('/auth/change-password')
         && (await this.lic.status()).mode === 'expired')
-      fail('انتهت فترة التجربة أو الترخيص.', 'افتح «الترخيص» وفعّل البرنامج بكود من المورّد. بياناتك محفوظة وتقدر تشوفها.', 402);
+      fail('انتهت فترة التجربة أو الترخيص.', 'افتح شاشة التفعيل (زر «تفعيل» أعلى الشاشة أو من الإعدادات) واكتب كود التفعيل من المورّد. بياناتك محفوظة وتقدر تشوفها.', 402);
     if (this.ref.getAllAndOverride('ownerOnly', h) && req.user.role !== 'OWNER')
       fail('الإجراء ده لصاحب المحل فقط.', 'ادخل بحساب صاحب المحل.', 403);
     return true;

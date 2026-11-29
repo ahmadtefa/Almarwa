@@ -61,7 +61,11 @@ jobs:
           Copy-Item (Get-Command node).Source "$s/node.exe"
           Copy-Item installer/server/* $s
           Copy-Item -Recurse backend/dist, backend/prisma, backend/node_modules, backend/package.json "$s/backend"
-          if (Test-Path backend/license-public-key.txt) { Copy-Item backend/license-public-key.txt "$s/backend" }
+          # the vendor's PUBLIC key (Ed25519 SPKI PEM) is installed as public-key.pem; the product has no secret
+          if (Test-Path distribution/public-key.pem) {
+            if ((Get-Content distribution/public-key.pem -Raw) -match 'PRIVATE KEY') { throw "distribution/public-key.pem holds a PRIVATE key: remove it from the repo and rotate the key" }
+            Copy-Item distribution/public-key.pem "$s/backend/public-key.pem"
+          } else { Write-Warning "distribution/public-key.pem missing: this Setup runs the trial only and cannot be activated" }
       - name: Build Setup (single file)
         shell: pwsh
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }

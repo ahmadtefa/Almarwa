@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  licenseTests();
   setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
   test('money format and parse use integer piasters', () {
     expect(fmtMoney(123456), '1,234.56');
@@ -74,5 +75,30 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('الكاشير'), findsWidgets);
     expect(find.byKey(const Key('scan')), findsOneWidget);
+  });
+}
+
+void licenseTests() {
+  testWidgets('expired licence opens activation screen first; shows device code', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final client = MockClient((req) async {
+      if (req.url.path == '/auth/login') {
+        return http.Response.bytes(utf8.encode(jsonEncode({'token': 't', 'role': 'OWNER', 'name': 'صاحب المحل', 'mustChangePassword': false})), 201);
+      }
+      if (req.url.path == '/license' && req.method == 'GET') {
+        return http.Response.bytes(utf8.encode(jsonEncode({'mode': 'expired', 'daysLeft': 0, 'seats': 2, 'machineId': 'KM-AAAA-BBBB-CCCC-DDDD'})), 200);
+      }
+      if (req.url.path == '/license/request') return http.Response('{"requestCode":"ALMREQ1.abc.def"}', 200);
+      return http.Response('[]', 200);
+    });
+    await t.pumpWidget(AlmarwaApp(api: Api('http://x', client: client)));
+    await t.enterText(find.byKey(const Key('user')), 'admin');
+    await t.enterText(find.byKey(const Key('pass')), 'whatever1');
+    await t.tap(find.byKey(const Key('loginBtn')));
+    await t.pumpAndSettle();
+    expect(find.text('انتهت فترة التجربة أو الترخيص'), findsOneWidget);
+    expect(find.text('KM-AAAA-BBBB-CCCC-DDDD'), findsOneWidget);
+    expect(find.byKey(const Key('actBtn')), findsOneWidget);
+    expect(find.text('ALMREQ1.abc.def'), findsOneWidget);
   });
 }

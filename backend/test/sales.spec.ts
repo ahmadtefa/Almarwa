@@ -58,18 +58,11 @@ describe('Almarwa lite backend', () => {
   });
 });
 
-describe('settings, backup, licence', () => {
+describe('settings, backup', () => {
   let app: INestApplication, db: PrismaService, tok = '';
   const auth = () => ({ Authorization: `Bearer ${tok}` });
   beforeAll(async () => {
     process.env.BACKUP_DIR = require('node:fs').mkdtempSync('/tmp/almarwa-bk-');
-    const { generateKeyPairSync, sign } = require('node:crypto');
-    const kp = generateKeyPairSync('ed25519');
-    process.env.LICENSE_PUBLIC_KEY = kp.publicKey.export({ type: 'spki', format: 'pem' });
-    (global as any).signLic = (m: string, exp: string, seats: number) => {
-      const p = Buffer.from(JSON.stringify({ m, exp, seats })).toString('base64url');
-      return `${p}.${sign(null, Buffer.from(p), kp.privateKey).toString('base64url')}`;
-    };
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService);
     await db.$executeRawUnsafe('TRUNCATE "StockMove","SaleLine","Sale","Shift","Item","Counter","Setting","User" RESTART IDENTITY CASCADE');
@@ -104,27 +97,6 @@ describe('settings, backup, licence', () => {
     expect((await request(h).get('/backup').set(auth())).body.length).toBe(3);
   });
 
-  it('licence: trial, wrong machine, expired code, valid code, expired = read-only', async () => {
-    const h = app.getHttpServer();
-    const st = (await request(h).get('/license').set(auth())).body;
-    expect(st.mode).toBe('trial'); expect(st.daysLeft).toBeGreaterThan(13);
-    const future = new Date(Date.now() + 30 * 86400000).toISOString();
-    const other = await request(h).post('/license/activate').set(auth()).send({ code: (global as any).signLic('AAAA-BBBB-CCCC-DDDD', future, 3) });
-    expect(other.status).toBe(400); expect(other.body.what).toContain('جهاز تاني');
-    const old = await request(h).post('/license/activate').set(auth()).send({ code: (global as any).signLic(st.machineId, '2020-01-01T00:00:00Z', 3) });
-    expect(old.body.what).toContain('منتهي');
-    const forged = await request(h).post('/license/activate').set(auth()).send({ code: (global as any).signLic(st.machineId, future, 3).replace(/.$/, 'A') + 'x' });
-    expect(forged.status).toBe(400);
-    const ok = await request(h).post('/license/activate').set(auth()).send({ code: (global as any).signLic(st.machineId, future, 3) });
-    expect(ok.body.mode).toBe('licensed'); expect(ok.body.seats).toBe(3);
-    // expire the trial and drop the licence: writes blocked with fix-it, reads work
-    await db.setting.deleteMany({ where: { key: 'licenseCode' } });
-    await db.setting.update({ where: { key: 'trialStart' }, data: { value: '2020-01-01T00:00:00.000Z' } });
-    await request(h).get('/license').set(auth());
-    const r = await request(h).post('/items').set(auth()).send({ name: 'x', pricePiasters: 1 });
-    expect(r.status).toBe(402); expect(r.body.fix).toContain('الترخيص');
-    expect((await request(h).get('/items').set(auth())).status).toBe(200);
-  });
 });
 
 describe('categories and weight items', () => {

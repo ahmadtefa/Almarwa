@@ -35,7 +35,7 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 ## Delivered in batch 3
 - Settings (shop name, receipt footer, max cashier discount), licence (15-day trial, then offline Ed25519 activation tied to the device, seats = users; expired = read-only), backup (JSON gz, weekly, verified, keeps last 3, restore with safety copy).
 - Single install: Setup bundles the app + node + backend + a private PostgreSQL started by the backend (no separate DB install). Data in %ProgramData%\AlmarwaLite. Server starts at Windows login.
-- Licence tool: `tools/license-tool.js` (vendor only). `keygen` once, put public.pem content in `backend/license-public-key.txt`, keep private.pem secret.
+- Licence: ALM1 keys issued by the KAYAN generator with a separate home (see docs/LICENCE-AR.md). Public key goes in `distribution/public-key.pem` (installed as public-key.pem).
 - Not yet: receipt printing (needs a bundled Arabic font), barcode label printing, multi-PC firewall guidance.
 
 ## Delivered in batch 4
@@ -46,3 +46,9 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 ## Delivered in batch 5
 - Categories (owner manages; filter in items screen; deleting a category keeps its items) and weight items: sold per kg, quantity entered in kg, stored as integer grams, line amount rounded like the server; stock, count, write-off, receipts, labels work in kg. Unit type cannot change after creation.
 - Multi-PC: Setup task "install server on this PC" (default on); cashier PCs untick it and type the server address once (remembered). Firewall rule TCP 3100 on Private networks only, removed on uninstall. Steps in `docs/MULTI-PC.md` (Arabic).
+
+## Batch 6: licence = KAYAN scheme, own prefix
+- Key `ALM1.<payload>.<Ed25519 signature>` over the literal `ALM1.<payload>`; payload v=1, keyId (single use), type ACTIVATION|RENEWAL|SEATS|TRANSFER, licenseId, machineId (KM-XXXX-XXXX-XXXX-XXXX), issuedAt, term MONTHS|DAYS|PERPETUAL, seats INCREASE|CAP|PRESERVE, transfer state. Request code `ALMREQ1.<payload>.<check>`.
+- KAYAN keys (KYN1/KYN2) are refused by format; ALM1 keys fail in KAYAN the same way. Separate keypair.
+- Verify only; public key from `public-key.pem` in the install folder (tests may use a generated key). Private keys are refused if pasted.
+- 15-day trial before the first key; expired = read-only; activation screen opens at start when expired, banner during trial.

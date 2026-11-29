@@ -1,18 +1,40 @@
 import { Injectable } from '@nestjs/common';
-import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
+import { buildRequestCode, KeyError, loadPublicKey, Payload, Term, verifyKey } from './key';
 
 export const TRIAL_DAYS = 15;
-export interface LicenseStatus { mode: 'trial' | 'licensed' | 'expired'; daysLeft: number; seats: number; expiresAt: string | null; machineId: string }
+const APP_VERSION = '0.1';
+
+export interface LicenseStatus {
+  mode: 'trial' | 'licensed' | 'expired';
+  daysLeft: number | null;           // null = perpetual
+  seats: number;
+  expiresAt: string | null;
+  machineId: string;
+  licenseId: string | null;
+}
+
+interface State { licenseId: string; machineId: string; startsAt: string; expiresAt: string | null; seatLimit: number; usedKeyIds: string[] }
+
+function addMonths(d: Date, n: number) {
+  const r = new Date(d);
+  const day = r.getUTCDate();
+  r.setUTCDate(1);
+  r.setUTCMonth(r.getUTCMonth() + n);
+  const last = new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate();
+  r.setUTCDate(Math.min(day, last));
+  return r;
+}
+const addTerm = (from: Date, t: Term) => (t.kind === 'DAYS' ? new Date(from.getTime() + t.days * 86400_000) : t.kind === 'MONTHS' ? addMonths(from, t.months) : null);
 
 /**
- * Offline, device-bound activation. The vendor tool signs {machine, expiry, seats} with an Ed25519
- * private key (never shipped). The app only holds the public key (LICENSE_PUBLIC_KEY env or
- * license-public-key.txt next to the backend), so a customer cannot mint codes.
+ * Offline activation with ALM1 keys (verify only). 15-day trial before the first key.
+ * Expired = read-only (guard). Public key: public-key.pem in the install folder, nothing else.
  */
 @Injectable()
 export class LicenseService {
@@ -20,63 +42,113 @@ export class LicenseService {
   private cache?: { at: number; s: LicenseStatus };
 
   private publicKey() {
-    const pem = process.env.LICENSE_PUBLIC_KEY ?? (existsSync(join(__dirname, '../../license-public-key.txt')) ? readFileSync(join(__dirname, '../../license-public-key.txt'), 'utf8') : '');
-    return pem.trim() ? createPublicKey(pem.trim()) : null;
+    // test builds may point at a generated key; an installed product reads only public-key.pem
+    const file = process.env.NODE_ENV === 'test' && process.env.ALMARWA_PUBLIC_KEY_FILE
+      ? process.env.ALMARWA_PUBLIC_KEY_FILE : join(__dirname, '../../public-key.pem');
+    return existsSync(file) ? loadPublicKey(readFileSync(file, 'utf8')) : null;
   }
 
   private async setting(key: string, make?: () => string) {
     const r = await this.db.setting.findUnique({ where: { key } });
     if (r) return r.value;
     if (!make) return null;
-    const v = make();
-    await this.db.setting.upsert({ where: { key }, create: { key, value: v }, update: {} });
+    await this.db.setting.upsert({ where: { key }, create: { key, value: make() }, update: {} });
     return (await this.db.setting.findUnique({ where: { key } }))!.value;
   }
+  private async installId() { return (await this.setting('machineUuid', () => randomUUID()))!; }
 
+  /** KM-XXXX-XXXX-XXXX-XXXX, derived from host name + install id. */
   async machineId() {
-    const raw = await this.setting('machineUuid', () => randomUUID());
-    const h = createHash('sha256').update(`${hostname()}|${raw}`).digest('hex').slice(0, 16).toUpperCase();
-    return h.match(/.{4}/g)!.join('-');
+    const h = createHash('sha256').update(`${hostname()}|${await this.installId()}`).digest('hex').slice(0, 16).toUpperCase();
+    return `KM-${h.match(/.{4}/g)!.join('-')}`;
+  }
+
+  private async state(): Promise<State | null> {
+    const s = await this.setting('licenseState');
+    return s ? (JSON.parse(s) as State) : null;
+  }
+  private async saveState(s: State) {
+    const v = JSON.stringify(s);
+    await this.db.setting.upsert({ where: { key: 'licenseState' }, create: { key: 'licenseState', value: v }, update: { value: v } });
+    this.cache = undefined;
   }
 
   async status(force = false): Promise<LicenseStatus> {
     if (!force && this.cache && Date.now() - this.cache.at < 30_000) return this.cache.s;
     const machineId = await this.machineId();
-    const code = await this.setting('licenseCode');
+    const st = await this.state();
     let s: LicenseStatus;
-    const lic = code ? this.check(code, machineId, false) : null;
-    if (lic) {
-      const daysLeft = Math.ceil((new Date(lic.exp).getTime() - Date.now()) / 86400_000);
-      s = { mode: daysLeft > 0 ? 'licensed' : 'expired', daysLeft: Math.max(daysLeft, 0), seats: lic.seats, expiresAt: lic.exp, machineId };
+    if (st && st.machineId === machineId) {
+      const left = st.expiresAt ? Math.ceil((new Date(st.expiresAt).getTime() - Date.now()) / 86400_000) : null;
+      s = { mode: left === null || left > 0 ? 'licensed' : 'expired', daysLeft: left === null ? null : Math.max(left, 0), seats: st.seatLimit, expiresAt: st.expiresAt, machineId, licenseId: st.licenseId };
     } else {
-      const start = new Date(await this.setting('trialStart', () => new Date().toISOString()) as string);
-      const daysLeft = Math.ceil((start.getTime() + TRIAL_DAYS * 86400_000 - Date.now()) / 86400_000);
-      s = { mode: daysLeft > 0 ? 'trial' : 'expired', daysLeft: Math.max(daysLeft, 0), seats: 2, expiresAt: null, machineId };
+      const start = new Date((await this.setting('trialStart', () => new Date().toISOString()))!);
+      const left = Math.ceil((start.getTime() + TRIAL_DAYS * 86400_000 - Date.now()) / 86400_000);
+      s = { mode: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(left, 0), seats: 2, expiresAt: null, machineId, licenseId: null };
     }
     this.cache = { at: Date.now(), s };
     return s;
   }
 
-  private check(code: string, machineId: string, throwing: boolean): { m: string; exp: string; seats: number } | null {
-    const bad = (what: string, fixMsg: string) => { if (throwing) fail(what, fixMsg); return null; };
-    const key = this.publicKey();
-    if (!key) return bad('التفعيل غير مجهز على النسخة دي.', 'كلّم المورّد عشان يديك نسخة فيها مفتاح التفعيل.');
-    const [p, sig] = code.trim().split('.');
-    if (!p || !sig) return bad('كود التفعيل غير صحيح.', 'انسخ الكود كامل من غير مسافات زيادة.');
-    let ok = false;
-    try { ok = verify(null, Buffer.from(p), key, Buffer.from(sig, 'base64url')); } catch { ok = false; }
-    if (!ok) return bad('كود التفعيل غير صحيح.', 'اتأكد إنك نسخته كامل، أو اطلب كود جديد من المورّد.');
-    const d = JSON.parse(Buffer.from(p, 'base64url').toString());
-    if (d.m !== machineId) return bad('الكود ده لجهاز تاني.', 'ابعت للمورّد كود الجهاز الظاهر في شاشة الترخيص واطلب كود جديد.');
-    if (!(new Date(d.exp).getTime() > Date.now())) return bad('كود التفعيل منتهي.', 'اطلب كود تجديد من المورّد.');
-    if (!Number.isInteger(d.seats) || d.seats < 1) return bad('كود التفعيل غير صحيح.', 'اطلب كود جديد من المورّد.');
-    return d;
+  /** The request code to send to the vendor (fresh nonce each time). */
+  async requestCode() {
+    return { requestCode: buildRequestCode({ v: 1, machineId: await this.machineId(), installId: await this.installId(), appVersion: APP_VERSION, requestedAt: new Date().toISOString(), nonce: randomBytes(8).toString('hex') }) };
+  }
+
+  private keyFail(e: KeyError): never {
+    const m: Record<string, [string, string]> = {
+      MALFORMED: ['الكود ناقص أو مش بتاع «المروه لايت».', 'الكود لازم يبدأ بـ ALM1. انسخه كامل من الرسالة من غير مسافات ناقصة.'],
+      OTHER_PRODUCT: ['الكود ده لبرنامج تاني (كيان).', 'اطلب من المورّد كود «المروه لايت» يبدأ بـ ALM1.'],
+      UNSUPPORTED_VERSION: ['الكود ده من إصدار أحدث من البرنامج.', 'حدّث البرنامج لآخر إصدار أو اطلب كود جديد.'],
+      BAD_FIELD: ['الكود فيه بيانات غير صحيحة.', 'انسخه من تاني كامل، ولو لسه نفس المشكلة اطلب كود جديد من المورّد.'],
+      NO_PUBLIC_KEY: ['التفعيل غير مجهز على النسخة دي.', 'كلّم المورّد عشان يبعتلك نسخة تثبيت فيها مفتاح التفعيل.'],
+      BAD_SIGNATURE: ['الكود غير صحيح أو اتعدّل في الرسالة.', 'انسخ الكود كامل من تاني، أو اطلب كود جديد من المورّد.'],
+    };
+    const [what, fix] = m[e.code] ?? m.MALFORMED;
+    fail(what, fix);
   }
 
   async activate(code: string) {
-    const id = await this.machineId();
-    this.check(code ?? '', id, true);
-    await this.db.setting.upsert({ where: { key: 'licenseCode' }, create: { key: 'licenseCode', value: code.trim() }, update: { value: code.trim() } });
+    const machineId = await this.machineId();
+    let key: ReturnType<typeof verifyKey>;
+    try {
+      const pk = this.publicKey();
+      if (!pk) throw new KeyError('no key', 'NO_PUBLIC_KEY');
+      key = verifyKey(code, pk);
+    } catch (e) { if (e instanceof KeyError) this.keyFail(e); throw e; }
+    const st = await this.state();
+    if (st?.usedKeyIds.includes(key.keyId)) fail('الكود ده اتستخدم قبل كده.', 'كل كود يتستخدم مرة واحدة. لو محتاج تجديد أو تعديل اطلب كود جديد.');
+    const used = [...(st?.usedKeyIds ?? []), key.keyId];
+    const now = new Date();
+
+    if (key.type === 'ACTIVATION') {
+      if (key.machineId !== machineId) fail('الكود ده لجهاز تاني.', 'ابعت للمورّد كود الطلب الظاهر في شاشة التفعيل من الجهاز ده واطلب كود جديد.');
+      const exp = addTerm(now, key.term!);
+      if (st && st.machineId === machineId && st.licenseId !== key.licenseId && (st.expiresAt === null || new Date(st.expiresAt) > now))
+        fail('الجهاز ده عليه ترخيص شغال لحد دلوقتي.', 'استخدم كود تجديد للترخيص الحالي، أو كلّم المورّد لو عاوز تبدّل الترخيص.');
+      const activeUsers = await this.db.user.count({ where: { active: true } });
+      if (key.seats!.value < activeUsers) fail(`الترخيص ده لعدد ${key.seats!.value} مستخدم وعندك ${activeUsers} شغالين.`, 'عطّل المستخدمين الزيادة الأول أو اطلب ترخيص أكبر.');
+      await this.saveState({ licenseId: key.licenseId, machineId, startsAt: now.toISOString(), expiresAt: exp ? exp.toISOString() : null, seatLimit: key.seats!.value, usedKeyIds: used });
+    } else if (key.type === 'TRANSFER') {
+      if (key.machineId !== machineId) fail('الكود ده لجهاز تاني.', 'ابعت للمورّد كود الطلب الظاهر في شاشة التفعيل من الجهاز ده واطلب كود جديد.');
+      const s = key.state!;
+      await this.saveState({ licenseId: key.licenseId, machineId, startsAt: s.startsAt, expiresAt: s.expiresAt, seatLimit: s.seatLimit, usedKeyIds: used });
+    } else {
+      if (!st || st.machineId !== machineId) fail('الجهاز ده لسه متفعلش.', 'فعّل البرنامج بكود تفعيل الأول، وبعدين استخدم كود التجديد أو المستخدمين.');
+      if (st.licenseId !== key.licenseId) fail('الكود ده لترخيص تاني.', 'اتأكد إن الكود طالع لنفس العميل، أو اطلب كود جديد من المورّد.');
+      if (key.type === 'RENEWAL') {
+        const t = key.term!;
+        const from = st.expiresAt && new Date(st.expiresAt) > now ? new Date(st.expiresAt) : now; // renewing early adds to the remaining time
+        const exp = st.expiresAt === null ? null : addTerm(from, t);
+        await this.saveState({ ...st, expiresAt: t.kind === 'PERPETUAL' ? null : exp ? exp.toISOString() : null, usedKeyIds: used });
+      } else { // SEATS
+        const g = key.seats!;
+        const limit = g.mode === 'INCREASE' ? st.seatLimit + g.value : g.value;
+        const activeUsers = await this.db.user.count({ where: { active: true } });
+        if (limit < activeUsers) fail(`العدد الجديد (${limit}) أقل من المستخدمين الشغالين (${activeUsers}).`, 'عطّل المستخدمين الزيادة الأول.');
+        await this.saveState({ ...st, seatLimit: limit, usedKeyIds: used });
+      }
+    }
     return this.status(true);
   }
 }

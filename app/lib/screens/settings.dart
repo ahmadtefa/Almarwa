@@ -33,7 +33,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _licText() {
     if (lic == null) return '';
     final m = {'trial': 'فترة تجربة', 'licensed': 'مفعّل', 'expired': 'منتهي'}[lic!['mode']];
-    return '$m - المتبقي ${lic!['daysLeft']} يوم - عدد المستخدمين ${lic!['seats']}';
+    final left = lic!['daysLeft'] == null ? 'دائم' : 'المتبقي ${lic!['daysLeft']} يوم';
+    return '$m - $left - عدد المستخدمين ${lic!['seats']}';
   }
 
   @override
@@ -52,7 +53,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Text('الترخيص', style: Theme.of(context).textTheme.titleMedium),
       Text(_licText(), key: const Key('licText')),
       SelectableText('كود الجهاز: ${lic?['machineId'] ?? ''}'),
-      TextField(controller: code, decoration: const InputDecoration(labelText: 'كود التفعيل من المورّد')),
+      const Text('لطلب التفعيل أو التجديد: اضغط «تفعيل» أعلى الشاشة (أثناء التجربة) وهتلاقي كود الطلب.'),
+      TextField(controller: code, decoration: const InputDecoration(labelText: 'كود التفعيل من المورّد (ALM1...)')),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(onPressed: () async {
         final r = await guard(context, () => widget.api.post('/license/activate', {'code': code.text}));
         if (r != null) { code.clear(); if (mounted) toast(context, 'تم التفعيل.'); _load(); }
