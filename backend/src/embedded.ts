@@ -15,6 +15,10 @@ export async function ensureDatabase(): Promise<void> {
     const dataDir = process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
     const pgDir = join(dataDir, 'pgdata');
     mkdirSync(dataDir, { recursive: true });
+    // temp files (e.g. the one-time pg password file) live in our own data folder, so a locked-down system TEMP cannot stop startup
+    const tmp = join(dataDir, 'tmp');
+    mkdirSync(tmp, { recursive: true });
+    process.env.TEMP = tmp; process.env.TMP = tmp; process.env.TMPDIR = tmp;
     // own private port range (never 5432, which a shared PostgreSQL such as KAYAN's may use); a busy port is skipped
     const port = await resolvePort({ name: 'قاعدة البيانات', envName: 'ALMARWA_PG_PORT', env: process.env.ALMARWA_PG_PORT, start: 55432, count: 20 });
     const password = process.env.ALMARWA_PG_PASSWORD ?? 'almarwa-local';
