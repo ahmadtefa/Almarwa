@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:almarwa_lite/screens/users.dart';
+import 'package:almarwa_lite/screens/login.dart';
 
 void main() {
   testWidgets('job picks ready ticks, owner can untick', (t) async {
@@ -22,5 +23,10 @@ void main() {
     await t.pumpAndSettle();
     expect(job, 'STOREKEEPER');
     expect(perms, {'items_edit', 'stock_manage', 'cost'});
+  });
+
+  test('server log lines lose colour codes', () {
+    expect(cleanLogLine('\u001b[32m[Nest] 9608  - \u001b[39m\u001b[38;5;3m+0ms\u001b[39m LOG'), '[Nest] 9608  - +0ms LOG');
+    expect(cleanLogLine('\ufffd[39m\ufffd[32mMapped {/license, GET}\ufffd[39m'), 'Mapped {/license, GET}');
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -8,6 +9,9 @@ import '../api.dart';
 import '../badge_scanner.dart';
 import '../theme.dart';
 
+/// Removes colour codes (and the stray replacement character the console leaves in front of them) from a log line.
+String cleanLogLine(String l) => l.replaceAll(RegExp(r'[\u001b\ufffd]\[[0-9;]*[A-Za-z]|\[[0-9;]+m'), '').replaceAll('\ufffd', '').trim();
+
 /// Last lines of the server log (C:\ProgramData\AlmarwaLite\server.log) so the real startup error is visible on the login screen.
 String serverLogHint({String? logPath}) {
   if (kIsWeb) return '';
@@ -15,7 +19,7 @@ String serverLogHint({String? logPath}) {
     final path = logPath ?? '${Platform.environment['ProgramData'] ?? r'C:\ProgramData'}\\AlmarwaLite\\server.log';
     final f = File(path);
     if (!f.existsSync()) return '\n\nملف السجل مش موجود ($path): يعني السيرفر ما بدأش خالص. شغّل «Almarwa Server» من قائمة Start.';
-    final lines = const LineSplitter().convert(utf8.decode(f.readAsBytesSync(), allowMalformed: true)).where((l) => l.trim().isNotEmpty).toList();
+    final lines = const LineSplitter().convert(utf8.decode(f.readAsBytesSync(), allowMalformed: true)).map(cleanLogLine).where((l) => l.isNotEmpty).toList();
     final tail = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
     return '\n\nآخر سطور السجل ($path):\n${tail.join('\n')}';
   } catch (_) {
@@ -35,7 +39,9 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), url = TextEditingController();
   String? error;
-  bool busy = false, changing = false;
+  bool busy = false, changing = false, starting = false;
+  int _tries = 0;
+  Timer? _retry;
   final scanner = BadgeScanner();
   final clock = Stopwatch()..start();
 
@@ -95,6 +101,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _retry?.cancel();
     HardwareKeyboard.instance.removeHandler(_key);
     super.dispose();
   }
@@ -114,8 +121,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }).catchError((_) {});
   }
 
-  Future<void> _login() async {
-    setState(() { busy = true; error = null; });
+  Future<void> _login({bool auto = false}) async {
+    _retry?.cancel();
+    if (!auto) _tries = 0;
+    setState(() { busy = true; error = null; if (!auto) starting = false; });
     try {
       widget.api.baseUrl = url.text.trim();
       await widget.api.login(u.text.trim(), p.text);
@@ -128,11 +137,18 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } on ApiError catch (e) {
       final local = url.text.contains('localhost') || url.text.contains('127.0.0.1');
+      // first start after install takes a minute or two: wait and retry by itself instead of showing an error
+      if (e.status == 0 && local && _tries < 36 && mounted) {
+        _tries++;
+        setState(() => starting = true);
+        _retry = Timer(const Duration(seconds: 5), () { if (mounted) _login(auto: true); });
+        return;
+      }
       setState(() => error = e.status == 0 && local
           ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اعمل خروج ودخول لويندوز أو شغّل «Almarwa Server» من قائمة Start.${serverLogHint()}'
           : e.message);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() => busy = _retry?.isActive == true);
     }
   }
 
@@ -173,6 +189,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
               ],
+              if (starting && error == null) const Padding(padding: EdgeInsets.only(top: 12), child: Column(children: [
+                LinearProgressIndicator(key: Key('starting')),
+                SizedBox(height: 8),
+                Text('السيرفر بيشتغل... أول مرة بعد التثبيت ممكن ياخد دقيقة أو اتنين. استنى، وهتدخل لوحدك.', textAlign: TextAlign.center),
+              ])),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
             ]),
           ),
