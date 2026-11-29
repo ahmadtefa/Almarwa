@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePort } from './common/ports';
@@ -15,6 +15,32 @@ function tolerateRefusedChmodOnWindows(): void {
   const fsp = require('node:fs/promises');
   const orig = fsp.chmod.bind(fsp);
   fsp.chmod = async (...a: any[]) => { try { return await orig(...a); } catch (e: any) { if (e?.code === 'EPERM' || e?.code === 'EACCES') return; throw e; } };
+  // also refresh named ESM bindings (import { chmod }); the library's default import sees the patched object either way
+  require('node:module').syncBuiltinESMExports();
+}
+
+async function pgQuery(port: number, password: string, sql: string): Promise<any[] | null> {
+  try {
+    const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
+    const pgm = await esmImport('pg');
+    const Client = (pgm.default ?? pgm).Client;
+    const c = new Client({ host: 'localhost', port, user: 'almarwa', password, database: 'postgres' });
+    await c.connect();
+    try { return (await c.query(sql)).rows; } finally { await c.end(); }
+  } catch { return null; }
+}
+async function dbEncoding(port: number, password: string): Promise<string | null> {
+  const r = await pgQuery(port, password, "SELECT pg_encoding_to_char(encoding) AS e FROM pg_database WHERE datname='almarwa'");
+  return r?.[0]?.e ?? null;
+}
+async function dbHasData(port: number, password: string): Promise<boolean> {
+  try {
+    const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
+    const pgm = await esmImport('pg');
+    const c = new ((pgm.default ?? pgm).Client)({ host: 'localhost', port, user: 'almarwa', password, database: 'almarwa' });
+    await c.connect();
+    try { return Number((await c.query('SELECT count(*)::int AS n FROM "Item"')).rows[0].n) > 0 || Number((await c.query('SELECT count(*)::int AS n FROM "Sale"')).rows[0].n) > 0; } finally { await c.end(); }
+  } catch { return false; } // no tables yet (first start never finished): nothing to lose
 }
 
 /**
@@ -38,8 +64,10 @@ export async function ensureDatabase(): Promise<void> {
     tolerateRefusedChmodOnWindows();
     const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
     const { default: EmbeddedPostgres } = await esmImport('embedded-postgres');
-    const pg = new EmbeddedPostgres({ databaseDir: pgDir, user: 'almarwa', password, port, persistent: true });
-    const fresh = !existsSync(join(pgDir, 'PG_VERSION'));
+    // UTF8 always: the Windows locale may pick WIN1252/1256, which cannot store every Arabic letter. Locale C = plain, predictable ordering.
+    const make = () => new EmbeddedPostgres({ databaseDir: pgDir, user: 'almarwa', password, port, persistent: true, initdbFlags: ['--encoding=UTF8', '--locale=C'] });
+    let pg = make();
+    let fresh = !existsSync(join(pgDir, 'PG_VERSION'));
     const step = async (what: string, f: () => Promise<unknown>) => {
       try { await f(); } catch (e: any) {
         const detail = e instanceof Error ? e.message : (e === undefined || e === null ? '' : typeof e === 'string' ? e : JSON.stringify(e));
@@ -49,6 +77,23 @@ export async function ensureDatabase(): Promise<void> {
     if (fresh) await step('تجهيز', () => pg.initialise());
     await step('تشغيل', () => pg.start());
     if (fresh) await pg.createDatabase('almarwa');
+    else {
+      // a data folder made by an older start may use a non-UTF8 encoding: reset it if empty, otherwise explain clearly
+      const enc = await dbEncoding(port, password);
+      if (enc && enc !== 'UTF8') {
+        if (await dbHasData(port, password)) {
+          await pg.stop();
+          throw new Error(`قاعدة البيانات الحالية بترميز ${enc} ومش بتدعم كل الحروف العربية. اعمل نسخة احتياطية من البرنامج القديم، وبعدين امسح مجلد ${pgDir} وشغّل البرنامج تاني واسترجع النسخة.`);
+        }
+        await pg.stop();
+        rmSync(pgDir, { recursive: true, force: true });
+        pg = make();
+        await step('تجهيز', () => pg.initialise());
+        await step('تشغيل', () => pg.start());
+        await pg.createDatabase('almarwa');
+        fresh = true;
+      }
+    }
     process.env.DATABASE_URL = `postgresql://almarwa:${password}@localhost:${port}/almarwa`;
     process.env.ALMARWA_DATA = dataDir;
     const stop = async () => { try { await pg.stop(); } finally { process.exit(0); } };
