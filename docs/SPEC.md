@@ -110,3 +110,11 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Customer: owner/manager can put the unpaid rest of a sale on a customer ("آجل") at the payment step. The statement shows bought (after returns), paid, remaining. "العميل دفع" records a payment (optionally into the drawer). A return of a credit sale first cancels the unpaid balance; only the rest goes back as money.
 - Supplier: "بضاعة اتسلمت (آجل)" and "دفعنا للمورّد" (optionally from the drawer). Statement shows bought, paid, remaining.
 - Drawer: only payments ticked "from/into drawer" change the shift's expected cash. Cashiers can list customer names only and cannot sell on credit. Included in backups.
+
+
+## Jobs and permissions (note 24)
+- Owner picks a job per user: كاشير، محاسب، مدير، أمين مخزن (or مالك). Each job comes with ready ticks: cashier = sell, return; accountant = reports, cost, close all shifts; manager = everything except owner-only; storekeeper = items, stock, cost.
+- Owner can tick or untick afterwards (sell, return, unlimited return, unlimited discount, credit sale, see cost, items, stock, reports/expenses/accounts, close all shifts). Ticks equal to the job's set are not stored, so the job's set stays the default.
+- Owner-only and not tickable: users and cards, settings, backup, licence, deleting items.
+- The server decides everything from the effective ticks (guard sets `req.user.perms`): discount cap, credit sale, return limit and approval (the approver must hold unlimited return), blind shift close (no close-all tick), cost hiding (no cost tick). The app only hides what would be refused.
+- Selling, opening a shift and returning now require their ticks on the server too.

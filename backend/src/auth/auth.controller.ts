@@ -8,14 +8,14 @@ export class AuthController {
   @Public() @Post('login') login(@Body() b: { username: string; password: string }) { return this.s.login(b.username, b.password); }
   @Public() @Post('badge-login') badge(@Body() b: { code: string }, @Req() r: any) { return this.s.badgeLogin(b.code, r.ip); }
   @AllowMustChange() @Post('change-password') change(@Body() b: any, @Req() r: any) { return this.s.changePassword(r.user.sub, b.oldPassword, b.newPassword); }
-  @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER'); }
+  @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms); }
 }
 
 @Controller('users')
 export class UsersController {
   constructor(private s: AuthService) {}
   @Need('users') @Get() list() { return this.s.listUsers(); }
-  @Need('users') @Post() create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER'); }
+  @Need('users') @Post() create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms); }
   @Need('users') @Put(':id') update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) { return this.s.updateUser(r.user.sub, id, b); }
   @Need('users') @Put(':id/badge') setBadge(@Param('id', ParseIntPipe) id: number, @Body() b: { code?: string }) { return this.s.setBadge(id, b?.code); }
   @Need('users') @Delete(':id/badge') clearBadge(@Param('id', ParseIntPipe) id: number) { return this.s.clearBadge(id); }

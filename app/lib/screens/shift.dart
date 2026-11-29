@@ -35,7 +35,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
   Future<void> _load() async {
     final s = await guard(context, () => widget.api.get('/shift'));
     List<dynamic> o = [];
-    if (widget.api.canManage) { o = ((await guard(context, () => widget.api.get('/shifts/open'))) as List?) ?? []; }
+    if (widget.api.can('shifts_all')) { o = ((await guard(context, () => widget.api.get('/shifts/open'))) as List?) ?? []; }
     if (mounted) setState(() { shift = s is Map<String, dynamic> ? s : null; others = o.where((x) => x['id'] != (s is Map ? s['id'] : null)).toList(); loaded = true; });
   }
 

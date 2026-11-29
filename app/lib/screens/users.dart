@@ -5,19 +5,49 @@ import 'ui.dart';
 
 const roleLabel = {'OWNER': 'مالك', 'MANAGER': 'مدير', 'CASHIER': 'كاشير'};
 
-/// What each user type may do (matches the server's ready-made permissions).
-const permissionRows = <(String, bool, bool, bool)>[
-  ('البيع والتعليق والخصم في الحد المسموح', true, true, true),
-  ('مرتجع في الحد المسموح (وبموافقة مدير فوقه)', true, true, true),
-  ('مرتجع بلا حد', true, true, false),
-  ('الأصناف: إضافة وتعديل الأسعار', true, true, false),
-  ('المخزون: استلام وجرد وتسوية', true, true, false),
-  ('التقارير', true, true, false),
-  ('قفل ورديات الكل', true, true, false),
-  ('حذف صنف', true, false, false),
-  ('المستخدمون والكروت', true, false, false),
-  ('الإعدادات والنسخ الاحتياطي والتفعيل', true, false, false),
-];
+/// Jobs the owner picks from. Each comes with ready permissions (same sets as the server), which can be ticked or unticked per user.
+const jobLabel = {'CASHIER': 'كاشير', 'ACCOUNTANT': 'محاسب', 'MANAGER': 'مدير', 'STOREKEEPER': 'أمين مخزن', 'OWNER': 'مالك'};
+const permLabel = {
+  'sell': 'البيع والتعليق', 'return': 'مرتجع في الحد المسموح', 'return_unlimited': 'مرتجع بلا حد', 'discount_unlimited': 'خصم بلا حد',
+  'credit_sale': 'بيع آجل لعميل', 'cost': 'يشوف التكلفة والربح', 'items_edit': 'الأصناف: إضافة وتعديل', 'stock_manage': 'المخزون: استلام وجرد وتسوية',
+  'reports': 'التقارير والمصروفات والحسابات', 'shifts_all': 'قفل ورديات الكل',
+};
+const jobPresets = <String, List<String>>{
+  'CASHIER': ['sell', 'return'],
+  'ACCOUNTANT': ['reports', 'cost', 'shifts_all'],
+  'MANAGER': ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'reports', 'shifts_all'],
+  'STOREKEEPER': ['items_edit', 'stock_manage', 'cost'],
+};
+
+/// Job dropdown, then the ready-made ticks. Picking another job resets the ticks; the owner can still tick or untick.
+class JobPerms extends StatelessWidget {
+  const JobPerms({super.key, required this.job, required this.perms, required this.onChanged});
+  final String job;
+  final Set<String> perms;
+  final void Function(String job, Set<String> perms) onChanged;
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+    DropdownButtonFormField<String>(
+      key: const Key('jobPick'),
+      initialValue: job,
+      decoration: const InputDecoration(labelText: 'الوظيفة'),
+      items: [for (final e in jobLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+      onChanged: (v) { final j = v ?? job; onChanged(j, {...?jobPresets[j]}); },
+    ),
+    if (job == 'OWNER') const Padding(padding: EdgeInsets.all(8), child: Text('المالك معاه كل الصلاحيات.', style: TextStyle(fontSize: 12)))
+    else ...[
+      const Padding(padding: EdgeInsets.only(top: 6), child: Text('الصلاحيات اتحددت حسب الوظيفة. شيل أو زوّد اللي تحبه.', style: TextStyle(fontSize: 12))),
+      for (final e in permLabel.entries)
+        CheckboxListTile(
+          key: Key('perm-${e.key}'), dense: true, controlAffinity: ListTileControlAffinity.leading, contentPadding: EdgeInsets.zero,
+          title: Text(e.value), value: perms.contains(e.key),
+          onChanged: (v) => onChanged(job, v == true ? {...perms, e.key} : ({...perms}..remove(e.key))),
+        ),
+    ],
+  ]);
+}
+
+String jobOf(Map<String, dynamic> u) => (u['job'] as String?) ?? (u['role'] == 'OWNER' ? 'OWNER' : u['role'] == 'MANAGER' ? 'MANAGER' : 'CASHIER');
 
 /// Owner only: users, their type, and cashier login cards.
 class UsersScreen extends StatefulWidget {
@@ -41,53 +71,45 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Future<void> _new() async {
     final un = TextEditingController(), fn = TextEditingController(), pw = TextEditingController();
-    var role = 'CASHIER';
+    var job = 'CASHIER';
+    var perms = {...jobPresets['CASHIER']!};
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
       title: const Text('مستخدم جديد'),
-      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, children: [
+      content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('nuName'), controller: fn, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
         const SizedBox(height: 8),
         TextField(key: const Key('nuUser'), controller: un, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'اسم المستخدم (إنجليزي)')),
         const SizedBox(height: 8),
         TextField(key: const Key('nuPass'), controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة مرور مؤقتة (8 على الأقل)')),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: role,
-          decoration: const InputDecoration(labelText: 'نوع المستخدم'),
-          items: [for (final e in roleLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-          onChanged: (v) => set(() => role = v ?? 'CASHIER'),
-        ),
+        JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         const SizedBox(height: 6),
         const Text('هيغيّر كلمة المرور في أول دخول. الكاشير ممكن يدخل بكارت بدل كلمة المرور.', style: TextStyle(fontSize: 12)),
-      ])),
+      ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(key: const Key('nuSave'), onPressed: () => Navigator.pop(c, true), child: const Text('إضافة'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'role': role}));
+    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'job': job, if (job != 'OWNER') 'perms': perms.toList()}));
     if (r != null) { if (mounted) toast(context, 'اتضاف المستخدم.'); _load(); }
   }
 
   Future<void> _edit(Map<String, dynamic> u) async {
     final fn = TextEditingController(text: u['fullName']), pw = TextEditingController();
-    var role = u['role'] as String, active = u['active'] == true;
+    var job = jobOf(u), active = u['active'] == true;
+    var perms = <String>{for (final x in (u['perms'] as List? ?? [])) '$x'};
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
       title: Text('تعديل ${u['username']}'),
-      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, children: [
+      content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: fn, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: role,
-          decoration: const InputDecoration(labelText: 'نوع المستخدم'),
-          items: [for (final e in roleLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-          onChanged: (v) => set(() => role = v ?? role),
-        ),
+        JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         SwitchListTile(title: const Text('شغّال'), value: active, onChanged: (v) => set(() => active = v)),
         TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)')),
-      ])),
+      ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'role': role, 'active': active, if (pw.text.isNotEmpty) 'password': pw.text}));
+    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'job': job, if (job != 'OWNER') 'perms': perms.toList(), 'active': active, if (pw.text.isNotEmpty) 'password': pw.text}));
     if (r != null) { if (mounted) toast(context, 'اتحفظ التعديل.'); _load(); }
   }
 
@@ -140,7 +162,6 @@ class _UsersScreenState extends State<UsersScreen> {
   @override
   Widget build(BuildContext context) {
     if (!loaded) return const Center(child: CircularProgressIndicator());
-    Widget tick(bool v) => Icon(v ? Icons.check_circle : Icons.remove_circle_outline, size: 18, color: v ? Colors.green : Colors.grey);
     return ListView(padding: const EdgeInsets.all(16), children: [
       Row(children: [
         Expanded(child: Text('المستخدمون', style: Theme.of(context).textTheme.titleLarge)),
@@ -152,22 +173,28 @@ class _UsersScreenState extends State<UsersScreen> {
           key: Key('user-${u['username']}'),
           leading: Icon(u['role'] == 'OWNER' ? Icons.star : u['role'] == 'MANAGER' ? Icons.manage_accounts : Icons.person),
           title: Text('${u['fullName']}  (${u['username']})'),
-          subtitle: Text('${roleLabel[u['role']]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}'),
+          subtitle: Text('${jobLabel[jobOf(u)]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}'),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             if (u['role'] == 'CASHIER') TextButton.icon(key: Key('card-${u['username']}'), onPressed: () => _card(u), icon: const Icon(Icons.qr_code_2), label: const Text('كارت')),
             IconButton(tooltip: 'تعديل', icon: const Icon(Icons.edit), onPressed: () => _edit(u)),
           ]),
         )),
       const SizedBox(height: 16),
-      Text('صلاحيات كل نوع', style: Theme.of(context).textTheme.titleMedium),
+      Text('صلاحيات كل وظيفة (الجاهزة)', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
-      Card(child: Table(columnWidths: const {0: FlexColumnWidth(4), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1), 3: FlexColumnWidth(1)}, children: [
+      Card(child: Table(columnWidths: const {0: FlexColumnWidth(4), 1: FlexColumnWidth(1), 2: FlexColumnWidth(1), 3: FlexColumnWidth(1), 4: FlexColumnWidth(1)}, children: [
         TableRow(decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer), children: [
-          for (final h in ['الصلاحية', 'مالك', 'مدير', 'كاشير']) Padding(padding: const EdgeInsets.all(10), child: Text(h, textAlign: h == 'الصلاحية' ? TextAlign.start : TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold))),
+          for (final h in ['الصلاحية', 'كاشير', 'محاسب', 'مدير', 'أمين مخزن'])
+            Padding(padding: const EdgeInsets.all(10), child: Text(h, textAlign: h == 'الصلاحية' ? TextAlign.start : TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
         ]),
-        for (final r in permissionRows)
-          TableRow(children: [Padding(padding: const EdgeInsets.all(10), child: Text(r.$1)), Center(child: tick(r.$2)), Center(child: tick(r.$3)), Center(child: tick(r.$4))]),
+        for (final e in permLabel.entries)
+          TableRow(children: [
+            Padding(padding: const EdgeInsets.all(10), child: Text(e.value)),
+            for (final j in ['CASHIER', 'ACCOUNTANT', 'MANAGER', 'STOREKEEPER']) Center(child: Icon(jobPresets[j]!.contains(e.key) ? Icons.check : Icons.remove, size: 18, color: jobPresets[j]!.contains(e.key) ? Colors.green : Colors.grey)),
+          ]),
       ])),
+      const SizedBox(height: 6),
+      const Text('المالك فقط: المستخدمون والكروت، الإعدادات والنسخ الاحتياطي والتفعيل، حذف صنف.', style: TextStyle(fontSize: 12)),
     ]);
   }
 }

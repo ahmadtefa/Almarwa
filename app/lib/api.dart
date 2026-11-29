@@ -20,6 +20,7 @@ class Api {
   String? token;
   bool mustChangePassword = false;
   String role = 'CASHIER';
+  List<String> perms = const ['sell', 'return'];
   String name = '';
 
   Map<String, String> get _h => {
@@ -68,6 +69,7 @@ class Api {
     final d = await post('/auth/login', {'username': u, 'password': p});
     token = d['token'];
     role = d['role'];
+    perms = _permsFrom(d);
     name = d['name'];
     mustChangePassword = d['mustChangePassword'] == true;
   }
@@ -77,6 +79,7 @@ class Api {
     final d = await post('/auth/badge-login', {'code': code});
     token = d['token'];
     role = d['role'];
+    perms = _permsFrom(d);
     name = d['name'];
     mustChangePassword = false;
   }
@@ -88,6 +91,7 @@ class Api {
     images.clear();
     token = null;
     role = 'CASHIER';
+    perms = const ['sell', 'return'];
     name = '';
     mustChangePassword = false;
   }
@@ -95,6 +99,15 @@ class Api {
   bool get isOwner => role == 'OWNER';
   bool get isManager => role == 'MANAGER';
   bool get canManage => role == 'OWNER' || role == 'MANAGER';
+
+  /// What this user may do (the server decides; the app only hides what would be refused).
+  bool can(String perm) => role == 'OWNER' || perms.contains(perm);
+
+  static List<String> _permsFrom(dynamic d) {
+    final p = d['perms'];
+    if (p is List) return [for (final x in p) '$x'];
+    return d['role'] == 'CASHIER' ? ['sell', 'return'] : ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'reports', 'shifts_all'];
+  }
 
   Future<void> changePassword(String oldP, String newP) async {
     await post('/auth/change-password', {'oldPassword': oldP, 'newPassword': newP});

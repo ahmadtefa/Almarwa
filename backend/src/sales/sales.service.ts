@@ -4,6 +4,7 @@ import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
 import { AuthService } from '../auth/auth.service';
+import { can } from '../auth/permissions';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -91,7 +92,7 @@ export class SalesService {
       const maxPct = Number((await tx.setting.findUnique({ where: { key: 'maxDiscountPct' } }))?.value ?? 100);
       const user = await tx.user.findUnique({ where: { id: userId } });
       // cap covers line discounts AND invoice discount together, measured on the undiscounted total
-      if (user!.role === 'CASHIER' && (discount + lineDiscAll) * 100 > grossAll * maxPct)
+      if (!can(user!, 'discount_unlimited') && (discount + lineDiscAll) * 100 > grossAll * maxPct)
         fail(`الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
       const total = subtotal - discount;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
@@ -101,7 +102,7 @@ export class SalesService {
         // unpaid rest goes on a customer's account: only owner/manager, and only for a registered customer
         const party = input.partyId ? await tx.party.findUnique({ where: { id: input.partyId } }) : null;
         if (!party || party.kind !== 'CUSTOMER' || !party.active) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع، أو اختار عميل لو الباقي آجل.');
-        if (user!.role === 'CASHIER') fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
+        if (!can(user!, 'credit_sale')) fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
         credit = total - cash - card;
       }
       const change = Math.max(0, cash + card - total);
@@ -125,7 +126,7 @@ export class SalesService {
    * Refund = the share the customer really paid for those lines (line discount and invoice discount included),
    * so the sum of all returns of a receipt never exceeds what was paid.
    */
-  async returnSale(userId: number, role: string, number: number, input: ReturnInput = {}) {
+  async returnSale(userId: number, unlimited: boolean, number: number, input: ReturnInput = {}) {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
     if (key) {
       const prev = await this.db.saleReturn.findUnique({ where: { clientKey: key }, include: { lines: true, sale: true } });
@@ -178,7 +179,7 @@ export class SalesService {
 
         // a cashier returns small, recent receipts alone; bigger or older ones need the owner or a manager
         let approvedById: number | undefined;
-        if (role === 'CASHIER') {
+        if (!unlimited) {
           const st = async (k: string, d: string) => Number((await tx.setting.findUnique({ where: { key: k } }))?.value ?? d);
           const maxP = await st('cashierReturnMaxPiasters', '50000'), hours = await st('returnWindowHours', '24');
           const tooBig = total > maxP, tooOld = Date.now() - s!.at.getTime() > hours * 3600_000;

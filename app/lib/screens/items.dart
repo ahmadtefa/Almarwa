@@ -212,7 +212,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final owner = widget.api.role == 'OWNER', edit = widget.api.canManage;
+    final owner = widget.api.role == 'OWNER', edit = widget.api.can('items_edit');
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [

@@ -12,13 +12,13 @@ export class ShiftsService {
     return this.db.shift.create({ data: { userId, floatPiasters } });
   }
   openShifts() { return this.db.shift.findMany({ where: { closedAt: null }, include: { user: { select: { fullName: true } } }, orderBy: { id: 'asc' } }); }
-  async close(userId: number, countedPiasters: unknown, role = 'OWNER') {
+  async close(userId: number, countedPiasters: unknown, blind = false) {
     const s = await this.current(userId);
     if (!s) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول.');
-    return this.closeById(s!.id, countedPiasters, role);
+    return this.closeById(s!.id, countedPiasters, blind);
   }
   /** Counting is blind for a cashier: the answer says match, short or over, without the day's takings. */
-  async closeById(shiftId: number, countedPiasters: unknown, role = 'OWNER') {
+  async closeById(shiftId: number, countedPiasters: unknown, blind = false) {
     const s = await this.db.shift.findUnique({ where: { id: shiftId } });
     if (!s || s.closedAt) fail('الوردية دي مش مفتوحة.', 'اختار وردية مفتوحة.');
     if (typeof countedPiasters !== 'number' || !Number.isInteger(countedPiasters) || countedPiasters < 0 || countedPiasters > 1_000_000_000_00)
@@ -33,7 +33,7 @@ export class ShiftsService {
     const expected = s!.floatPiasters + (pe._sum.drawerPiasters ?? 0) - (ex._sum.amountPiasters ?? 0) + (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0) - (r._sum.refundCashPiasters ?? 0) - (r2._sum.refundCashPiasters ?? 0);
     const closed = await this.db.shift.update({ where: { id: s!.id }, data: { closedAt: new Date(), countedPiasters: counted, expectedPiasters: expected } });
     const diff = counted - expected;
-    if (role === 'CASHIER') return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
+    if (blind) return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
     return { ...closed, differencePiasters: diff, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
   }
 }

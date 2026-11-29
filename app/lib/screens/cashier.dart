@@ -116,7 +116,7 @@ class _CashierScreenState extends State<CashierScreen> {
     int? partyId;
     if (cash < total) {
       card = total - cash; // remainder by card, unless the owner/manager puts it on a customer's account
-      if (widget.api.canManage) {
+      if (widget.api.can('credit_sale')) {
         final r = await _remainderChoice(total - cash);
         if (r == null) { _refocus(); return; }
         if (r > 0) { partyId = r; card = 0; }

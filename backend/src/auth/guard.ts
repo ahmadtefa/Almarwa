@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
-import { Perm, ROLE_LABEL, can } from './permissions';
+import { Perm, ROLE_LABEL, can, permsOf } from './permissions';
 
 export const OwnerOnly = () => SetMetadata('need', 'owner');
 /** Requires a permission from the role's ready-made set (see permissions.ts). */
@@ -25,6 +25,7 @@ export class AuthGuard implements CanActivate {
     const u = await this.db.user.findUnique({ where: { id: req.user.sub } });
     if (!u || !u.active) fail('الحساب موقوف.', 'اطلب من صاحب المحل يفعّله.', 401);
     req.user.role = u.role;
+    req.user.perms = permsOf(u);
     if (u.mustChangePassword && !this.ref.getAllAndOverride('allowMustChange', h))
       fail('لازم تغيّر كلمة المرور قبل ما تكمل.', 'افتح «تغيير كلمة المرور» واكتب كلمة جديدة.', 403);
     // expired licence: read-only (viewing, reports, backup, activation still work)
@@ -33,7 +34,7 @@ export class AuthGuard implements CanActivate {
         && (await this.lic.status()).mode === 'expired')
       fail('انتهت فترة التجربة أو الترخيص.', 'افتح شاشة التفعيل (زر «تفعيل» أعلى الشاشة أو من الإعدادات) واكتب كود التفعيل من المورّد. بياناتك محفوظة وتقدر تشوفها.', 402);
     const need = this.ref.getAllAndOverride<Perm | undefined>('need', h);
-    if (need && !can(u.role, need))
+    if (need && !can(u, need))
       fail(need === 'owner' || need === 'users' || need === 'settings' || need === 'backup' || need === 'license'
         ? 'الإجراء ده لصاحب المحل فقط.' : `الإجراء ده مش متاح لنوع المستخدم (${ROLE_LABEL[u.role as 'OWNER']}).`,
         need === 'reports' || need === 'stock_manage' || need === 'items_edit' ? 'ادخل بحساب مدير أو صاحب المحل.' : 'ادخل بحساب صاحب المحل.', 403);

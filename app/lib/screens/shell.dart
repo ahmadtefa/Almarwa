@@ -95,13 +95,13 @@ class _ShellState extends State<Shell> {
     }
 
     final pages = <(String, IconData, Widget)>[
-      ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
-      if (api.canManage) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
-      if (api.canManage) ('المخزون', Icons.warehouse, StockScreen(api: api)),
-      ('الوردية', Icons.access_time, ShiftScreen(api: api)),
-      if (api.canManage) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
-      if (api.canManage) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
-      if (api.canManage) ('العملاء والموردين', Icons.people_alt_outlined, PartiesScreen(api: api)),
+      if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
+      if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
+      if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api)),
+      if (api.can('sell') || api.can('shifts_all')) ('الوردية', Icons.access_time, ShiftScreen(api: api)),
+      if (api.can('reports')) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
+      if (api.can('reports')) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
+      if (api.can('reports')) ('العملاء والموردين', Icons.people_alt_outlined, PartiesScreen(api: api)),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];

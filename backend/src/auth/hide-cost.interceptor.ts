@@ -18,7 +18,7 @@ export function stripCost(v: any): any {
 @Injectable()
 export class HideCostInterceptor implements NestInterceptor {
   intercept(ctx: ExecutionContext, next: CallHandler) {
-    const role = ctx.switchToHttp().getRequest()?.user?.role;
-    return next.handle().pipe(map(body => (role === 'CASHIER' ? stripCost(body) : body)));
+    const perms = ctx.switchToHttp().getRequest()?.user?.perms as string[] | undefined;
+    return next.handle().pipe(map(body => (perms && !perms.includes('cost') ? stripCost(body) : body)));
   }
 }

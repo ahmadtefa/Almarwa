@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { createHash, randomInt } from 'node:crypto';
 import { fail } from '../common/errors';
-import { Role } from './permissions';
+import { Role, Job, JOB_PERMS, ROLE_PERMS, TICKABLE, permsOf } from './permissions';
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -24,11 +24,37 @@ export class AuthService implements OnModuleInit {
     const u = await this.db.user.findUnique({ where: { username } });
     if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash)))
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName, mustChangePassword: u.mustChangePassword };
+    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
-  async createUser(username: string, password: string, fullName: string, role: Role = 'CASHIER') {
-    if (!['OWNER', 'MANAGER', 'CASHIER'].includes(role)) fail('نوع المستخدم غير صحيح.', 'اختار مالك أو مدير أو كاشير.');
+  /** Turns the screen's choice (job + ticks, or the old plain type) into what is stored. */
+  private access(b: { role?: string; job?: string; perms?: string[] }, cur?: { role: string; job: string | null }) {
+    const jobs = Object.keys(JOB_PERMS);
+    let role = b.role ?? cur?.role ?? 'CASHIER', job: string | null = cur?.job ?? null;
+    if (b.job !== undefined) {
+      if (b.job === 'OWNER') { role = 'OWNER'; job = null; }
+      else if (jobs.includes(b.job)) { job = b.job; role = b.job === 'CASHIER' ? 'CASHIER' : 'MANAGER'; }
+      else fail('الوظيفة غير صحيحة.', 'اختار كاشير أو محاسب أو مدير أو أمين مخزن.');
+    } else if (b.role !== undefined) {
+      if (!['OWNER', 'MANAGER', 'CASHIER'].includes(b.role)) fail('نوع المستخدم غير صحيح.', 'اختار مالك أو مدير أو كاشير.');
+      job = null;
+    }
+    const base: readonly string[] = role === 'OWNER' ? [] : job ? JOB_PERMS[job as Job] : ROLE_PERMS[role as Role];
+    let perms: string | null = null;
+    if (role !== 'OWNER' && b.perms !== undefined) {
+      if (!Array.isArray(b.perms) || b.perms.some(x => !(TICKABLE as readonly string[]).includes(x)))
+        fail('صلاحية غير معروفة.', 'اختار من القائمة الظاهرة في الشاشة فقط.');
+      const set = TICKABLE.filter(x => b.perms!.includes(x));
+      // same as the ready-made set = nothing stored, so later changes to the job's set still apply
+      perms = set.length === base.length && set.every(x => base.includes(x)) ? null : set.join(',');
+    } else if (role !== 'OWNER' && b.job === undefined && b.role === undefined && cur) {
+      perms = undefined as any; // unchanged
+    }
+    return { role: role as Role, job, perms };
+  }
+
+  async createUser(username: string, password: string, fullName: string, role: Role = 'CASHIER', job?: string, perms?: string[]) {
+    const acc = this.access({ role: job ? undefined : role, job, perms });
     username = (username ?? '').trim(); fullName = (fullName ?? '').trim();
     if (!username || !fullName) fail('الاسم أو اسم الدخول فاضي.', 'اكتب الاسم الكامل واسم الدخول.');
     password = password ?? '';
@@ -38,21 +64,27 @@ export class AuthService implements OnModuleInit {
     if (password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
     if (await this.db.user.findUnique({ where: { username } }))
       fail('اسم المستخدم موجود قبل كده.', 'اختار اسم تاني.');
-    return this.db.user.create({ data: { username, fullName, role, passwordHash: await bcrypt.hash(password, 10) },
-      select: { id: true, username: true, role: true, fullName: true } });
+    return this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10) },
+      select: { id: true, username: true, role: true, job: true, fullName: true } });
   }
 
   listUsers() {
-    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true } })
-      .then(r => r.map(({ badgeHash, ...u }) => ({ ...u, hasBadge: !!badgeHash })));
+    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, job: true, perms: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true } })
+      .then(r => r.map(({ badgeHash, perms, ...u }) => ({ ...u, hasBadge: !!badgeHash, perms: permsOf({ role: u.role, job: u.job, perms }) })));
   }
 
-  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; active?: boolean; password?: string }) {
+  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string }) {
     const u = await this.db.user.findUnique({ where: { id } });
     if (!u) fail('المستخدم مش موجود.', 'اختار مستخدم من القائمة.', 404);
     const data: any = {};
     if (b.fullName !== undefined) { if (!b.fullName.trim()) fail('الاسم فاضي.', 'اكتب الاسم الكامل.'); data.fullName = b.fullName.trim(); }
-    if (b.role !== undefined) { if (!['OWNER', 'MANAGER', 'CASHIER'].includes(b.role)) fail('نوع المستخدم غير صحيح.', 'اختار مالك أو مدير أو كاشير.'); data.role = b.role; }
+    if (b.role !== undefined || b.job !== undefined || b.perms !== undefined) {
+      const acc = this.access(b, u!);
+      if (acc.role !== u!.role) data.role = acc.role;
+      if (acc.job !== u!.job) data.job = acc.job;
+      if (acc.perms !== (undefined as any)) data.perms = acc.perms;
+      if (b.job !== undefined || b.role !== undefined) { if (b.perms === undefined) data.perms = null; }
+    }
     if (b.active !== undefined) data.active = !!b.active;
     const losesOwner = (data.role && data.role !== 'OWNER' && u!.role === 'OWNER') || (data.active === false && u!.role === 'OWNER');
     if (losesOwner) {
@@ -111,13 +143,13 @@ export class AuthService implements OnModuleInit {
       fail(u && !u.active ? 'الحساب موقوف.' : 'الكارت ده مش معروف أو اتلغى.', 'كلّم صاحب المحل علشان يصدر كارت جديد، أو ادخل باسم المستخدم وكلمة المرور.', 401);
     }
     this.cardFails.delete(ip);
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName, mustChangePassword: false };
+    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
   }
 
   /** Verifies an owner or manager login (used to approve a cashier's large return). */
   async verifyApprover(username: string, password: string) {
     const u = await this.db.user.findUnique({ where: { username: username ?? '' } });
-    if (!u || !u.active || !['OWNER', 'MANAGER'].includes(u.role) || !(await bcrypt.compare(password ?? '', u.passwordHash)))
+    if (!u || !u.active || !permsOf(u).includes('return_unlimited') || !(await bcrypt.compare(password ?? '', u.passwordHash)))
       fail('بيانات الموافقة غير صحيحة.', 'اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره.', 403);
     return u!.id;
   }

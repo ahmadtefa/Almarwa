@@ -45,6 +45,8 @@ model User {
   passwordHash       String
   fullName           String
   role               Role      @default(CASHIER)
+  job                String? // ready-made job: CASHIER, ACCOUNTANT, MANAGER, STOREKEEPER (owner has none)
+  perms              String? // the ticked permissions (comma list); empty = the job's ready-made set
   active             Boolean   @default(true)
   mustChangePassword Boolean   @default(true)
   badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
