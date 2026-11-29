@@ -32,7 +32,7 @@ class Api {
       if (body != null) req.body = jsonEncode(body);
       r = await http.Response.fromStream(await _c.send(req).timeout(const Duration(seconds: 15)));
     } catch (_) {
-      throw ApiError('تعذر الاتصال بالسيرفر. تأكد إن السيرفر شغال وإن عنوانه صحيح في شاشة الدخول.', 0);
+      throw ApiError('تعذر الاتصال بالسيرفر. تأكد إن السيرفر شغال وإن عنوانه صحيح (زرار الترس فوق في شاشة الدخول).', 0);
     }
     final text = utf8.decode(r.bodyBytes);
     final data = text.isEmpty ? null : jsonDecode(text);
@@ -68,6 +68,26 @@ class Api {
     name = d['name'];
     mustChangePassword = d['mustChangePassword'] == true;
   }
+
+  /// Cashier card: the scanned code is the whole login.
+  Future<void> badgeLogin(String code) async {
+    final d = await post('/auth/badge-login', {'code': code});
+    token = d['token'];
+    role = d['role'];
+    name = d['name'];
+    mustChangePassword = false;
+  }
+
+  void logout() {
+    token = null;
+    role = 'CASHIER';
+    name = '';
+    mustChangePassword = false;
+  }
+
+  bool get isOwner => role == 'OWNER';
+  bool get isManager => role == 'MANAGER';
+  bool get canManage => role == 'OWNER' || role == 'MANAGER';
 
   Future<void> changePassword(String oldP, String newP) async {
     await post('/auth/change-password', {'oldPassword': oldP, 'newPassword': newP});

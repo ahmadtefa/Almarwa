@@ -1,11 +1,108 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { OwnerOnly } from '../auth/guard';
+import { Need } from '../auth/guard';
+import { fail } from '../common/errors';
+import { lineAmount } from '../common/money';
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const costOf = (weight: boolean, cost: number, qty: number) => (weight ? Math.round((cost * qty) / 1000) : cost * qty);
+
+/** from/to are shop-local dates (inclusive). Default: today. A year at most. */
+function range(from?: string, to?: string) {
+  const ok = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!ok(from) || !ok(to)) fail('التاريخ غير صحيح.', 'اختار التاريخ من التقويم (سنة-شهر-يوم).');
+  const f = from ?? dayKey(new Date()), t = to ?? f;
+  const start = new Date(`${f}T00:00:00`), end = new Date(new Date(`${t}T00:00:00`).getTime() + 86400000);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) fail('التاريخ غير صحيح.', 'اختار التاريخ من التقويم.');
+  if (end <= start) fail('تاريخ البداية بعد تاريخ النهاية.', 'اختار «من» قبل «إلى».');
+  if (end.getTime() - start.getTime() > 366 * 86400000) fail('الفترة أطول من سنة.', 'اختار فترة أقصر من سنة.');
+  return { from: f, to: t, start, end };
+}
 
 @Controller('reports')
 export class ReportsController {
   constructor(private db: PrismaService) {}
-  @OwnerOnly() @Get('daily') async daily(@Query('date') date?: string) {
+
+  private async load(q: { start: Date; end: Date }) {
+    const sales = await this.db.sale.findMany({ where: { at: { gte: q.start, lt: q.end } }, orderBy: { number: 'asc' },
+      include: { lines: { include: { item: { select: { name: true, unitType: true } } } }, user: { select: { fullName: true } } } });
+    const returns = await this.db.saleReturn.findMany({ where: { at: { gte: q.start, lt: q.end } }, orderBy: { number: 'asc' },
+      include: { lines: { include: { saleLine: { include: { item: { select: { name: true, unitType: true } } } } } }, sale: { select: { number: true } }, },
+    });
+    return { sales, returns };
+  }
+  private saleCost = (s: any) => s.lines.reduce((a: number, l: any) => a + costOf(l.item.unitType === 'WEIGHT', l.unitCostPiasters, l.qty), 0);
+  private returnCost = (r: any) => r.damaged ? 0 : r.lines.reduce((a: number, l: any) => a + costOf(l.saleLine.item.unitType === 'WEIGHT', l.saleLine.unitCostPiasters, l.qty), 0);
+
+  /** Sales per day: count, sales, cash/card kept, discounts, returns, net and profit. */
+  @Need('reports') @Get('by-day') async byDay(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to), { sales, returns } = await this.load(q);
+    const days = new Map<string, any>();
+    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, netPiasters: 0, profitPiasters: 0 }); return days.get(k); };
+    for (const s of sales) {
+      const r = row(dayKey(s.at));
+      r.count++; r.grossPiasters += s.totalPiasters; r.cashPiasters += s.cashPiasters - s.changePiasters; r.cardPiasters += s.cardPiasters;
+      r.discountPiasters += s.discountPiasters; r.profitPiasters += s.totalPiasters - this.saleCost(s);
+    }
+    for (const x of returns) { const r = row(dayKey(x.at)); r.returnsPiasters += x.refundTotalPiasters; r.profitPiasters -= x.refundTotalPiasters - this.returnCost(x); }
+    const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters }));
+    const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
+    return { from: q.from, to: q.to, rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
+      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters') } };
+  }
+
+  /** Per product: quantity and value sold (before invoice-level discount), profit, and what came back. */
+  @Need('reports') @Get('by-item') async byItem(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to), { sales, returns } = await this.load(q);
+    const m = new Map<number, any>();
+    const row = (id: number, name: string, weight: boolean) => { if (!m.has(id)) m.set(id, { itemId: id, name, isWeight: weight, qty: 0, totalPiasters: 0, profitPiasters: 0, returnedQty: 0, returnedPiasters: 0 }); return m.get(id); };
+    for (const s of sales) for (const l of s.lines) {
+      const w = l.item.unitType === 'WEIGHT', net = lineAmount(l.item.unitType, l.unitPricePiasters, l.qty) - l.lineDiscountPiasters;
+      const r = row(l.itemId, l.item.name, w); r.qty += l.qty; r.totalPiasters += net; r.profitPiasters += net - costOf(w, l.unitCostPiasters, l.qty);
+    }
+    for (const x of returns) for (const l of x.lines) { const r = row(l.itemId, l.saleLine.item.name, l.saleLine.item.unitType === 'WEIGHT'); r.returnedQty += l.qty; r.returnedPiasters += l.amountPiasters; }
+    return { from: q.from, to: q.to, rows: [...m.values()].sort((a, b) => b.totalPiasters - a.totalPiasters) };
+  }
+
+  @Need('reports') @Get('by-cashier') async byCashier(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to), { sales, returns } = await this.load(q);
+    const users = await this.db.user.findMany({ select: { id: true, fullName: true } });
+    const name = new Map(users.map(u => [u.id, u.fullName]));
+    const m = new Map<number, any>();
+    const row = (id: number) => { if (!m.has(id)) m.set(id, { userId: id, name: name.get(id) ?? '-', count: 0, totalPiasters: 0, returnsCount: 0, returnsPiasters: 0 }); return m.get(id); };
+    for (const s of sales) { const r = row(s.userId); r.count++; r.totalPiasters += s.totalPiasters; }
+    for (const x of returns) { const r = row(x.userId); r.returnsCount++; r.returnsPiasters += x.refundTotalPiasters; }
+    return { from: q.from, to: q.to, rows: [...m.values()].sort((a, b) => b.totalPiasters - a.totalPiasters) };
+  }
+
+  @Need('reports') @Get('shifts') async shifts(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to);
+    const rows = await this.db.shift.findMany({ where: { openedAt: { gte: q.start, lt: q.end } }, orderBy: { id: 'desc' }, include: { user: { select: { fullName: true } }, sales: { select: { totalPiasters: true } } } });
+    return { from: q.from, to: q.to, rows: rows.map(s => ({ id: s.id, cashier: s.user.fullName, openedAt: s.openedAt, closedAt: s.closedAt, floatPiasters: s.floatPiasters,
+      salesPiasters: s.sales.reduce((a, x) => a + x.totalPiasters, 0), expectedPiasters: s.expectedPiasters, countedPiasters: s.countedPiasters,
+      differencePiasters: s.countedPiasters === null || s.expectedPiasters === null ? null : s.countedPiasters - s.expectedPiasters })) };
+  }
+
+  @Need('reports') @Get('returns') async returnsReport(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to), { returns } = await this.load(q);
+    const users = await this.db.user.findMany({ select: { id: true, fullName: true } });
+    const name = new Map(users.map(u => [u.id, u.fullName]));
+    const byReason: Record<string, { count: number; totalPiasters: number }> = {};
+    for (const r of returns) { const b = (byReason[r.reason] ??= { count: 0, totalPiasters: 0 }); b.count++; b.totalPiasters += r.refundTotalPiasters; }
+    return { from: q.from, to: q.to, byReason, totalPiasters: returns.reduce((a, r) => a + r.refundTotalPiasters, 0),
+      rows: returns.map(r => ({ returnNumber: r.number, saleNumber: r.sale.number, at: r.at, cashier: name.get(r.userId) ?? '-', approvedBy: r.approvedById ? name.get(r.approvedById) ?? null : null,
+        reason: r.reason, damaged: r.damaged, totalPiasters: r.refundTotalPiasters, cashPiasters: r.refundCashPiasters, cardPiasters: r.refundCardPiasters })) };
+  }
+
+  @Need('reports') @Get('stock') async stock() {
+    const v = await this.stockValue();
+    const low = await this.db.$queryRaw`SELECT id, name, stock, "minStock", "unitType" FROM "Item" WHERE active AND stock <= "minStock" ORDER BY name`;
+    const n = await this.db.item.count({ where: { active: true } });
+    return { ...v, itemCount: n, low };
+  }
+
+  @Need('reports') @Get('daily') async daily(@Query('date') date?: string) {
     const d = date ?? new Date().toISOString().slice(0, 10);
     const from = new Date(`${d}T00:00:00.000Z`), to = new Date(from.getTime() + 86400000);
     const s = await this.db.sale.aggregate({ where: { at: { gte: from, lt: to }, status: 'POSTED' },
@@ -16,7 +113,7 @@ export class ReportsController {
     return { date: d, count: s._count, totalPiasters: s._sum.totalPiasters ?? 0, cashPiasters: s._sum.cashPiasters ?? 0,
       cardPiasters: s._sum.cardPiasters ?? 0, profitEstimatePiasters: Number(p[0]?.profit ?? 0) };
   }
-  @OwnerOnly() @Get('stock-value') async stockValue() {
+  @Need('reports') @Get('stock-value') async stockValue() {
     const r = await this.db.$queryRaw<{ v: bigint | null }[]>`SELECT SUM(CASE WHEN "unitType" = 'WEIGHT' THEN ROUND(stock::numeric * "costPiasters" / 1000) ELSE stock::numeric * "costPiasters" END) AS v FROM "Item" WHERE active`;
     return { stockValueAtCostPiasters: Number(r[0]?.v ?? 0) };
   }

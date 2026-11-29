@@ -84,7 +84,7 @@ export class LicenseService {
     } else {
       const start = new Date((await this.setting('trialStart', () => new Date().toISOString()))!);
       const left = Math.ceil((start.getTime() + TRIAL_DAYS * 86400_000 - Date.now()) / 86400_000);
-      s = { mode: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(left, 0), seats: 2, expiresAt: null, machineId, licenseId: null };
+      s = { mode: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(left, 0), seats: 5, expiresAt: null, machineId, licenseId: null };
     }
     this.cache = { at: Date.now(), s };
     return s;

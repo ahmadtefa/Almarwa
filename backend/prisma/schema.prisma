@@ -9,8 +9,10 @@ datasource db {
 
 enum Role {
   OWNER
+  MANAGER
   CASHIER
 }
+
 enum MoveType {
   RECEIVE
   SALE
@@ -18,6 +20,7 @@ enum MoveType {
   ADJUST
   WRITE_OFF
 }
+
 enum UnitType {
   PIECE
   WEIGHT
@@ -25,108 +28,163 @@ enum UnitType {
 
 enum SaleStatus {
   POSTED
+  PARTIALLY_RETURNED
   RETURNED
+}
+
+enum RefundMethod {
+  SAME
+  CASH
+  CARD
 }
 
 // Money is integer piasters. Quantities are integers (units) in v1.
 model User {
-  id Int @id @default(autoincrement())
-  username String @unique
-  passwordHash String
-  fullName String
-  role Role @default(CASHIER)
-  active Boolean @default(true)
-  mustChangePassword Boolean @default(true)
-  sales Sale[]
-  shifts Shift[]
+  id                 Int       @id @default(autoincrement())
+  username           String    @unique
+  passwordHash       String
+  fullName           String
+  role               Role      @default(CASHIER)
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
+  badgeSetAt         DateTime?
+  sales              Sale[]
+  shifts             Shift[]
 }
+
 model Setting {
-  key String @id
+  key   String @id
   value String
 }
+
 model Category {
-  id Int @id @default(autoincrement())
-  name String @unique
+  id    Int    @id @default(autoincrement())
+  name  String @unique
   items Item[]
 }
 
 // WEIGHT items: stock and sale quantities are integer grams, price/cost are per kg.
 model Item {
-  id Int @id @default(autoincrement())
-  name String
-  categoryId Int?
-  category Category? @relation(fields: [categoryId], references: [id])
-  unitType UnitType @default(PIECE)
-  barcode String? @unique
-  unit String @default("قطعة")
-  costPiasters Int @default(0)
+  id            Int         @id @default(autoincrement())
+  name          String
+  categoryId    Int?
+  category      Category?   @relation(fields: [categoryId], references: [id])
+  unitType      UnitType    @default(PIECE)
+  barcode       String?     @unique
+  unit          String      @default("قطعة")
+  costPiasters  Int         @default(0)
   pricePiasters Int
-  minStock Int @default(0)
-  stock Int @default(0)
-  active Boolean @default(true)
-  moves StockMove[]
-  lines SaleLine[]
+  minStock      Int         @default(0)
+  stock         Int         @default(0)
+  active        Boolean     @default(true)
+  moves         StockMove[]
+  lines         SaleLine[]
+
   @@index([name])
 }
+
 model StockMove {
-  id Int @id @default(autoincrement())
-  itemId Int
-  item Item @relation(fields: [itemId], references: [id])
-  type MoveType
-  qty Int            // signed: + in, - out
-  note String?
+  id        Int      @id @default(autoincrement())
+  itemId    Int
+  item      Item     @relation(fields: [itemId], references: [id])
+  type      MoveType
+  qty       Int // signed: + in, - out
+  note      String?
   refSaleId Int?
-  userId Int
-  at DateTime @default(now())
+  userId    Int
+  at        DateTime @default(now())
+
   @@index([itemId, at])
 }
+
 model Shift {
-  id Int @id @default(autoincrement())
-  userId Int
-  user User @relation(fields: [userId], references: [id])
-  openedAt DateTime @default(now())
-  closedAt DateTime?
-  floatPiasters Int
-  countedPiasters Int?
+  id               Int       @id @default(autoincrement())
+  userId           Int
+  user             User      @relation(fields: [userId], references: [id])
+  openedAt         DateTime  @default(now())
+  closedAt         DateTime?
+  floatPiasters    Int
+  countedPiasters  Int?
   expectedPiasters Int?
-  sales Sale[]
+  sales            Sale[]
 }
+
 model Sale {
-  id Int @id @default(autoincrement())
-  number Int @unique        // gapless receipt number
-  shiftId Int
-  shift Shift @relation(fields: [shiftId], references: [id])
-  userId Int
-  user User @relation(fields: [userId], references: [id])
-  at DateTime @default(now())
-  subtotalPiasters Int
-  discountPiasters Int @default(0)
-  totalPiasters Int
-  cashPiasters Int @default(0)
-  cardPiasters Int @default(0)
-  changePiasters Int @default(0)
-  status SaleStatus @default(POSTED)
-  returnOfId Int?
-  clientKey String? @unique   // idempotency: a retried POST with the same key returns this sale
-  returnedAt DateTime?
-  returnShiftId Int?          // shift whose drawer paid the refund
-  refundCashPiasters Int @default(0)
-  refundCardPiasters Int @default(0)
-  lines SaleLine[]
+  id                 Int          @id @default(autoincrement())
+  number             Int          @unique // gapless receipt number
+  shiftId            Int
+  shift              Shift        @relation(fields: [shiftId], references: [id])
+  userId             Int
+  user               User         @relation(fields: [userId], references: [id])
+  at                 DateTime     @default(now())
+  subtotalPiasters   Int
+  discountPiasters   Int          @default(0)
+  totalPiasters      Int
+  cashPiasters       Int          @default(0)
+  cardPiasters       Int          @default(0)
+  changePiasters     Int          @default(0)
+  status             SaleStatus   @default(POSTED)
+  returnOfId         Int?
+  clientKey          String?      @unique // idempotency: a retried POST with the same key returns this sale
+  returnedAt         DateTime?
+  returnShiftId      Int? // shift whose drawer paid the refund
+  refundCashPiasters Int          @default(0)
+  refundCardPiasters Int          @default(0)
+  lines              SaleLine[]
+  returns            SaleReturn[]
+
   @@index([returnShiftId])
 }
+
 model SaleLine {
-  id Int @id @default(autoincrement())
-  saleId Int
-  sale Sale @relation(fields: [saleId], references: [id])
-  itemId Int
-  item Item @relation(fields: [itemId], references: [id])
-  qty Int
-  unitPricePiasters Int
-  unitCostPiasters Int
-  lineDiscountPiasters Int @default(0)
+  id                   Int              @id @default(autoincrement())
+  saleId               Int
+  sale                 Sale             @relation(fields: [saleId], references: [id])
+  itemId               Int
+  item                 Item             @relation(fields: [itemId], references: [id])
+  qty                  Int
+  unitPricePiasters    Int
+  unitCostPiasters     Int
+  lineDiscountPiasters Int              @default(0)
+  returnLines          SaleReturnLine[]
 }
+
+// One document per (partial or full) return. refundCash is paid from the drawer of shiftId.
+model SaleReturn {
+  id                  Int              @id @default(autoincrement())
+  number              Int              @unique // gapless return receipt number
+  saleId              Int
+  sale                Sale             @relation(fields: [saleId], references: [id])
+  userId              Int
+  approvedById        Int?
+  shiftId             Int
+  at                  DateTime         @default(now())
+  reason              String
+  method              RefundMethod     @default(SAME)
+  damaged             Boolean          @default(false)
+  refundTotalPiasters Int
+  refundCashPiasters  Int              @default(0)
+  refundCardPiasters  Int              @default(0)
+  clientKey           String?          @unique
+  lines               SaleReturnLine[]
+
+  @@index([shiftId])
+  @@index([at])
+}
+
+model SaleReturnLine {
+  id             Int        @id @default(autoincrement())
+  returnId       Int
+  ret            SaleReturn @relation(fields: [returnId], references: [id])
+  saleLineId     Int
+  saleLine       SaleLine   @relation(fields: [saleLineId], references: [id])
+  itemId         Int
+  qty            Int
+  amountPiasters Int
+}
+
 model Counter {
-  name String @id
-  value Int @default(0)
+  name  String @id
+  value Int    @default(0)
 }

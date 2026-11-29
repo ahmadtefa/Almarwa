@@ -106,9 +106,9 @@ void main() {
   testWidgets('scanner keystrokes still reach the barcode box after a button took focus', (t) async {
     t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
     await t.pumpAndSettle();
-    await t.tap(find.text('مرتجع بالرقم')); // opens a dialog
+    await t.tap(find.text('مرتجع بالرقم')); // opens the returns screen
     await t.pumpAndSettle();
-    await t.tap(find.text('إلغاء'));
+    await t.tap(find.byKey(const Key('backToSale')));
     await t.pumpAndSettle();
     expect(_scanHasFocus(t), isTrue); // focus came back after the dialog
     // drift focus away from the box on purpose
@@ -167,11 +167,11 @@ void main() {
     priceChanged = true; // price is now 12.00 on the server
     await t.pumpWidget(app()); // app opened again
     await t.pumpAndSettle();
-    expect(find.text('استرجاع (1)'), findsOneWidget);
+    expect(find.text('استدعاء معلّقة (1)'), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.f7); // resume
     await t.pumpAndSettle();
     expect(find.text('شاي'), findsOneWidget);
     expect(t.widget<Text>(find.byKey(const Key('total'))).data, '24.00'); // 2 x 12.00
-    expect(find.text('استرجاع (0)'), findsOneWidget);
+    expect(find.text('استدعاء معلّقة (0)'), findsOneWidget);
   });
 }

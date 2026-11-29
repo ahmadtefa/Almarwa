@@ -1,19 +1,46 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
+import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
+import '../theme.dart';
 import 'ui.dart';
+
+/// Shrinks a picked image to at most 384 px wide and returns PNG bytes (small enough for the server and the receipt).
+Future<Uint8List> shrinkLogo(Uint8List bytes) async {
+  final probe = await (await ui.instantiateImageCodec(bytes)).getNextFrame();
+  final w = probe.image.width;
+  probe.image.dispose();
+  final codec = await ui.instantiateImageCodec(bytes, targetWidth: w > 384 ? 384 : null);
+  final img = (await codec.getNextFrame()).image;
+  final data = await img.toByteData(format: ui.ImageByteFormat.png);
+  img.dispose();
+  return data!.buffer.asUint8List();
+}
 
 /// Owner-only: shop settings, licence, backup.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.api});
+  const SettingsScreen({super.key, required this.api, this.prefs});
   final Api api;
+  final Prefs? prefs;
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
+  final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
+  String? logo;
+  PrintPrefs pp = PrintPrefs();
+  List<Printer> printers = [];
+  String? serverMsg;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -22,12 +49,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = await guard(context, () => widget.api.get('/settings'));
     final l = await guard(context, () => widget.api.get('/license'));
     final b = await guard(context, () => widget.api.get('/backup'));
+    final lg = await guard(context, () => widget.api.get('/settings/logo'));
+    final ppl = await PrintPrefs.load();
+    List<Printer> pl = [];
+    try { pl = await Printing.listPrinters(); } catch (_) {}
+    String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (_) {}
     if (!mounted) return;
+    server.text = su ?? widget.api.baseUrl;
+    logo = lg?['data'] as String?; pp = ppl; printers = pl;
     setState(() {
-      if (s != null) { shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; }
+      if (s != null) { shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
     });
+  }
+
+  Future<void> _pickLogo() async {
+    final f = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['png', 'jpg', 'jpeg'], withData: true);
+    final bytes = f?.files.firstOrNull?.bytes;
+    if (bytes == null || !mounted) return;
+    try {
+      final png = await shrinkLogo(bytes);
+      if (!mounted) return;
+      final r = await guard(context, () => widget.api.put('/settings/logo', {'data': base64Encode(png)}));
+      if (r != null) _load();
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر قراءة الصورة. اختار ملف PNG أو JPG سليم.', error: true);
+    }
+  }
+
+  Future<void> _testPrint() async {
+    final now = DateTime.now();
+    final r = ReceiptData(shopName: shop.text, footer: footer.text, address: addr.text, phone: phone.text, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm,
+        number: 0, at: now, lines: [ReceiptLine('صنف تجريبي', '2', 1000, 2000)], subtotal: 2000, discount: 0, total: 2000, cash: 2000, card: 0, change: 0);
+    try { await printReceipt(r, prefs: pp, silent: true); } catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وإنها الطابعة المختارة.', error: true); }
   }
 
   String _licText() {
@@ -42,13 +97,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text('بيانات المحل', style: Theme.of(context).textTheme.titleMedium),
       TextField(key: const Key('shopName'), controller: shop, decoration: const InputDecoration(labelText: 'اسم المحل (يظهر على الإيصال)')),
+      TextField(controller: addr, decoration: const InputDecoration(labelText: 'العنوان (يظهر على الإيصال)')),
+      TextField(controller: phone, decoration: const InputDecoration(labelText: 'التليفون (يظهر على الإيصال)')),
       TextField(controller: footer, decoration: const InputDecoration(labelText: 'سطر آخر الإيصال')),
       TextField(controller: disc, decoration: const InputDecoration(labelText: 'أقصى خصم للكاشير %')),
       const SizedBox(height: 8),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton(key: const Key('saveSettings'), onPressed: () async {
-        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text}));
+        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text}));
         if (r != null && mounted) toast(context, 'اتحفظت الإعدادات.');
       }, child: const Text('حفظ'))),
+      const Divider(height: 32),
+      Text('لوجو المحل (على الإيصال والتقارير)', style: Theme.of(context).textTheme.titleMedium),
+      Row(children: [
+        if (logo != null) Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Image.memory(base64Decode(logo!), height: 64, key: const Key('logoPreview'))),
+        OutlinedButton.icon(key: const Key('pickLogo'), onPressed: _pickLogo, icon: const Icon(Icons.image), label: Text(logo == null ? 'اختار صورة اللوجو' : 'غيّر اللوجو')),
+        if (logo != null) TextButton(key: const Key('removeLogo'), onPressed: () async { final r = await guard(context, () => widget.api.delete('/settings/logo')); if (r != null) _load(); }, child: const Text('شيل اللوجو')),
+      ]),
+      const Divider(height: 32),
+      Text('المرتجعات', style: Theme.of(context).textTheme.titleMedium),
+      TextField(key: const Key('retMax'), controller: retMax, decoration: const InputDecoration(labelText: 'أقصى مبلغ مرتجع يعمله الكاشير لوحده (فوقه محتاج موافقة مدير)')),
+      TextField(key: const Key('retHours'), controller: retHours, decoration: const InputDecoration(labelText: 'مهلة المرتجع بالساعات (بعدها محتاج موافقة مدير)')),
+      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(key: const Key('saveReturns'), onPressed: () async {
+        final m = parseMoney(retMax.text);
+        if (m == null) { toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط.', error: true); return; }
+        final r = await guard(context, () => widget.api.put('/settings', {'cashierReturnMaxPiasters': '$m', 'returnWindowHours': retHours.text.trim()}));
+        if (r != null && mounted) toast(context, 'اتحفظت إعدادات المرتجع.');
+      }, child: const Text('حفظ إعدادات المرتجع'))),
+      const Divider(height: 32),
+      Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
+      SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('بيطبع على الطابعة المختارة بدون نافذة. لازم تختار طابعة.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
+      DropdownButtonFormField<String?>(
+        key: const Key('printerPick'),
+        initialValue: printers.any((p) => p.url == pp.printerUrl) ? pp.printerUrl : null,
+        decoration: const InputDecoration(labelText: 'الطابعة'),
+        items: [const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')), for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name))],
+        onChanged: (v) async { setState(() { pp.printerUrl = v; pp.printerName = printers.where((p) => p.url == v).firstOrNull?.name; }); await pp.save(); },
+      ),
+      const SizedBox(height: 8),
+      Row(children: [
+        const Text('عرض الورق:'),
+        const SizedBox(width: 8),
+        SegmentedButton<int>(key: const Key('paper'), segments: const [ButtonSegment(value: 80, label: Text('80 مم')), ButtonSegment(value: 58, label: Text('58 مم'))], selected: {pp.paperMm}, onSelectionChanged: (v) async { setState(() => pp.paperMm = v.first); await pp.save(); }),
+        const SizedBox(width: 24),
+        const Text('عدد النسخ:'),
+        IconButton(icon: const Icon(Icons.remove), onPressed: pp.copies > 1 ? () async { setState(() => pp.copies--); await pp.save(); } : null),
+        Text('${pp.copies}'),
+        IconButton(icon: const Icon(Icons.add), onPressed: pp.copies < 5 ? () async { setState(() => pp.copies++); await pp.save(); } : null),
+      ]),
+      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي'))),
+      const Divider(height: 32),
+      Text('الاتصال بالسيرفر', style: Theme.of(context).textTheme.titleMedium),
+      TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'عنوان السيرفر', helperText: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.')),
+      Row(children: [
+        OutlinedButton(key: const Key('testServer'), onPressed: () async { try { await Api(server.text.trim()).get('/ping'); setState(() => serverMsg = 'الاتصال شغال.'); } on ApiError catch (e) { setState(() => serverMsg = e.message); } }, child: const Text('جرّب الاتصال')),
+        const SizedBox(width: 8),
+        FilledButton(key: const Key('saveServer'), onPressed: () async { widget.api.baseUrl = server.text.trim(); try { await (await SharedPreferences.getInstance()).setString('serverUrl', widget.api.baseUrl); } catch (_) {} if (mounted) toast(context, 'اتحفظ عنوان السيرفر.'); }, child: const Text('حفظ العنوان')),
+      ]),
+      if (serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(serverMsg!)),
+      const Divider(height: 32),
+      Text('الشكل', style: Theme.of(context).textTheme.titleMedium),
+      if (widget.prefs != null) ListenableBuilder(listenable: widget.prefs!, builder: (_, __) => Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SegmentedButton<bool>(segments: const [ButtonSegment(value: false, label: Text('فاتح')), ButtonSegment(value: true, label: Text('داكن'))], selected: {widget.prefs!.dark}, onSelectionChanged: (v) => widget.prefs!.setDark(v.first)),
+        const Text('حجم الخط:'),
+        IconButton(onPressed: stepScale(widget.prefs!.scale, -1) == null ? null : widget.prefs!.smaller, icon: const Icon(Icons.remove)),
+        Text(scalePercent(widget.prefs!.scale)),
+        IconButton(onPressed: stepScale(widget.prefs!.scale, 1) == null ? null : widget.prefs!.bigger, icon: const Icon(Icons.add)),
+        TextButton(onPressed: widget.prefs!.resetScale, child: const Text('الحجم الأصلي')),
+      ])),
       const Divider(height: 32),
       Text('الترخيص', style: Theme.of(context).textTheme.titleMedium),
       Text(_licText(), key: const Key('licText')),

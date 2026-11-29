@@ -1,11 +1,22 @@
-import { Body, Controller, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Req } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { AllowMustChange, OwnerOnly, Public } from './guard';
+import { AllowMustChange, Need, Public } from './guard';
 
 @Controller('auth')
 export class AuthController {
   constructor(private s: AuthService) {}
   @Public() @Post('login') login(@Body() b: { username: string; password: string }) { return this.s.login(b.username, b.password); }
+  @Public() @Post('badge-login') badge(@Body() b: { code: string }, @Req() r: any) { return this.s.badgeLogin(b.code, r.ip); }
   @AllowMustChange() @Post('change-password') change(@Body() b: any, @Req() r: any) { return this.s.changePassword(r.user.sub, b.oldPassword, b.newPassword); }
-  @OwnerOnly() @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER'); }
+  @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER'); }
+}
+
+@Controller('users')
+export class UsersController {
+  constructor(private s: AuthService) {}
+  @Need('users') @Get() list() { return this.s.listUsers(); }
+  @Need('users') @Post() create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER'); }
+  @Need('users') @Put(':id') update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) { return this.s.updateUser(r.user.sub, id, b); }
+  @Need('users') @Put(':id/badge') setBadge(@Param('id', ParseIntPipe) id: number, @Body() b: { code?: string }) { return this.s.setBadge(id, b?.code); }
+  @Need('users') @Delete(':id/badge') clearBadge(@Param('id', ParseIntPipe) id: number) { return this.s.clearBadge(id); }
 }

@@ -3,7 +3,10 @@ import 'dart:io' show File, Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 import '../api.dart';
+import '../badge_scanner.dart';
+import '../theme.dart';
 
 /// Last lines of the server log (C:\ProgramData\AlmarwaLite\server.log) so the real startup error is visible on the login screen.
 String serverLogHint({String? logPath}) {
@@ -21,8 +24,9 @@ String serverLogHint({String? logPath}) {
 }
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.api, required this.onDone});
+  const LoginScreen({super.key, required this.api, required this.onDone, this.prefs});
   final Api api;
+  final Prefs? prefs;
   final VoidCallback onDone;
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -32,11 +36,74 @@ class _LoginScreenState extends State<LoginScreen> {
   final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), url = TextEditingController();
   String? error;
   bool busy = false, changing = false;
+  final scanner = BadgeScanner();
+  final clock = Stopwatch()..start();
+
+  /// A cashier card is a Code128 barcode: the reader types it fast and presses Enter.
+  bool _key(KeyEvent e) {
+    if (!mounted || changing || busy || e is! KeyDownEvent) return false;
+    final ms = clock.elapsedMilliseconds;
+    if (e.logicalKey == LogicalKeyboardKey.enter || e.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      final code = scanner.enter(ms);
+      if (code != null) { _badge(code); return true; }
+      return false;
+    }
+    final ch = e.character;
+    if (ch != null && ch.isNotEmpty && ch.codeUnitAt(0) >= 32) scanner.char(ch, ms);
+    return false;
+  }
+
+  Future<void> _badge(String code) async {
+    u.clear(); p.clear();
+    setState(() { busy = true; error = null; });
+    try {
+      widget.api.baseUrl = url.text.trim();
+      await widget.api.badgeLogin(code);
+      widget.onDone();
+    } on ApiError catch (e) {
+      setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _server() async {
+    final t = TextEditingController(text: url.text);
+    String? msg;
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
+      title: const Text('إعدادات الاتصال'),
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('عنوان السيرفر: على جهاز السيرفر سيبه http://localhost:3100. على باقي الأجهزة اكتب عنوان جهاز السيرفر مثل http://192.168.1.10:3100.'),
+        const SizedBox(height: 8),
+        TextField(key: const Key('server'), controller: t, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'عنوان السيرفر')),
+        if (msg != null) Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText(msg!)),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+        OutlinedButton(key: const Key('testServer'), onPressed: () async {
+          final probe = Api(t.text.trim());
+          try { await probe.get('/ping'); set(() => msg = 'الاتصال شغال.'); } on ApiError catch (e) { set(() => msg = e.message); }
+        }, child: const Text('جرّب الاتصال')),
+        FilledButton(key: const Key('saveServer'), onPressed: () => Navigator.pop(c, true), child: const Text('حفظ')),
+      ],
+    )));
+    if (ok == true && mounted) {
+      setState(() => url.text = t.text.trim());
+      try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text); } catch (_) {}
+    }
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     url.text = widget.api.baseUrl;
+    HardwareKeyboard.instance.addHandler(_key);
     // remember the server address per PC (cashier PCs point at the shop server)
     SharedPreferences.getInstance().then((p) async {
       final saved = p.getString('serverUrl');
@@ -84,20 +151,22 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Center(
+      body: Stack(children: [
+       Positioned(top: 12, right: 12, child: IconButton(key: const Key('gear'), tooltip: 'إعدادات الاتصال', icon: const Icon(Icons.settings), onPressed: _server)),
+       Center(
         child: SingleChildScrollView(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 380),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('المروه لايت', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+              Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 110, errorBuilder: (_, __, ___) => Text('المروه لايت', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium)),
               const SizedBox(height: 24),
               if (!changing) ...[
-                TextField(key: const Key('server'), controller: url, decoration: const InputDecoration(labelText: 'عنوان السيرفر')),
                 TextField(key: const Key('user'), controller: u, decoration: const InputDecoration(labelText: 'اسم المستخدم')),
                 TextField(key: const Key('pass'), controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور'), onSubmitted: (_) => _login()),
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('loginBtn'), onPressed: busy ? null : _login, child: const Text('دخول')),
+                const Padding(padding: EdgeInsets.only(top: 12), child: Text('الكاشير: امسح كارتك بالقارئ للدخول.', textAlign: TextAlign.center)),
               ] else ...[
                 const Text('لازم تغيّر كلمة المرور قبل ما تبدأ.', textAlign: TextAlign.center),
                 TextField(key: const Key('newpass'), controller: newP, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة (8 على الأقل)')),
@@ -109,6 +178,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         )),
       ),
+      ]),
     );
   }
 }

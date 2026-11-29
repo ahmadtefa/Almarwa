@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Put } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { OwnerOnly } from '../auth/guard';
 import { fail } from '../common/errors';
 
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10' };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24' };
 
 @Controller('settings')
 export class SettingsController {
@@ -18,8 +18,27 @@ export class SettingsController {
     const pct = b.maxDiscountPct;
     if (pct !== undefined && !(Number.isInteger(Number(pct)) && Number(pct) >= 0 && Number(pct) <= 100))
       fail('نسبة الخصم المسموحة غير صحيحة.', 'اكتب رقم صحيح من 0 إلى 100.');
+    for (const [k, lo, hi, what] of [['cashierReturnMaxPiasters', 0, 100_000_000, 'حد مرتجع الكاشير'], ['returnWindowHours', 1, 8760, 'مهلة المرتجع بالساعات']] as const)
+      if (b[k] !== undefined && !(Number.isInteger(Number(b[k])) && Number(b[k]) >= lo && Number(b[k]) <= hi))
+        fail(`${what} غير صحيح.`, `اكتب رقم صحيح من ${lo} إلى ${hi}.`);
     for (const k of Object.keys(DEFAULTS))
       if (b[k] !== undefined) await this.db.setting.upsert({ where: { key: k }, create: { key: k, value: String(b[k]) }, update: { value: String(b[k]) } });
     return this.get();
   }
+
+  /** Shop logo: a PNG made by the app (max 384 px wide), kept in the data so backups carry it. */
+  @Get('logo') async logo() {
+    const r = await this.db.setting.findUnique({ where: { key: 'shopLogo' } });
+    return { data: r?.value ?? null };
+  }
+  @OwnerOnly() @Put('logo') async setLogo(@Body() b: { data?: string }) {
+    const data = String(b?.data ?? '');
+    if (!/^[A-Za-z0-9+/=]+$/.test(data) || data.length > 900_000) fail('ملف اللوجو غير صالح أو كبير.', 'اختار صورة PNG أو JPG أصغر من 2 ميجا.');
+    const head = Buffer.from(data.slice(0, 16), 'base64');
+    const png = head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), jpg = head[0] === 0xff && head[1] === 0xd8;
+    if (!png && !jpg) fail('الملف ده مش صورة PNG أو JPG.', 'اختار صورة بصيغة PNG أو JPG.');
+    await this.db.setting.upsert({ where: { key: 'shopLogo' }, create: { key: 'shopLogo', value: data }, update: { value: data } });
+    return { ok: true };
+  }
+  @OwnerOnly() @Delete('logo') async clearLogo() { await this.db.setting.deleteMany({ where: { key: 'shopLogo' } }); return { ok: true }; }
 }

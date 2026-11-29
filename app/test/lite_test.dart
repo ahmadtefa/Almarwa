@@ -1,0 +1,182 @@
+import 'dart:convert';
+import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/badge_scanner.dart';
+import 'package:almarwa_lite/main.dart';
+import 'package:almarwa_lite/printing_pdf.dart';
+import 'package:almarwa_lite/receipts.dart';
+import 'package:almarwa_lite/screens/reports.dart';
+import 'package:almarwa_lite/screens/returns.dart';
+import 'package:almarwa_lite/theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+http.Response js(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(o)), code, headers: {'content-type': 'application/json; charset=utf-8'});
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
+
+  test('barcode reader is told apart from typing', () {
+    final s = BadgeScanner();
+    var t = 0;
+    for (final c in '9912345678'.split('')) { s.char(c, t); t += 10; }
+    expect(s.enter(t), '9912345678');
+    // a person typing slowly is not a scan
+    for (final c in '99123456'.split('')) { s.char(c, t); t += 400; }
+    expect(s.enter(t), isNull);
+    // too short even if fast
+    for (final c in 'abc'.split('')) { s.char(c, t); t += 5; }
+    expect(s.enter(t), isNull);
+  });
+
+  test('text size steps stay in range and the theme has the KAYAN colours and font', () {
+    expect(stepScale(1.0, 1), 1.05);
+    expect(stepScale(1.4, 1), isNull);
+    expect(stepScale(0.9, -1), isNull);
+    expect(normalizeScale(9), 1.4);
+    expect(normalizeScale(double.nan), 1.0);
+    expect(scalePercent(1.15), '115%');
+    final th = buildTheme(Brightness.light);
+    expect(th.colorScheme.primary, Brand.primary);
+    expect(th.textTheme.bodyMedium?.fontFamily, Brand.family);
+    expect(buildTheme(Brightness.dark).colorScheme.primary, Brand.sky);
+  });
+
+  test('prefs: size and dark mode persist', () async {
+    final p = Prefs();
+    p.bigger(); p.setDark(true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final q = await Prefs.load();
+    expect(q.scale, 1.05); expect(q.dark, isTrue);
+  });
+
+  test('receipts build for 80 mm, 58 mm, reprint and return', () async {
+    ReceiptData mk({int mm = 80, bool ret = false, bool rep = false}) => ReceiptData(
+        shopName: 'المروه', footer: 'شكراً', address: 'شارع التحرير', phone: '0100', cashier: 'منى', paperMm: mm, reprint: rep, isReturn: ret, refSale: ret ? 5 : null, reason: 'عيب',
+        number: 7, at: DateTime(2026, 11, 29, 10, 5), lines: [ReceiptLine('شاي', '2', 1000, 2000)], subtotal: 2000, discount: 0, total: 2000, cash: 2000, card: 0, change: 0);
+    for (final r in [mk(), mk(mm: 58), mk(rep: true), mk(ret: true)]) {
+      expect(String.fromCharCodes((await buildReceiptPdf(r)).take(4)), '%PDF');
+    }
+    expect(String.fromCharCodes((await buildCardPdf('المروه', 'منى', '9912345678')).take(4)), '%PDF');
+    expect(String.fromCharCodes((await buildTablePdf(shop: 'م', title: 'ت', period: 'ف', headers: ['أ', 'ب'], rows: [['1', '2']], totals: ['x', 'y'])).take(4)), '%PDF');
+  });
+
+  test('report tables and CSV', () {
+    final d = {'rows': [{'day': '2026-11-29', 'count': 2, 'grossPiasters': 15000, 'cashPiasters': 10000, 'cardPiasters': 5000, 'discountPiasters': 0, 'returnsPiasters': 1000, 'netPiasters': 14000, 'profitPiasters': 4000}],
+      'totals': {'count': 2, 'grossPiasters': 15000, 'cashPiasters': 10000, 'cardPiasters': 5000, 'discountPiasters': 0, 'returnsPiasters': 1000, 'netPiasters': 14000, 'profitPiasters': 4000}};
+    final t = tableFor('day', d);
+    expect(t.rows.single[2], '150.00');
+    expect(t.totals![7], '140.00');
+    final csv = csvOf(t);
+    expect(csv.startsWith('\uFEFF'), isTrue);
+    expect(csv, contains('"150.00"'));
+    expect(tableFor('shifts', {'rows': []}).rows, isEmpty);
+    expect(parseInvoiceNumber('S123'), 123);
+    expect(parseInvoiceNumber(' ١٢٣ '), 123);
+    expect(parseInvoiceNumber('abc'), isNull);
+  });
+
+  testWidgets('login by card: a fast scan signs a cashier in without a password; owner sees all menus, cashier only sell and shift', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    String? badge;
+    final client = MockClient((req) async {
+      if (req.url.path == '/auth/badge-login') { badge = jsonDecode(req.body)['code']; return js({'token': 't', 'role': 'CASHIER', 'name': 'منى', 'mustChangePassword': false}, 201); }
+      if (req.url.path == '/license') return js({'mode': 'licensed', 'daysLeft': null, 'seats': 5, 'machineId': 'x'});
+      return js([]);
+    });
+    await t.pumpWidget(AlmarwaApp(api: Api('http://x', client: client), prefs: Prefs()));
+    await t.pumpAndSettle();
+    for (final ch in '9912345678'.split('')) {
+      await t.sendKeyEvent(LogicalKeyboardKey.digit1, character: ch);
+    }
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(badge, '9912345678');
+    expect(find.byKey(const Key('nav-البيع')), findsOneWidget);
+    expect(find.byKey(const Key('nav-الوردية')), findsOneWidget);
+    for (final n in ['الأصناف', 'المخزون', 'التقارير', 'المستخدمون', 'الإعدادات', 'المرتجعات']) { expect(find.byKey(Key('nav-$n')), findsNothing); }
+    expect(find.text('مرتجع بالرقم'), findsOneWidget);
+    expect(find.textContaining('استدعاء معلّقة'), findsOneWidget);
+  });
+
+  testWidgets('owner menu, font size and dark mode buttons', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    final client = MockClient((req) async {
+      if (req.url.path == '/auth/login') return js({'token': 't', 'role': 'OWNER', 'name': 'صاحب', 'mustChangePassword': false}, 201);
+      if (req.url.path == '/license') return js({'mode': 'licensed', 'daysLeft': null, 'seats': 5, 'machineId': 'x'});
+      return js([]);
+    });
+    final prefs = Prefs();
+    await t.pumpWidget(AlmarwaApp(api: Api('http://x', client: client), prefs: prefs));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('user')), 'admin');
+    await t.enterText(find.byKey(const Key('pass')), 'x');
+    await t.tap(find.byKey(const Key('loginBtn')));
+    await t.pumpAndSettle();
+    for (final n in ['البيع', 'الأصناف', 'المخزون', 'الوردية', 'التقارير', 'المستخدمون', 'الإعدادات']) { expect(find.byKey(Key('nav-$n')), findsOneWidget); }
+    expect(find.byKey(const Key('nav-المرتجعات')), findsNothing);
+    await t.tap(find.byKey(const Key('fontPlus')));
+    await t.pump();
+    expect(prefs.scale, 1.05);
+    await t.tap(find.byKey(const Key('themeBtn')));
+    await t.pumpAndSettle();
+    expect(prefs.dark, isTrue);
+    await t.tap(find.byKey(const Key('nav-المستخدمون')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('newUser')), findsOneWidget);
+  });
+
+  testWidgets('returns screen: partial return, approval for a big one, receipt printed, back to sale', (t) async {
+    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    var needApproval = true;
+    Map<String, dynamic>? sent;
+    final sale = {'id': 9, 'number': 41, 'at': DateTime.now().toIso8601String(), 'status': 'POSTED', 'totalPiasters': 3000, 'subtotalPiasters': 3000, 'discountPiasters': 0, 'cashPiasters': 3000, 'cardPiasters': 0, 'changePiasters': 0, 'user': {'fullName': 'منى'},
+      'lines': [{'id': 1, 'itemId': 1, 'qty': 3, 'returnedQty': 0, 'unitPricePiasters': 1000, 'lineDiscountPiasters': 0, 'item': {'name': 'شاي', 'unitType': 'PIECE'}}]};
+    final client = MockClient((req) async {
+      if (req.url.path == '/sales/41' && req.method == 'GET') return js(sale);
+      if (req.url.path == '/sales/41/return') {
+        sent = jsonDecode(req.body) as Map<String, dynamic>;
+        if (needApproval && sent!['approver'] == null) return js({'message': 'مبلغ المرتجع أكبر من حد الكاشير. اطلب من المدير يكتب اسمه وكلمة مروره للموافقة.', 'code': 'NEEDS_APPROVAL'}, 403);
+        return js({'returnNumber': 3, 'number': 41, 'at': DateTime.now().toIso8601String(), 'reason': sent!['reason'], 'refundPiasters': 2000, 'refundCashPiasters': 2000, 'refundCardPiasters': 0, 'lines': [{'saleLineId': 1, 'qty': 2, 'amountPiasters': 2000}]}, 201);
+      }
+      return js([]);
+    });
+    final api = Api('http://x', client: client)..token = 't';
+    ReceiptData? printed;
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: ReturnsScreen(api: api, shop: ShopInfo(name: 'المروه'), print: (r) async => printed = r)));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('invoiceNo')), 'S41');
+    await t.tap(find.byKey(const Key('findInvoice')));
+    await t.pumpAndSettle();
+    expect(find.text('شاي'), findsOneWidget);
+    await t.tap(find.byKey(const Key('rl-1')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('rq-1')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '2');
+    await t.tap(find.text('تم'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('تأكيد رد 20.00'), findsOneWidget);
+    await t.tap(find.byKey(const Key('confirmReturn')));
+    await t.pumpAndSettle();
+    expect(find.text('محتاج موافقة مدير'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('apUser')), 'huda');
+    await t.enterText(find.byKey(const Key('apPass')), 'pw');
+    await t.tap(find.byKey(const Key('apOk')));
+    await t.pumpAndSettle();
+    expect(sent!['approver'], {'username': 'huda', 'password': 'pw'});
+    expect(sent!['lines'], [{'saleLineId': 1, 'qty': 2}]);
+    expect(find.byKey(const Key('returnDone')), findsOneWidget);
+    expect(find.byKey(const Key('refundCash')), findsOneWidget);
+    expect(find.byKey(const Key('refundCard')), findsNothing);
+    await t.tap(find.byKey(const Key('printReturn')));
+    await t.pumpAndSettle();
+    expect(printed!.isReturn, isTrue);
+    expect(printed!.total, 2000);
+    expect(printed!.refSale, 41);
+  });
+}

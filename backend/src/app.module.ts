@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
-import { AuthController } from './auth/auth.controller';
+import { AuthController, UsersController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { AuthGuard } from './auth/guard';
 import { ItemsController } from './items/items.controller';
@@ -22,7 +22,7 @@ import { ReportsController } from './reports/reports.controller';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [PingController, AuthController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, SettingsController, LicenseController, BackupController],
+  controllers: [PingController, AuthController, UsersController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, SettingsController, LicenseController, BackupController],
   providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

@@ -60,7 +60,11 @@ void main() {
     });
     await t.pumpWidget(AlmarwaApp(api: Api('http://x', client: client)));
     await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('gear')));
+    await t.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'http://shop-pc:3100'), findsOneWidget); // saved address restored
+    await t.tap(find.text('إلغاء'));
+    await t.pumpAndSettle();
     await t.enterText(find.byKey(const Key('user')), 'admin');
     await t.enterText(find.byKey(const Key('pass')), 'wrong');
     await t.tap(find.byKey(const Key('loginBtn')));
@@ -73,7 +77,7 @@ void main() {
     await t.enterText(find.byKey(const Key('newpass')), 'newpass123');
     await t.tap(find.byKey(const Key('changeBtn')));
     await t.pumpAndSettle();
-    expect(find.text('الكاشير'), findsWidgets);
+    expect(find.text('البيع'), findsWidgets);
     expect(find.byKey(const Key('scan')), findsOneWidget);
   });
 }
@@ -110,6 +114,8 @@ void licenseTests() {
       return http.Response('[]', 200);
     });
     await t.pumpWidget(AlmarwaApp(api: Api('http://localhost:3100', client: client)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('gear')));
     await t.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'http://localhost:3103'), findsOneWidget);
   });

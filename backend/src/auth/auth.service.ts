@@ -3,7 +3,9 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
+import { createHash, randomInt } from 'node:crypto';
 import { fail } from '../common/errors';
+import { Role } from './permissions';
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -25,7 +27,11 @@ export class AuthService implements OnModuleInit {
     return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
-  async createUser(username: string, password: string, fullName: string, role: 'OWNER' | 'CASHIER') {
+  async createUser(username: string, password: string, fullName: string, role: Role = 'CASHIER') {
+    if (!['OWNER', 'MANAGER', 'CASHIER'].includes(role)) fail('نوع المستخدم غير صحيح.', 'اختار مالك أو مدير أو كاشير.');
+    username = (username ?? '').trim(); fullName = (fullName ?? '').trim();
+    if (!username || !fullName) fail('الاسم أو اسم الدخول فاضي.', 'اكتب الاسم الكامل واسم الدخول.');
+    password = password ?? '';
     const seats = (await this.lic.status()).seats;
     if ((await this.db.user.count({ where: { active: true } })) >= seats)
       fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم قديم الأول أو اطلب ترخيص أكبر.');
@@ -34,6 +40,86 @@ export class AuthService implements OnModuleInit {
       fail('اسم المستخدم موجود قبل كده.', 'اختار اسم تاني.');
     return this.db.user.create({ data: { username, fullName, role, passwordHash: await bcrypt.hash(password, 10) },
       select: { id: true, username: true, role: true, fullName: true } });
+  }
+
+  listUsers() {
+    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true } })
+      .then(r => r.map(({ badgeHash, ...u }) => ({ ...u, hasBadge: !!badgeHash })));
+  }
+
+  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; active?: boolean; password?: string }) {
+    const u = await this.db.user.findUnique({ where: { id } });
+    if (!u) fail('المستخدم مش موجود.', 'اختار مستخدم من القائمة.', 404);
+    const data: any = {};
+    if (b.fullName !== undefined) { if (!b.fullName.trim()) fail('الاسم فاضي.', 'اكتب الاسم الكامل.'); data.fullName = b.fullName.trim(); }
+    if (b.role !== undefined) { if (!['OWNER', 'MANAGER', 'CASHIER'].includes(b.role)) fail('نوع المستخدم غير صحيح.', 'اختار مالك أو مدير أو كاشير.'); data.role = b.role; }
+    if (b.active !== undefined) data.active = !!b.active;
+    const losesOwner = (data.role && data.role !== 'OWNER' && u!.role === 'OWNER') || (data.active === false && u!.role === 'OWNER');
+    if (losesOwner) {
+      const others = await this.db.user.count({ where: { role: 'OWNER', active: true, id: { not: id } } });
+      if (others === 0) fail('ده آخر مالك شغال في البرنامج.', 'مينفعش توقفه أو تغيّر نوعه. أضف مالك تاني الأول.');
+    }
+    if (id === actorId && data.active === false) fail('مينفعش توقف حسابك بنفسك.', 'اطلب من مالك تاني.');
+    if (data.role && data.role !== 'CASHIER') data.badgeHash = null; // only cashiers use a login card
+    if (data.active === true && !u!.active) {
+      const seats = (await this.lic.status()).seats;
+      if ((await this.db.user.count({ where: { active: true } })) >= seats) fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم تاني أو اطلب ترخيص أكبر.');
+    }
+    if (b.password !== undefined) {
+      if (b.password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
+      data.passwordHash = await bcrypt.hash(b.password, 10); data.mustChangePassword = true;
+    }
+    await this.db.user.update({ where: { id }, data });
+    return (await this.listUsers()).find(x => x.id === id);
+  }
+
+  // ---- cashier login card (barcode) ----
+  private hashCode(code: string) { return createHash('sha256').update(`almarwa-card:${code}`).digest('hex'); }
+  private cardFails = new Map<string, { n: number; until: number }>();
+
+  /** Owner assigns a card: a code typed or scanned from a card he printed, or one generated here (shown once). */
+  async setBadge(id: number, code?: string) {
+    const u = await this.db.user.findUnique({ where: { id } });
+    if (!u) fail('المستخدم مش موجود.', 'اختار مستخدم من القائمة.', 404);
+    if (u!.role !== 'CASHIER') fail('كارت الدخول للكاشير فقط.', 'المالك والمدير بيدخلوا باسم المستخدم وكلمة المرور.');
+    let generated = false;
+    if (code === undefined || code === null || String(code).trim() === '') {
+      code = '99' + Array.from({ length: 10 }, () => randomInt(0, 10)).join(''); generated = true;
+    }
+    code = String(code).trim();
+    if (!/^[A-Za-z0-9._-]{6,32}$/.test(code)) fail('كود الكارت غير صالح.', 'الكود من 6 لـ 32 حرف أو رقم (إنجليزي) بدون مسافات. امسح الكارت بالقارئ أو اكتبه صح.');
+    if (await this.db.item.findFirst({ where: { barcode: code } })) fail('الكود ده نفس باركود صنف.', 'اختار كود تاني للكارت علشان ميتباعش كصنف.');
+    const h = this.hashCode(code);
+    const taken = await this.db.user.findUnique({ where: { badgeHash: h } });
+    if (taken && taken.id !== id) fail(`الكود ده مستخدم لكاشير تاني (${taken.fullName}).`, 'استخدم كارت مختلف.');
+    await this.db.user.update({ where: { id }, data: { badgeHash: h, badgeSetAt: new Date(), mustChangePassword: false } }); // a card cashier signs in with the card, not a password of his own
+    return { ok: true, ...(generated ? { code } : {}) };
+  }
+  async clearBadge(id: number) {
+    await this.db.user.update({ where: { id }, data: { badgeHash: null, badgeSetAt: null } });
+    return { ok: true };
+  }
+  async badgeLogin(code: string, ip = 'local') {
+    const f = this.cardFails.get(ip);
+    if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
+    const c = String(code ?? '').trim();
+    const u = c ? await this.db.user.findUnique({ where: { badgeHash: this.hashCode(c) } }) : null;
+    if (!u || !u.active || u.role !== 'CASHIER') {
+      const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
+      const n = prev + 1;
+      this.cardFails.set(ip, n >= 5 ? { n: 0, until: Date.now() + 60_000 } : { n, until: 0 });
+      fail(u && !u.active ? 'الحساب موقوف.' : 'الكارت ده مش معروف أو اتلغى.', 'كلّم صاحب المحل علشان يصدر كارت جديد، أو ادخل باسم المستخدم وكلمة المرور.', 401);
+    }
+    this.cardFails.delete(ip);
+    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName, mustChangePassword: false };
+  }
+
+  /** Verifies an owner or manager login (used to approve a cashier's large return). */
+  async verifyApprover(username: string, password: string) {
+    const u = await this.db.user.findUnique({ where: { username: username ?? '' } });
+    if (!u || !u.active || !['OWNER', 'MANAGER'].includes(u.role) || !(await bcrypt.compare(password ?? '', u.passwordHash)))
+      fail('بيانات الموافقة غير صحيحة.', 'اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره.', 403);
+    return u!.id;
   }
 
   async changePassword(userId: number, oldPassword: string, newPassword: string) {

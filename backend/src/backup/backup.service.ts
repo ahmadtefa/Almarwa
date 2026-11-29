@@ -7,9 +7,9 @@ import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Item', 'Shift', 'Sale', 'SaleLine', 'StockMove', 'Counter'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Item: 'item', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', StockMove: 'stockMove', Counter: 'counter' };
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt'];
+const TABLES = ['User', 'Setting', 'Category', 'Item', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'Counter'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Item: 'item', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', Counter: 'counter' };
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt'];
 const KEEP = 3;
 
 @Injectable()
@@ -79,7 +79,7 @@ export class BackupService implements OnModuleInit {
         });
         if (rows.length) await (tx as any)[DELEGATE[t]].createMany({ data: rows });
       }
-      for (const t of ['User', 'Category', 'Item', 'Shift', 'Sale', 'SaleLine', 'StockMove'])
+      for (const t of ['User', 'Category', 'Item', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove'])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
     }, { timeout: 120_000 });
     return { restored: file };

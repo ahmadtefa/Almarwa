@@ -7,6 +7,9 @@ import '../cart.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
+import '../receipts.dart';
+import 'returns.dart';
+import '../theme.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
@@ -23,6 +26,9 @@ class _CashierScreenState extends State<CashierScreen> {
   final focus = FocusNode();
   List<dynamic> results = [];
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
+  String? logoB64;
+  PrintPrefs pp = PrintPrefs();
+  ShopInfo get shopInfo => ShopInfo.fromSettings(shop, logoB64);
 
   @override
   void initState() {
@@ -30,6 +36,8 @@ class _CashierScreenState extends State<CashierScreen> {
     HardwareKeyboard.instance.addHandler(_hwKey);
     _loadHeld();
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
+    widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
+    PrintPrefs.load().then((v) { if (mounted) pp = v; });
   }
 
   /// Adds an item; weight items ask for the weight in kg first.
@@ -97,6 +105,8 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     if (!mounted) return;
+    final soldCart = cart;
+    if (pp.autoPrint) _printSale(sale, soldCart, reprint: false, silent: true);
     await showDialog(
       context: context,
       builder: (_) => AlertDialog(
@@ -106,22 +116,12 @@ class _CashierScreenState extends State<CashierScreen> {
           Text('نقدي: ${fmtMoney(sale['cashPiasters'])}   كارت: ${fmtMoney(sale['cardPiasters'])}'),
           const SizedBox(height: 12),
           const Text('الباقي للعميل', style: TextStyle(fontSize: 16)),
-          Text(fmtMoney(sale['changePiasters']), key: const Key('change'), style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Color(0xFF1B7F3B))),
+          Text(fmtMoney(sale['changePiasters']), key: const Key('change'), style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Brand.money)),
         ]),
         actions: [
           TextButton(
             key: const Key('printReceipt'),
-            onPressed: () async {
-              try {
-                await printReceipt(ReceiptData(
-                  shopName: '${shop['shopName']}', footer: '${shop['receiptFooter']}', number: sale['number'], at: DateTime.now(),
-                  lines: [for (final l in cart.lines) ReceiptLine(l.name, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
-                  subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
-                  cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']));
-              } catch (_) {
-                if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وجرّب تاني.', error: true);
-              }
-            },
+            onPressed: () => _printSale(sale, cart, reprint: false),
             child: const Text('طباعة الإيصال'),
           ),
           FilledButton(onPressed: () => Navigator.pop(context), child: const Text('تمام')),
@@ -130,6 +130,28 @@ class _CashierScreenState extends State<CashierScreen> {
     );
     setState(() => cart = Cart());
     _refocus();
+  }
+
+  Future<void> _printSale(Map<String, dynamic> sale, Cart c, {required bool reprint, bool silent = false}) async {
+    try {
+      final data = ReceiptData(
+        shopName: shopInfo.name, footer: shopInfo.footer, address: shopInfo.address, phone: shopInfo.phone, logo: decodeLogo(logoB64), cashier: widget.api.name,
+        number: sale['number'], at: DateTime.now(), reprint: reprint,
+        lines: [for (final l in c.lines) ReceiptLine(l.name, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
+        subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
+        cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']);
+      await printReceipt(data, prefs: pp, silent: silent);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وجرّب «طباعة الإيصال» تاني.', error: true);
+    }
+  }
+
+  /// Reprint of this cashier's last receipt, marked "نسخة".
+  Future<void> _reprintLast() async {
+    final d = await guard(context, () => widget.api.get('/sales/mine/last'));
+    if (d == null) { if (mounted) toast(context, 'مفيش فاتورة سابقة ليك.', error: true); return; }
+    try { await printReceipt(receiptFromSale(d as Map<String, dynamic>, shopInfo, reprint: true), prefs: pp, silent: false); }
+    catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true); }
   }
 
   Future<void> _refreshPrices() async {
@@ -141,11 +163,7 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   Future<void> _return() async {
-    final n = await ask(context, 'مرتجع: رقم الفاتورة', label: 'رقم الفاتورة', number: true);
-    final num = int.tryParse(n ?? '');
-    if (num == null) { _refocus(); return; }
-    final r = await guard(context, () => widget.api.post('/sales/$num/return'));
-    if (r != null && mounted) toast(context, 'اترجعت الفاتورة $num. رجّع للعميل كاش ${fmtMoney(r['refundCashPiasters'])}${(r['refundCardPiasters'] ?? 0) > 0 ? ' وكارت ${fmtMoney(r['refundCardPiasters'])} (على الماكينة)' : ''}.');
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReturnsScreen(api: widget.api, shop: shopInfo)));
     _refocus();
   }
 
@@ -359,7 +377,7 @@ class _CashierScreenState extends State<CashierScreen> {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(k), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]),
         );
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Card(
         margin: EdgeInsets.zero,
         color: cs.primary,
@@ -393,7 +411,7 @@ class _CashierScreenState extends State<CashierScreen> {
         height: 72,
         child: FilledButton.icon(
           key: const Key('payBtn'),
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1B7F3B)),
+          style: FilledButton.styleFrom(backgroundColor: Brand.money),
           icon: const Icon(Icons.payments_outlined, size: 32),
           onPressed: has ? _pay : null,
           label: const Text('دفع (F2)', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
@@ -407,13 +425,14 @@ class _CashierScreenState extends State<CashierScreen> {
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: OutlinedButton(onPressed: held.isNotEmpty && !has ? _resume : null, child: Text('استرجاع (${held.length})'))),
+        Expanded(child: OutlinedButton(onPressed: held.isNotEmpty && !has ? _resume : null, child: Text('استدعاء معلّقة (${held.length})'))),
         const SizedBox(width: 8),
         Expanded(child: OutlinedButton(onPressed: has ? () { setState(cart.clear); _refocus(); } : null, child: const Text('مسح الكل'))),
       ]),
-      const Spacer(),
-      TextButton.icon(onPressed: _return, icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم')),
-    ]);
+      const SizedBox(height: 8),
+      TextButton.icon(key: const Key('returnBtn'), onPressed: _return, icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم')),
+      TextButton.icon(key: const Key('reprintLast'), onPressed: _reprintLast, icon: const Icon(Icons.print), label: const Text('إعادة طباعة آخر فاتورة')),
+    ]));
   }
 }
 
@@ -464,7 +483,7 @@ class _PayDialogState extends State<PayDialog> {
             const Text('اكتب المبلغ بالأرقام فقط مثل 150 أو 150.50.', style: TextStyle(color: Colors.red))
           else if (change! >= 0) ...[
             const Text('الباقي للعميل'),
-            Text(fmtMoney(change), key: const Key('changePreview'), style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Color(0xFF1B7F3B))),
+            Text(fmtMoney(change), key: const Key('changePreview'), style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Brand.money)),
           ] else ...[
             const Text('المتبقي يتحاسب كارت'),
             Text(fmtMoney(-change), key: const Key('cardRemainder'), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),

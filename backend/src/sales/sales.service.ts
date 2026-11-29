@@ -3,6 +3,16 @@ import { PrismaService } from '../prisma.service';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
+import { AuthService } from '../auth/auth.service';
+
+export interface ReturnInput {
+  lines?: { saleLineId: number; qty: number }[];
+  reason?: string;
+  method?: 'SAME' | 'CASH' | 'CARD';
+  damaged?: boolean;
+  approver?: { username: string; password: string };
+  clientKey?: string;
+}
 
 export interface SaleInput {
   lines: { itemId: number; qty: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
@@ -14,7 +24,7 @@ export interface SaleInput {
 
 @Injectable()
 export class SalesService {
-  constructor(private db: PrismaService, private stock: StockService) {}
+  constructor(private db: PrismaService, private stock: StockService, private auth: AuthService) {}
 
   async create(userId: number, input: SaleInput) {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
@@ -91,25 +101,138 @@ export class SalesService {
     });
   }
 
-  /** Return the whole receipt: stock back, receipt marked, a negative return record is linked. */
-  async returnSale(userId: number, number: number) {
-    // the refund leaves the drawer of the shift that is open now, so it must be counted on that shift
+  /**
+   * Return (partly or fully) one receipt. Without `lines` everything still returnable comes back.
+   * Refund = the share the customer really paid for those lines (line discount and invoice discount included),
+   * so the sum of all returns of a receipt never exceeds what was paid.
+   */
+  async returnSale(userId: number, role: string, number: number, input: ReturnInput = {}) {
+    const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
+    if (key) {
+      const prev = await this.db.saleReturn.findUnique({ where: { clientKey: key }, include: { lines: true, sale: true } });
+      if (prev && prev.userId === userId) return this.returnResult(prev, prev.sale.number);
+    }
+    const reason = (input.reason ?? '').trim() || 'أخرى';
+    if (reason.length > 100) fail('سبب المرتجع طويل.', 'اكتب سبب أقصر من 100 حرف.');
+    const method = input.method ?? 'SAME';
+    if (!['SAME', 'CASH', 'CARD'].includes(method)) fail('طريقة رد المبلغ غير صحيحة.', 'اختار نقدي أو كارت أو زي طريقة الدفع.');
+    // the cash refund leaves the drawer of the shift that is open now, so it is counted on that shift
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان المرتجع يتسجل على الدرج.');
-    return this.db.$transaction(async tx => {
-      const s = await tx.sale.findUnique({ where: { number }, include: { lines: true } });
-      if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
-      if (s!.status === 'RETURNED') fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
-      // refund the way it was paid: cash that stayed in the drawer (cash - change), and the card part
-      const refundCash = s!.cashPiasters - s!.changePiasters, refundCard = s!.cardPiasters;
-      const flag = await tx.sale.updateMany({ where: { id: s!.id, status: 'POSTED' },
-        data: { status: 'RETURNED', returnedAt: new Date(), returnShiftId: shift!.id, refundCashPiasters: refundCash, refundCardPiasters: refundCard } });
-      if (flag.count === 0) fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
-      for (const l of [...s!.lines].sort((a, b) => a.itemId - b.itemId))
-        await this.stock.move(tx, l.itemId, 'RETURN', l.qty, userId, `مرتجع فاتورة ${number}`, s!.id);
-      return { number, refundPiasters: s!.totalPiasters, refundCashPiasters: refundCash, refundCardPiasters: refundCard };
-    });
+    try {
+      return await this.db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} FOR UPDATE`;
+        const s = await tx.sale.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
+        if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
+        if (s!.status === 'RETURNED') fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
+        const doneQty = new Map<number, number>(), doneAmt = new Map<number, number>();
+        for (const r of s!.returns) for (const l of r.lines) {
+          doneQty.set(l.saleLineId, (doneQty.get(l.saleLineId) ?? 0) + l.qty);
+          doneAmt.set(l.saleLineId, (doneAmt.get(l.saleLineId) ?? 0) + l.amountPiasters);
+        }
+        // net amount of every line after its own discount and its share of the invoice discount (cumulative rounding: shares add up exactly)
+        const nets = s!.lines.map(l => lineAmount(l.item.unitType, l.unitPricePiasters, l.qty) - l.lineDiscountPiasters);
+        const subtotal = nets.reduce((a, b) => a + b, 0);
+        let cum = 0, prevShare = 0;
+        const netAfter = new Map<number, number>();
+        s!.lines.forEach((l, i) => {
+          cum += nets[i];
+          const share = subtotal > 0 ? Math.round((s!.discountPiasters * cum) / subtotal) : 0;
+          netAfter.set(l.id, nets[i] - (share - prevShare)); prevShare = share;
+        });
+        const wanted = input.lines?.length ? input.lines
+          : s!.lines.map(l => ({ saleLineId: l.id, qty: l.qty - (doneQty.get(l.id) ?? 0) })).filter(x => x.qty > 0);
+        if (!wanted.length) fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
+        const seen = new Set<number>();
+        const rows = wanted.map(w => {
+          const l = s!.lines.find(x => x.id === w.saleLineId);
+          if (!l || seen.has(w.saleLineId)) fail('صنف المرتجع مش من الفاتورة دي.', 'اختار أصناف من نفس الفاتورة بس، وكل صنف مرة واحدة.');
+          seen.add(w.saleLineId);
+          const remaining = l!.qty - (doneQty.get(l!.id) ?? 0);
+          if (!Number.isInteger(w.qty) || w.qty <= 0) fail(`كمية مرتجع «${l!.item.name}» غير صحيحة.`, 'اكتب كمية أكبر من صفر.');
+          if (w.qty > remaining) fail(`كمية مرتجع «${l!.item.name}» أكبر من المتبقي (${remaining}).`, 'قلّل الكمية. الأصناف اللي اترجعت قبل كده مش بترجع تاني.');
+          const net = netAfter.get(l!.id)!, paidBack = doneAmt.get(l!.id) ?? 0;
+          const amount = w.qty === remaining ? net - paidBack : Math.round((net * w.qty) / l!.qty);
+          return { line: l!, qty: w.qty, amount: Math.max(0, amount) };
+        });
+        const total = rows.reduce((a, r) => a + r.amount, 0);
+
+        // a cashier returns small, recent receipts alone; bigger or older ones need the owner or a manager
+        let approvedById: number | undefined;
+        if (role === 'CASHIER') {
+          const st = async (k: string, d: string) => Number((await tx.setting.findUnique({ where: { key: k } }))?.value ?? d);
+          const maxP = await st('cashierReturnMaxPiasters', '50000'), hours = await st('returnWindowHours', '24');
+          const tooBig = total > maxP, tooOld = Date.now() - s!.at.getTime() > hours * 3600_000;
+          if (tooBig || tooOld) {
+            if (!input.approver?.username) {
+              const what = tooBig ? `مبلغ المرتجع أكبر من حد الكاشير (${maxP / 100}).` : `الفاتورة أقدم من ${hours} ساعة.`;
+              const fix = 'اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره للموافقة.';
+              throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'NEEDS_APPROVAL' }, 403);
+            }
+            approvedById = await this.auth.verifyApprover(input.approver.username, input.approver.password ?? '');
+          }
+        }
+
+        // how the money goes back
+        const keptCash = s!.cashPiasters - s!.changePiasters, paidCard = s!.cardPiasters;
+        const rc = s!.returns.reduce((a, r) => a + r.refundCashPiasters, 0), rd = s!.returns.reduce((a, r) => a + r.refundCardPiasters, 0);
+        const remCash = Math.max(0, keptCash - rc), remCard = Math.max(0, paidCard - rd);
+        let cash = 0, card = 0;
+        if (method === 'CASH') cash = total;
+        else if (method === 'CARD') {
+          if (total > remCard) fail('مفيش كارت كفاية يتردّ عليه المبلغ ده.', 'الفاتورة اتدفع منها بالكارت أقل من المطلوب. اختار نقدي أو زي طريقة الدفع.');
+          card = total;
+        } else {
+          card = keptCash + paidCard > 0 ? Math.min(remCard, Math.round((total * paidCard) / (keptCash + paidCard))) : 0;
+          cash = total - card;
+          if (cash > remCash) { card += cash - remCash; cash = remCash; }
+          if (card > remCard) { cash += card - remCard; card = remCard; }
+        }
+
+        await tx.counter.upsert({ where: { name: 'return' }, create: { name: 'return', value: 0 }, update: {} });
+        const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'return' RETURNING value`;
+        const doc = await tx.saleReturn.create({ data: {
+          number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,
+          refundTotalPiasters: total, refundCashPiasters: cash, refundCardPiasters: card, clientKey: key,
+          lines: { create: rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
+        if (!input.damaged)
+          for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))
+            await this.stock.move(tx, r.line.itemId, 'RETURN', r.qty, userId, `مرتجع فاتورة ${number}`, s!.id);
+        const allBack = s!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
+        await tx.sale.update({ where: { id: s!.id }, data: { status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED', returnedAt: new Date() } });
+        return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name, qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
+      });
+    } catch (e: any) {
+      if (key && e?.code === 'P2002') {
+        const prev = await this.db.saleReturn.findUnique({ where: { clientKey: key }, include: { lines: true, sale: true } });
+        if (prev && prev.userId === userId) return this.returnResult(prev, prev.sale.number);
+      }
+      throw e;
+    }
   }
 
-  byNumber(number: number) { return this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true } } } }); }
+  private returnResult(d: any, saleNumber: number, lines?: any[], status?: string) {
+    return { id: d.id, returnNumber: d.number, number: saleNumber, at: d.at, reason: d.reason, damaged: d.damaged, status,
+      refundPiasters: d.refundTotalPiasters, refundCashPiasters: d.refundCashPiasters, refundCardPiasters: d.refundCardPiasters,
+      lines: lines ?? d.lines.map((l: any) => ({ saleLineId: l.saleLineId, itemId: l.itemId, qty: l.qty, amountPiasters: l.amountPiasters })) };
+  }
+
+  /** A receipt with what is still returnable per line (for the returns screen and reprint). */
+  async byNumber(number: number) {
+    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, returns: { include: { lines: true } } } });
+    if (!s) return null;
+    const back = new Map<number, number>();
+    for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);
+    const { returns, passwordHash, ...rest } = s as any;
+    return { ...rest, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, returnedQty: back.get(l.id) ?? 0 })) };
+  }
+
+  /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */
+  recent(limit = 30) {
+    return this.db.sale.findMany({ orderBy: { number: 'desc' }, take: Math.min(Math.max(limit, 1), 100), select: { number: true, at: true, totalPiasters: true, status: true, user: { select: { fullName: true } } } });
+  }
+  async lastOf(userId: number) {
+    const s = await this.db.sale.findFirst({ where: { userId }, orderBy: { number: 'desc' }, select: { number: true } });
+    return s ? this.byNumber(s.number) : null;
+  }
 }
