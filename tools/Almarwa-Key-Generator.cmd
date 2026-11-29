@@ -6,7 +6,7 @@ rem Arabic instructions are in ACTIVATION-TOOL-AR.md (this file is ASCII only on
 chcp 65001 >nul
 set KAYAN_KEY_PREFIX=ALM1
 set KAYAN_REQUEST_PREFIX=ALMREQ1
-if "%KAYAN_LICENSE_HOME%"=="" set KAYAN_LICENSE_HOME=%USERPROFILE%\.almarwa-license-generator
+if "%KAYAN_LICENSE_HOME%"=="" set KAYAN_LICENSE_HOME=%USERPROFILE%\.kayan-license-generator
 
 set "TOOL=%~dp0license-generator\kayan-license.mjs"
 if not exist "%TOOL%" (
