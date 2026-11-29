@@ -172,3 +172,63 @@ describe('selling units', () => {
     expect(await db.itemUnit.count()).toBe(1);
   });
 });
+
+describe('customer and supplier accounts', () => {
+  let app: INestApplication, db: PrismaService, h: any, tok = '', cash = '';
+  const A = (t: string) => ({ Authorization: `Bearer ${t}` });
+  beforeAll(async () => {
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer();
+    await db.$executeRawUnsafe('TRUNCATE "PartyEntry","Party","ItemUnit","Expense","ExpenseCategory","SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","Shift","Item","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+    await request(h).post('/users').set(A(tok)).send({ username: 'k', password: 'cashier123', fullName: 'ك', role: 'CASHIER' }).expect(201);
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    cash = (await request(h).post('/auth/login').send({ username: 'k', password: 'cashier123' })).body.token;
+  });
+  afterAll(async () => { await app.close(); });
+
+  it('credit sale, return offsets debt first, payments, statement, supplier, drawer, cashier limits', async () => {
+    const it = (await request(h).post('/items').set(A(tok)).send({ name: 'صنف', pricePiasters: 10000, costPiasters: 6000 }).expect(201)).body;
+    await request(h).post('/stock/receive').set(A(tok)).send({ itemId: it.id, qty: 50 }).expect(201);
+    const cust = (await request(h).post('/parties').set(A(tok)).send({ name: 'أحمد', phone: '010' }).expect(201)).body;
+    const sup = (await request(h).post('/parties').set(A(tok)).send({ name: 'مورد', kind: 'SUPPLIER' }).expect(201)).body;
+    expect((await request(h).post('/parties').set(A(tok)).send({ name: 'أحمد' })).status).toBe(409);
+    await request(h).post('/shift/open').set(A(tok)).send({ floatPiasters: 10000 }).expect(201);
+    // unpaid rest without a customer is still refused
+    expect((await request(h).post('/sales').set(A(tok)).send({ lines: [{ itemId: it.id, qty: 3 }], cashPiasters: 5000, clientKey: 'p0' })).status).toBe(400);
+    // 3 x 100.00 = 300.00, pays 50.00 now, 250.00 on account
+    const s = (await request(h).post('/sales').set(A(tok)).send({ lines: [{ itemId: it.id, qty: 3 }], cashPiasters: 5000, partyId: cust.id, clientKey: 'p1' }).expect(201)).body;
+    expect(s.creditPiasters).toBe(25000);
+    let st = (await request(h).get(`/parties/${cust.id}`).set(A(tok)).expect(200)).body;
+    expect([st.boughtPiasters, st.paidPiasters, st.remainingPiasters]).toEqual([30000, 5000, 25000]);
+    // customer pays 100.00 into the drawer: remaining 150.00
+    await request(h).post(`/parties/${cust.id}/entry`).set(A(tok)).send({ amountPiasters: 10000, fromDrawer: true }).expect(201);
+    expect((await request(h).post(`/parties/${cust.id}/entry`).set(A(tok)).send({ amountPiasters: 99999999 })).status).toBe(400);
+    // returns one piece (100.00): cancels debt first, no money goes back
+    const ret = (await request(h).post(`/sales/${s.number}/return`).set(A(tok)).send({ lines: [{ saleLineId: s.lines[0].id, qty: 1 }], reason: 'x', clientKey: 'p-r' }).expect(201)).body;
+    expect(ret.refundPiasters).toBe(10000); expect(ret.refundCashPiasters).toBe(0);
+    st = (await request(h).get(`/parties/${cust.id}`).set(A(tok)).expect(200)).body;
+    expect([st.boughtPiasters, st.paidPiasters, st.remainingPiasters]).toEqual([20000, 15000, 5000]);
+    // supplier: bought 500.00 on account, pays 200.00 from the drawer, remaining 300.00
+    await request(h).post(`/parties/${sup.id}/entry`).set(A(tok)).send({ kind: 'PURCHASE', amountPiasters: 50000 }).expect(201);
+    await request(h).post(`/parties/${sup.id}/entry`).set(A(tok)).send({ amountPiasters: 20000, fromDrawer: true }).expect(201);
+    const ss = (await request(h).get(`/parties/${sup.id}`).set(A(tok)).expect(200)).body;
+    expect([ss.boughtPiasters, ss.paidPiasters, ss.remainingPiasters]).toEqual([50000, 20000, 30000]);
+    // drawer: 100.00 float + 50.00 sale + 100.00 from customer - 200.00 to supplier = 50.00
+    const close = (await request(h).post('/shift/close').set(A(tok)).send({ countedPiasters: 5000 }).expect(201)).body;
+    expect(close.expectedPiasters).toBe(5000);
+    // cashier: can list customers (names only), cannot see statements, create accounts or sell on credit
+    expect((await request(h).get('/parties?kind=CUSTOMER').set(A(cash)).expect(200)).body[0]).toEqual({ id: cust.id, name: 'أحمد', phone: '010', kind: 'CUSTOMER' });
+    expect((await request(h).get(`/parties/${cust.id}`).set(A(cash))).status).toBe(403);
+    expect((await request(h).post('/parties').set(A(cash)).send({ name: 'x' })).status).toBe(403);
+    await request(h).post('/shift/open').set(A(cash)).send({ floatPiasters: 0 }).expect(201);
+    expect((await request(h).post('/sales').set(A(cash)).send({ lines: [{ itemId: it.id, qty: 1 }], cashPiasters: 0, partyId: cust.id, clientKey: 'p2' })).status).toBe(403);
+    // backup keeps accounts
+    await request(h).post('/shift/close').set(A(cash)).send({ countedPiasters: 0 }).expect(201);
+    const bk = (await request(h).post('/backup/now').set(A(tok)).expect(201)).body;
+    expect(bk.rows.Party).toBe(2); expect(bk.rows.PartyEntry).toBe(3);
+  });
+});

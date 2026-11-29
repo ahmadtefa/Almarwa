@@ -20,12 +20,13 @@ import { BackupController } from './backup/backup.controller';
 import { BackupService } from './backup/backup.service';
 import { CategoriesController } from './items/categories.controller';
 import { ExpensesController } from './expenses/expenses.controller';
+import { PartiesController } from './parties/parties.controller';
 import { PingController } from './common/ping.controller';
 import { ReportsController } from './reports/reports.controller';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, SettingsController, LicenseController, BackupController],
+  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController],
   providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

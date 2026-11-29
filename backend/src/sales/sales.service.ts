@@ -18,6 +18,7 @@ export interface SaleInput {
   lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
   clientKey?: string;
   discountPiasters?: number;
+  partyId?: number;
   cashPiasters?: number;
   cardPiasters?: number;
 }
@@ -95,15 +96,22 @@ export class SalesService {
       const total = subtotal - discount;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
       if (cash < 0 || card < 0 || card > total) fail('مبلغ الدفع غير صحيح.', 'مبلغ الكارت لا يزيد عن الإجمالي والنقدي صفر أو أكبر.');
-      if (cash + card < total) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع.');
-      const change = cash + card - total;
+      let credit = 0;
+      if (cash + card < total) {
+        // unpaid rest goes on a customer's account: only owner/manager, and only for a registered customer
+        const party = input.partyId ? await tx.party.findUnique({ where: { id: input.partyId } }) : null;
+        if (!party || party.kind !== 'CUSTOMER' || !party.active) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع، أو اختار عميل لو الباقي آجل.');
+        if (user!.role === 'CASHIER') fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
+        credit = total - cash - card;
+      }
+      const change = Math.max(0, cash + card - total);
       if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت.');
 
       // gapless receipt number (row lock serialises concurrent sales; short transaction)
       await tx.counter.upsert({ where: { name: 'sale' }, create: { name: 'sale', value: 0 }, update: {} });
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'sale' RETURNING value`;
       const sale = await tx.sale.create({ data: {
-        number: c[0].value, clientKey, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
+        number: c[0].value, clientKey, partyId: credit > 0 ? input.partyId : null, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
@@ -184,18 +192,22 @@ export class SalesService {
           }
         }
 
+        // a refund first cancels what the customer still owes on this receipt; only the rest goes back as money
+        const offsetSoFar = s!.returns.reduce((a, r) => a + r.creditOffsetPiasters, 0);
+        const offset = Math.min(total, Math.max(0, s!.creditPiasters - offsetSoFar));
+        const moneyBack = total - offset;
         // how the money goes back
         const keptCash = s!.cashPiasters - s!.changePiasters, paidCard = s!.cardPiasters;
         const rc = s!.returns.reduce((a, r) => a + r.refundCashPiasters, 0), rd = s!.returns.reduce((a, r) => a + r.refundCardPiasters, 0);
         const remCash = Math.max(0, keptCash - rc), remCard = Math.max(0, paidCard - rd);
         let cash = 0, card = 0;
-        if (method === 'CASH') cash = total;
+        if (method === 'CASH') cash = moneyBack;
         else if (method === 'CARD') {
-          if (total > remCard) fail('مفيش كارت كفاية يتردّ عليه المبلغ ده.', 'الفاتورة اتدفع منها بالكارت أقل من المطلوب. اختار نقدي أو زي طريقة الدفع.');
-          card = total;
+          if (moneyBack > remCard) fail('مفيش كارت كفاية يتردّ عليه المبلغ ده.', 'الفاتورة اتدفع منها بالكارت أقل من المطلوب. اختار نقدي أو زي طريقة الدفع.');
+          card = moneyBack;
         } else {
-          card = keptCash + paidCard > 0 ? Math.min(remCard, Math.round((total * paidCard) / (keptCash + paidCard))) : 0;
-          cash = total - card;
+          card = keptCash + paidCard > 0 ? Math.min(remCard, Math.round((moneyBack * paidCard) / (keptCash + paidCard))) : 0;
+          cash = moneyBack - card;
           if (cash > remCash) { card += cash - remCash; cash = remCash; }
           if (card > remCard) { cash += card - remCard; card = remCard; }
         }
@@ -204,7 +216,7 @@ export class SalesService {
         const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'return' RETURNING value`;
         const doc = await tx.saleReturn.create({ data: {
           number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,
-          refundTotalPiasters: total, refundCashPiasters: cash, refundCardPiasters: card, clientKey: key,
+          refundTotalPiasters: total, creditOffsetPiasters: offset, refundCashPiasters: cash, refundCardPiasters: card, clientKey: key,
           lines: { create: rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
         if (!input.damaged)
           for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))

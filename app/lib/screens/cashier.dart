@@ -113,10 +113,18 @@ class _CashierScreenState extends State<CashierScreen> {
     final cash = await showDialog<int>(context: context, builder: (_) => PayDialog(total: total));
     if (cash == null) { _refocus(); return; }
     int card = 0;
-    if (cash < total) card = total - cash; // remainder by card
+    int? partyId;
+    if (cash < total) {
+      card = total - cash; // remainder by card, unless the owner/manager puts it on a customer's account
+      if (widget.api.canManage) {
+        final r = await _remainderChoice(total - cash);
+        if (r == null) { _refocus(); return; }
+        if (r > 0) { partyId = r; card = 0; }
+      }
+    }
     dynamic sale;
     try {
-      sale = await widget.api.post('/sales', cart.toSaleJson(cash: cash, card: card));
+      sale = await widget.api.post('/sales', {...cart.toSaleJson(cash: cash, card: card), if (partyId != null) 'partyId': partyId});
     } on ApiError catch (e) {
       if (mounted) toast(context, e.message, error: true);
       if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
@@ -149,6 +157,26 @@ class _CashierScreenState extends State<CashierScreen> {
     );
     setState(() => cart = Cart());
     _refocus();
+  }
+
+  /// Owner/manager only: the unpaid rest is paid by card (0) or goes on a customer's account (party id). Null = cancel.
+  Future<int?> _remainderChoice(int rest) async {
+    List<dynamic> customers = [];
+    try { customers = (await widget.api.get('/parties?kind=CUSTOMER')) as List; } catch (_) {}
+    if (customers.isEmpty || !mounted) return 0;
+    int? pick;
+    return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      title: Text('الباقي ${fmtMoney(rest)}'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('يتدفع بالكارت، ولا يتسجل آجل على حساب عميل؟'),
+        DropdownButtonFormField<int>(key: const Key('creditCustomer'), initialValue: pick, decoration: const InputDecoration(labelText: 'العميل (للآجل)'), items: [for (final c in customers) DropdownMenuItem<int>(value: c['id'] as int, child: Text(c['name']))], onChanged: (v) => setD(() => pick = v)),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+        TextButton(key: const Key('restCard'), onPressed: () => Navigator.pop(ctx, 0), child: const Text('كارت')),
+        FilledButton(key: const Key('restCredit'), onPressed: pick == null ? null : () => Navigator.pop(ctx, pick), child: const Text('آجل')),
+      ],
+    )));
   }
 
   Future<void> _printSale(Map<String, dynamic> sale, Cart c, {required bool reprint, bool silent = false}) async {

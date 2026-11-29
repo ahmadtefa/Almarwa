@@ -104,3 +104,9 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Cashier: scanning a carton barcode adds the carton line; tapping an item that has units asks once (piece or a unit). Lines of the same item in different units stay separate. Receipt, returns and held sales show "اسم (وحدة)".
 - Sale line stores quantity and price in the selling unit plus the name and factor; stock moves quantity x factor (sale and return). Cost is per unit (cost x factor), so profit is right. Reports by item show pieces.
 - Weight items cannot have extra units. Included in backups.
+
+## Lite note 23: customer / supplier accounts (optional)
+- Menu "العملاء والموردين" (owner and manager). One small form to add an account (name, phone, "ده مورّد"). Plain cash sales never need one.
+- Customer: owner/manager can put the unpaid rest of a sale on a customer ("آجل") at the payment step. The statement shows bought (after returns), paid, remaining. "العميل دفع" records a payment (optionally into the drawer). A return of a credit sale first cancels the unpaid balance; only the rest goes back as money.
+- Supplier: "بضاعة اتسلمت (آجل)" and "دفعنا للمورّد" (optionally from the drawer). Statement shows bought, paid, remaining.
+- Drawer: only payments ticked "from/into drawer" change the shift's expected cash. Cashiers can list customer names only and cannot sell on credit. Included in backups.

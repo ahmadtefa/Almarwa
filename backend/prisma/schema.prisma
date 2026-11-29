@@ -120,6 +120,7 @@ model Shift {
   expectedPiasters Int?
   sales            Sale[]
   expenses         Expense[]
+  partyEntries     PartyEntry[]
 }
 
 model Sale {
@@ -145,6 +146,9 @@ model Sale {
   refundCardPiasters Int          @default(0)
   lines              SaleLine[]
   returns            SaleReturn[]
+  partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
+  party              Party?       @relation(fields: [partyId], references: [id])
+  creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
 
   @@index([returnShiftId])
 }
@@ -180,6 +184,7 @@ model SaleReturn {
   refundTotalPiasters Int
   refundCashPiasters  Int              @default(0)
   refundCardPiasters  Int              @default(0)
+  creditOffsetPiasters Int             @default(0) // part of the refund that cancelled unpaid account balance instead of paying money back
   clientKey           String?          @unique
   lines               SaleReturnLine[]
 
@@ -234,4 +239,33 @@ model ItemUnit {
   barcode        String? @unique
 
   @@unique([itemId, name])
+}
+
+// Optional customer or supplier account. Plain cash sales never need one.
+model Party {
+  id      Int          @id @default(autoincrement())
+  name    String
+  phone   String?
+  kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
+  active  Boolean      @default(true)
+  sales   Sale[]
+  entries PartyEntry[]
+
+  @@unique([kind, name])
+}
+
+// One payment in (customer pays us), payment out (we pay supplier) or a purchase on account (supplier delivered goods).
+model PartyEntry {
+  id             Int      @id @default(autoincrement())
+  partyId        Int
+  party          Party    @relation(fields: [partyId], references: [id])
+  at             DateTime
+  kind           String   // PAYMENT | PURCHASE
+  amountPiasters Int
+  note           String?
+  drawerPiasters Int      @default(0) // signed cash effect on the open shift's drawer (+ in, - out)
+  shiftId        Int?
+  shift          Shift?   @relation(fields: [shiftId], references: [id])
+  userId         Int
+  createdAt      DateTime @default(now())
 }

@@ -11,6 +11,7 @@ import 'settings.dart';
 import 'activation.dart';
 import 'users.dart';
 import 'expenses.dart';
+import 'parties.dart';
 import '../theme.dart';
 import 'ui.dart';
 
@@ -100,6 +101,7 @@ class _ShellState extends State<Shell> {
       ('الوردية', Icons.access_time, ShiftScreen(api: api)),
       if (api.canManage) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
       if (api.canManage) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
+      if (api.canManage) ('العملاء والموردين', Icons.people_alt_outlined, PartiesScreen(api: api)),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];

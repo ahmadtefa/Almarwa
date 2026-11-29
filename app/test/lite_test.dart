@@ -6,6 +6,7 @@ import 'package:almarwa_lite/main.dart';
 import 'package:almarwa_lite/printing_pdf.dart';
 import 'package:almarwa_lite/receipts.dart';
 import 'package:almarwa_lite/screens/expenses.dart';
+import 'package:almarwa_lite/screens/parties.dart';
 import 'package:almarwa_lite/screens/reports.dart';
 import 'package:almarwa_lite/screens/returns.dart';
 import 'package:almarwa_lite/theme.dart';
@@ -21,6 +22,7 @@ http.Response js(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(
 void main() {
   imageTests();
   unitTests();
+  partyTests();
   expenseTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
@@ -211,6 +213,30 @@ void expenseTests() {
     expect(sent!['categoryId'], 2);
     expect(sent!['amountPiasters'], 25050);
     expect(sent!['fromDrawer'], true);
+  });
+}
+
+void partyTests() {
+  testWidgets('customer statement and payment form', (t) async {
+    Map<String, dynamic>? sent;
+    final api = Api('http://x', client: MockClient((r) async {
+      final j = {'content-type': 'application/json; charset=utf-8'};
+      if (r.method == 'POST') { sent = jsonDecode(r.body); return http.Response('{"id":1}', 201, headers: j); }
+      if (r.url.path == '/parties') return http.Response(jsonEncode([{'id': 1, 'name': 'أحمد', 'kind': 'CUSTOMER'}]), 200, headers: j);
+      return http.Response(jsonEncode({'party': {'id': 1, 'name': 'أحمد', 'kind': 'CUSTOMER'}, 'boughtPiasters': 30000, 'paidPiasters': 5000, 'remainingPiasters': 25000, 'entries': [], 'sales': []}), 200, headers: j);
+    }));
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('party-1')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('250.00'), findsWidgets);
+    await t.tap(find.byKey(const Key('payEntry')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('entryAmount')), '100');
+    await t.tap(find.byKey(const Key('entrySave')));
+    await t.pumpAndSettle();
+    expect(sent!['amountPiasters'], 10000);
+    expect(sent!['kind'], 'PAYMENT');
   });
 }
 

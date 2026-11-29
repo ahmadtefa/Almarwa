@@ -1,0 +1,62 @@
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { PrismaService } from '../prisma.service';
+import { Need } from '../auth/guard';
+import { fail } from '../common/errors';
+
+/** Optional customer / supplier accounts. A plain cash sale never needs one. */
+@Controller('parties')
+export class PartiesController {
+  constructor(private db: PrismaService) {}
+
+  /** Everyone who sells can pick a customer; only names come back. */
+  @Need('sell') @Get() list(@Query('kind') kind?: string) {
+    return this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}) }, select: { id: true, name: true, phone: true, kind: true }, orderBy: { name: 'asc' } });
+  }
+
+  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string }) {
+    const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
+    if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
+    if (await this.db.party.findUnique({ where: { kind_name: { kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
+    return this.db.party.create({ data: { name, kind, phone: (b.phone ?? '').trim() || null } });
+  }
+
+  private async balanceOf(id: number) {
+    const p = await this.db.party.findUnique({ where: { id } });
+    if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
+    const entries = await this.db.partyEntry.findMany({ where: { partyId: id }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
+    const sum = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
+    if (p!.kind === 'SUPPLIER') {
+      const bought = sum('PURCHASE'), paid = sum('PAYMENT');
+      return { party: p, entries, boughtPiasters: bought, paidPiasters: paid, remainingPiasters: bought - paid, sales: [] as any[] };
+    }
+    const sales = await this.db.sale.findMany({ where: { partyId: id }, include: { returns: true }, orderBy: { number: 'desc' } });
+    const bought = sales.reduce((a, s) => a + s.totalPiasters, 0);
+    const returned = sales.reduce((a, s) => a + s.returns.reduce((x, r) => x + r.refundTotalPiasters, 0), 0);
+    const owed = sales.reduce((a, s) => a + s.creditPiasters - s.returns.reduce((x, r) => x + r.creditOffsetPiasters, 0), 0);
+    const payments = sum('PAYMENT'), remaining = owed - payments;
+    return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: bought - returned - remaining, remainingPiasters: remaining,
+      sales: sales.map(s => ({ number: s.number, at: s.at, totalPiasters: s.totalPiasters, creditPiasters: s.creditPiasters })) };
+  }
+
+  /** Statement: total bought (customer) / bought from supplier, paid, remaining. */
+  @Need('reports') @Get(':id') statement(@Param('id', ParseIntPipe) id: number) { return this.balanceOf(id); }
+
+  @Need('reports') @Get() all() { return this.db.party.findMany({ where: { active: true }, orderBy: { name: 'asc' } }); }
+
+  /** One small form: customer paid us, we paid the supplier, or supplier delivered goods on account (purchase). */
+  @Need('reports') @Post(':id/entry') async entry(@Param('id', ParseIntPipe) id: number, @Body() b: { kind?: string; amountPiasters?: number; note?: string; fromDrawer?: boolean }, @Req() r: any) {
+    const st = await this.balanceOf(id), supplier = st.party!.kind === 'SUPPLIER';
+    const kind = b.kind === 'PURCHASE' ? 'PURCHASE' : 'PAYMENT';
+    if (kind === 'PURCHASE' && !supplier) fail('المشتريات للموردين بس.', 'اختار حساب مورّد.');
+    if (!Number.isInteger(b.amountPiasters) || (b.amountPiasters as number) <= 0 || (b.amountPiasters as number) > 1_000_000_000_00) fail('المبلغ غير صحيح.', 'اكتب المبلغ بالأرقام (أكبر من صفر).');
+    const amount = b.amountPiasters as number;
+    if (kind === 'PAYMENT' && amount > st.remainingPiasters) fail(`المبلغ أكبر من المتبقي (${st.remainingPiasters / 100}).`, 'اكتب مبلغ لا يزيد عن المتبقي.');
+    let shiftId: number | null = null, drawer = 0;
+    if (kind === 'PAYMENT' && b.fromDrawer) {
+      const s = await this.db.shift.findFirst({ where: { userId: r.user.sub, closedAt: null } });
+      if (!s) fail('مفيش وردية مفتوحة عشان الدرج.', 'افتح وردية الأول، أو اختار «مش من الدرج».');
+      shiftId = s!.id; drawer = supplier ? -amount : amount;
+    }
+    return this.db.partyEntry.create({ data: { partyId: id, at: new Date(), kind, amountPiasters: amount, note: (b.note ?? '').trim().slice(0, 200) || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
+  }
+}
