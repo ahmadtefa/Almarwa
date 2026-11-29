@@ -107,7 +107,7 @@ jobs:
           Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "smoke test failed" }
       - name: Old-encoding (WIN1252) data folder is rebuilt, or protected when it has data
-        timeout-minutes: 5
+        timeout-minutes: 8
         continue-on-error: true
         shell: pwsh
         run: |
@@ -147,11 +147,23 @@ jobs:
 
           function Prep($d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force "$d\tmp" | Out-Null; icacls $d /grant "Users:(OI)(CI)M" /T /C | Out-Null }
           function RunNode($d, $argline, $wait) {
+            $id = [guid]::NewGuid().ToString('N').Substring(0,6)
             $cmd = "set ALMARWA_DATA=$d&& set TEMP=$d\tmp&& set TMP=$d\tmp&& set WORKERS=1&& `"$node`" $argline"
-            return Start-Process cmd.exe -ArgumentList "/c $cmd" -WorkingDirectory $be -Credential $cred -PassThru -Wait:$wait -RedirectStandardOutput "$d\o$([guid]::NewGuid().ToString('N').Substring(0,6)).log" -RedirectStandardError "$d\e$([guid]::NewGuid().ToString('N').Substring(0,6)).log" -ErrorAction Stop
+            $p = Start-Process cmd.exe -ArgumentList "/c $cmd" -WorkingDirectory $be -Credential $cred -PassThru -RedirectStandardOutput "$d\o$id.log" -RedirectStandardError "$d\e$id.log" -ErrorAction Stop
+            if ($wait) {
+              # WaitForExit(ms) does not wait for a child postgres that still holds the redirected handles (Start-Process -Wait does, and hangs)
+              if (-not $p.WaitForExit(150000)) { Write-Host "TIMEOUT after 150 s: $argline"; Logs $d; Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            }
+            return $p
+          }
+          function StopPg($d) {
+            $ctl = "$app\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin\pg_ctl.exe"
+            $cmd = "set TEMP=$d\tmp&& set TMP=$d\tmp&& `"$ctl`" stop -D `"$d\pgdata`" -m fast -t 30"
+            $q = Start-Process cmd.exe -ArgumentList "/c $cmd" -Credential $cred -PassThru -RedirectStandardOutput "$d\ps.log" -RedirectStandardError "$d\pse.log"
+            [void]$q.WaitForExit(60000)
           }
           function Logs($d) { Get-Content "$d\o*.log","$d\e*.log" -ErrorAction SilentlyContinue | Select-Object -Last 40 }
-          function KillAll { Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3 }
+          function KillAll { param($d) if ($d) { StopPg $d }; Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3 }
           function WaitPing { for ($i = 0; $i -lt 90; $i++) { Start-Sleep 2; try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { return $true } } catch {} }; return $false }
           $fail = @()
 
@@ -159,7 +171,7 @@ jobs:
           $d1 = "C:\ProgramData\AlmarwaLegacyEmpty"; Prep $d1
           $m = RunNode $d1 "legacy.mjs make-empty `"$d1\pgdata`" 55432" $true
           if ($m.ExitCode -ne 0) { Logs $d1; $fail += "case1: could not create the WIN1252 cluster" }
-          KillAll
+          KillAll $d1
           $s = RunNode $d1 "dist/main.js" $false
           if (WaitPing) {
             $q = RunNode $d1 "legacy.mjs query x 55432" $true
@@ -167,23 +179,24 @@ jobs:
             if ($q.ExitCode -ne 0) { $fail += "case1: encoding or Arabic round trip wrong" }
           } else { $fail += "case1: server did not start on the old-encoding folder" }
           Logs $d1
-          KillAll
+          KillAll $d1
 
           # case 2: old-encoding cluster WITH data must stop with the Arabic message and stay untouched
           $d2 = "C:\ProgramData\AlmarwaLegacyData"; Prep $d2
           $m = RunNode $d2 "legacy.mjs make-data `"$d2\pgdata`" 55432" $true
           if ($m.ExitCode -ne 0) { Logs $d2; $fail += "case2: could not create the WIN1252 cluster with data" }
-          KillAll
+          KillAll $d2
           $s = RunNode $d2 "dist/main.js" $true
           $out = (Logs $d2) -join "`n"
           Write-Host $out
+          $s.Refresh()
           if ($s.ExitCode -eq 0) { $fail += "case2: server should have refused to start" }
           if ($out -notmatch 'ترميز') { $fail += "case2: Arabic encoding message not printed" }
-          KillAll
+          KillAll $d2
           $c = RunNode $d2 "legacy.mjs count `"$d2\pgdata`" 55432" $true
           Write-Host (Get-Content "$d2\o*.log" -ErrorAction SilentlyContinue | Select-Object -Last 3)
           if ($c.ExitCode -ne 0 -or ((Get-Content "$d2\o*.log" -Raw) -notmatch 'items=1 encoding=WIN1252')) { $fail += "case2: data was changed" }
-          KillAll
+          KillAll $d2
           if ($fail.Count) { $fail | ForEach-Object { Write-Host "FAIL $_" }; throw "legacy-encoding checks failed" }
           Write-Host "legacy-encoding checks ok"
       - name: Build Setup (single file)
