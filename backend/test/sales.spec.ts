@@ -1,3 +1,4 @@
+import { BackupService } from '../src/backup/backup.service';
 import { Test } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -81,7 +82,7 @@ describe('settings, backup', () => {
     expect(bad.status).toBe(400); expect(bad.body.fix).toContain('100');
   });
 
-  it('backup then restore returns exact state; keeps last 3', async () => {
+  it('backup then restore returns exact state; keeps last 7', async () => {
     const h = app.getHttpServer();
     const item = (await request(h).post('/items').set(auth()).send({ name: 'لبن', pricePiasters: 2000 })).body;
     await request(h).post('/stock/receive').set(auth()).send({ itemId: item.id, qty: 7 });
@@ -97,8 +98,20 @@ describe('settings, backup', () => {
     // sequences continue after restore
     const i2 = (await request(h).post('/items').set(auth()).send({ name: 'جبنة', pricePiasters: 100 })).body;
     expect(i2.id).toBeGreaterThan(item.id);
-    for (let k = 0; k < 4; k++) { await new Promise(r => setTimeout(r, 15)); await request(h).post('/backup/now').set(auth()).expect(201); }
-    expect((await request(h).get('/backup').set(auth())).body.length).toBe(3);
+    for (let k = 0; k < 9; k++) { await new Promise(r => setTimeout(r, 15)); await request(h).post('/backup/now').set(auth()).expect(201); }
+    expect((await request(h).get('/backup').set(auth())).body.length).toBe(7);
+    // daily automatic copy: made once per day, kept apart from manual copies, corrupt files are refused without touching data
+    const svc = app.get(BackupService);
+    await svc.autoIfDue(); await svc.autoIfDue();
+    const all = (await request(h).get('/backup').set(auth())).body;
+    expect(all.filter((f: any) => f.auto).length).toBe(1);
+    expect(all.filter((f: any) => !f.auto).length).toBe(7);
+    const st = (await request(h).get('/backup/status').set(auth())).body; expect(st.folder).toBeTruthy(); expect(st.keep).toBe(7);
+    const { writeFileSync } = require('node:fs'), { join } = require('node:path');
+    writeFileSync(join(svc.dir(), 'almarwa-2020-01-01T00-00-00-000Z.json.gz'), 'not a backup');
+    const bad = await request(h).post('/backup/restore').set(auth()).send({ file: 'almarwa-2020-01-01T00-00-00-000Z.json.gz' });
+    expect(bad.status).toBe(400); expect(bad.body.fix).toContain('نسخة تانية');
+    expect((await db.item.findMany()).length).toBeGreaterThan(0);
   });
 
 });

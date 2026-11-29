@@ -24,6 +24,12 @@ Future<Uint8List> shrinkLogo(Uint8List bytes) async {
   return data!.buffer.asUint8List();
 }
 
+String backupTitle(dynamic b) {
+  final d = DateTime.tryParse('${b['at']}')?.toLocal();
+  final t = d == null ? '${b['file']}' : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}  ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+  return b['auto'] == true ? '$t (تلقائية)' : t;
+}
+
 /// Owner-only: shop settings, licence, backup.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.api, this.prefs});
@@ -37,6 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
+  Map<String, dynamic>? backupInfo;
   String? logo;
   PrintPrefs pp = PrintPrefs();
   List<Printer> printers = [];
@@ -49,6 +56,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = await guard(context, () => widget.api.get('/settings'));
     final l = await guard(context, () => widget.api.get('/license'));
     final b = await guard(context, () => widget.api.get('/backup'));
+    final bi = await guard(context, () => widget.api.get('/backup/status'));
     final lg = await guard(context, () => widget.api.get('/settings/logo'));
     final ppl = await PrintPrefs.load();
     List<Printer> pl = [];
@@ -61,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (s != null) { shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
+      backupInfo = bi is Map<String, dynamic> ? bi : null;
     });
   }
 
@@ -175,20 +184,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (r != null) { code.clear(); if (mounted) toast(context, 'تم التفعيل.'); _load(); }
       }, child: const Text('تفعيل'))),
       const Divider(height: 32),
-      Text('النسخ الاحتياطي (تلقائي كل أسبوع، يحتفظ بآخر 3)', style: Theme.of(context).textTheme.titleMedium),
-      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(onPressed: () async {
+      Text('النسخ الاحتياطي', style: Theme.of(context).textTheme.titleMedium),
+      const Text('بيتعمل نسخة تلقائي مرة كل يوم، وبنحتفظ بآخر 7 نسخ تلقائية وآخر 7 نسخ يدوية.'),
+      if (backupInfo != null) SelectableText('مكان النسخ على الجهاز: ${backupInfo!['folder']}  (انسخ الفولدر ده على فلاشة من وقت لتاني)'),
+      if (backupInfo?['lastError'] != null) Text('آخر نسخة تلقائية فشلت: ${backupInfo!['lastError']}. اتأكد من مساحة القرص وجرّب «نسخة احتياطية الآن».', style: const TextStyle(color: Colors.red)),
+      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('backupNow'), icon: const Icon(Icons.save_alt), onPressed: () async {
         final r = await guard(context, () => widget.api.post('/backup/now'));
         if (r != null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية.'); _load(); }
-      }, child: const Text('نسخة احتياطية الآن'))),
+      }, label: const Text('نسخة احتياطية الآن'))),
       for (final b in backups)
         ListTile(
-          title: Text(b['file']),
+          dense: true,
+          title: Text(backupTitle(b)),
+          subtitle: Text('${((b['bytes'] as int) / 1024).ceil()} كيلوبايت'),
           trailing: TextButton(
             onPressed: () async {
               final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
                 title: const Text('استرجاع نسخة'),
-                content: const Text('هيتم استبدال كل البيانات الحالية بالنسخة دي (وبيتعمل نسخة من الحالي قبلها). تكمل؟'),
-                actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('استرجاع'))]));
+                content: Text('هترجّع بيانات المحل زي ما كانت وقت: ${backupTitle(b)}.\nأي بيع أو تعديل بعد الوقت ده هيتشال. وبنعمل نسخة من الحالي قبلها عشان تقدر ترجع لها.\nتكمل؟'),
+                actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(key: const Key('confirmRestore'), onPressed: () => Navigator.pop(context, true), child: const Text('أيوه، استرجع'))]));
               if (ok != true || !mounted) return;
               final r = await guard(context, () => widget.api.post('/backup/restore', {'file': b['file']}));
               if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }

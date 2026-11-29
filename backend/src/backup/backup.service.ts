@@ -10,11 +10,12 @@ import { fail } from '../common/errors';
 const TABLES = ['User', 'Setting', 'Category', 'Item', 'ItemImage', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'Counter'] as const;
 const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Item: 'item', ItemImage: 'itemImage', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', Counter: 'counter' };
 const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt'];
-const KEEP = 3;
+const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / before-restore copies
 
 @Injectable()
 export class BackupService implements OnModuleInit {
   constructor(private db: PrismaService) {}
+  lastError: string | null = null;
   dir() {
     const d = process.env.BACKUP_DIR ?? join(process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa'), 'backups');
     mkdirSync(d, { recursive: true });
@@ -23,22 +24,26 @@ export class BackupService implements OnModuleInit {
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.AUTO_BACKUP === 'off') return;
-    const tick = () => this.autoIfDue().catch(e => console.error('auto backup failed:', e?.message));
+    const tick = () => this.autoIfDue().catch(e => { this.lastError = e?.message ?? 'غير معروف'; console.error('auto backup failed:', this.lastError); });
     setTimeout(tick, 60_000).unref();
     setInterval(tick, 3600_000).unref();
   }
 
   list() {
-    return readdirSync(this.dir()).filter(f => /^almarwa-.*\.json\.gz$/.test(f)).sort().reverse()
-      .map(f => ({ file: f, bytes: statSync(join(this.dir(), f)).size }));
+    return readdirSync(this.dir()).filter(f => /^almarwa-.*\.json\.gz$/.test(f))
+      .map(f => { const st = statSync(join(this.dir(), f)); return { file: f, bytes: st.size, at: st.mtime.toISOString(), auto: f.startsWith('almarwa-auto-') }; })
+      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
-  /** Weekly by default (BACKUP_DAYS). Cluster-safe enough: file existence check with day-stamped name. */
+  status() { return { folder: this.dir(), lastError: this.lastError, keep: KEEP, daily: true }; }
+
+  /** Once a day: if no automatic copy was made today (shop's local date), make one. Checked hourly, so a PC that was off at night still gets today's copy. */
   async autoIfDue() {
-    const days = Number(process.env.BACKUP_DAYS ?? 7);
-    const last = this.list()[0];
-    if (last && Date.now() - statSync(join(this.dir(), last.file)).mtimeMs < days * 86400_000) return;
-    await this.create();
+    const day = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const last = this.list().find(f => f.auto);
+    if (last && day(new Date(last.at)) === day(new Date())) return;
+    await this.create(true);
+    this.lastError = null;
   }
 
   async snapshot() {
@@ -50,22 +55,25 @@ export class BackupService implements OnModuleInit {
   }
 
   /** Writes a backup, verifies it by reading it back, and only then removes old ones (keeps last 3). */
-  async create() {
+  async create(auto = false) {
     const snap = await this.snapshot();
-    const name = `almarwa-${snap.createdAt.replace(/[:.]/g, '-')}.json.gz`;
+    const name = `almarwa-${auto ? 'auto-' : ''}${snap.createdAt.replace(/[:.]/g, '-')}.json.gz`;
     const path = join(this.dir(), name);
     writeFileSync(path, gzipSync(Buffer.from(JSON.stringify(snap))));
     const back = JSON.parse(gunzipSync(readFileSync(path)).toString());
     const ok = TABLES.every(t => back.data[t]?.length === snap.data[t].length);
     if (!ok) { unlinkSync(path); fail('النسخة الاحتياطية طلعت ناقصة.', 'اتأكد من مساحة القرص الفاضية وجرّب تاني. النسخ القديمة لسه موجودة.', 500); }
-    for (const old of this.list().slice(KEEP)) unlinkSync(join(this.dir(), old.file));
+    for (const kind of [true, false]) for (const old of this.list().filter(f => f.auto === kind).slice(KEEP)) unlinkSync(join(this.dir(), old.file));
     return { file: name, bytes: statSync(path).size, rows: Object.fromEntries(TABLES.map(t => [t, snap.data[t].length])) };
   }
 
   async restore(file: string) {
     if (!/^almarwa-[\w-]+\.json\.gz$/.test(file) || !existsSync(join(this.dir(), file)))
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
-    const snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString());
+    let snap: any;
+    try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || t === 'ItemImage' || t === 'SaleReturn' || t === 'SaleReturnLine'))
+      fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (snap.version !== 1) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
       fail('فيه وردية مفتوحة، ومينفعش نرجّع نسخة احتياطية دلوقتي.', 'اقفل الوردية الأول من شاشة الوردية وبعدين جرّب الاسترجاع تاني.', 409);
