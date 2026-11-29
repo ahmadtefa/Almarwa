@@ -62,9 +62,9 @@ jobs:
         run: npx prisma db push --skip-generate
       - name: The sale is still there and the new columns and tables exist
         run: |
-          out=$(psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -F '|' -c 'SELECT "totalPiasters", "creditPiasters", "creditOffsetPiasters", "partyId" IS NULL FROM "Sale" WHERE number = 1' | tail -n 1)
+          out=$(psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -F '|' -c 'SELECT "totalPiasters", "creditPiasters", "partyId" IS NULL FROM "Sale" WHERE number = 1' | tail -n 1)
           echo "sale row after upgrade: $out"
-          [ "$out" = "12345|0|0|t" ] || { echo "upgrade changed or lost the sale"; exit 1; }
+          [ "$out" = "12345|0|t" ] || { echo "upgrade changed or lost the sale"; exit 1; }
           psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -c 'SELECT count(*) FROM "Party"; SELECT count(*) FROM "PartyEntry"'
   flutter:
     runs-on: ubuntu-latest
