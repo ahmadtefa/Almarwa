@@ -23,6 +23,49 @@ jobs:
       - run: npx prisma db push --skip-generate
       - run: npm run build
       - run: npx jest --runInBand
+  schema-upgrade:
+    # An installed shop keeps its database across updates: the Setup applies the new schema with
+    # `prisma db push` (no data-loss flag). Prove that an older database, with a sale in it,
+    # upgrades to the current schema and keeps its data.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: pw, POSTGRES_DB: almarwa_upgrade }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:pw@localhost:5432/almarwa_upgrade
+      PGPASSWORD: pw
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
+      - run: npm ci
+      - name: Create the database with the previous release schema (ecdff39, before customer/supplier accounts)
+        run: |
+          mkdir -p /tmp/old
+          git show ecdff39:backend/prisma/schema.prisma > /tmp/old/schema.prisma
+          npx prisma db push --skip-generate --schema /tmp/old/schema.prisma
+      - name: Put one user, one shift and one sale in it
+        run: |
+          psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO "User" (username, "passwordHash", "fullName", role) VALUES ('upgrade-test', 'x', 'Upgrade Test', 'OWNER');
+          INSERT INTO "Shift" ("userId", "floatPiasters") SELECT id, 1000 FROM "User" WHERE username = 'upgrade-test';
+          INSERT INTO "Sale" (number, "shiftId", "userId", "subtotalPiasters", "totalPiasters", "cashPiasters")
+            SELECT 1, s.id, s."userId", 12345, 12345, 12345 FROM "Shift" s LIMIT 1;
+          SQL
+      - name: Apply the current schema the way the Setup does (no data-loss flag)
+        run: npx prisma db push --skip-generate
+      - name: The sale is still there and the new columns and tables exist
+        run: |
+          out=$(psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -F '|' -c 'SELECT "totalPiasters", "creditPiasters", "creditOffsetPiasters", "partyId" IS NULL FROM "Sale" WHERE number = 1' | tail -n 1)
+          echo "sale row after upgrade: $out"
+          [ "$out" = "12345|0|0|t" ] || { echo "upgrade changed or lost the sale"; exit 1; }
+          psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -c 'SELECT count(*) FROM "Party"; SELECT count(*) FROM "PartyEntry"'
   flutter:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
