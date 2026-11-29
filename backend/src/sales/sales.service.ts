@@ -1,11 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
 
 export interface SaleInput {
-  lines: { itemId: number; qty: number; lineDiscountPiasters?: number }[];
+  lines: { itemId: number; qty: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
+  clientKey?: string;
   discountPiasters?: number;
   cashPiasters?: number;
   cardPiasters?: number;
@@ -16,6 +17,24 @@ export class SalesService {
   constructor(private db: PrismaService, private stock: StockService) {}
 
   async create(userId: number, input: SaleInput) {
+    const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
+    // Retry after a dropped connection: the same key returns the sale that was already saved (never a second one).
+    if (key) {
+      const prev = await this.db.sale.findUnique({ where: { clientKey: key }, include: { lines: true } });
+      if (prev && prev.userId === userId) return prev;
+    }
+    try {
+      return await this.createNew(userId, input, key);
+    } catch (e: any) {
+      if (key && e?.code === 'P2002') { // two identical requests at once: the loser returns the winner's sale
+        const prev = await this.db.sale.findUnique({ where: { clientKey: key }, include: { lines: true } });
+        if (prev && prev.userId === userId) return prev;
+      }
+      throw e;
+    }
+  }
+
+  private async createNew(userId: number, input: SaleInput, clientKey?: string) {
     if (!input.lines?.length) fail('الفاتورة فاضية.', 'أضف صنف واحد على الأقل.');
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية بالضغط على «فتح وردية» وبعدين ابدأ البيع.');
@@ -24,6 +43,17 @@ export class SalesService {
       const ids = [...new Set(input.lines.map(l => l.itemId))].sort((a, b) => a - b); // fixed order: no deadlocks
       const items = await tx.item.findMany({ where: { id: { in: ids }, active: true } });
       const byId = new Map(items.map(i => [i.id, i]));
+      // The cashier screen sends the price it showed. If it changed since the scan, stop and tell the screen the new prices.
+      const changed = input.lines.flatMap(l => {
+        const it = byId.get(l.itemId);
+        return it && l.unitPricePiasters !== undefined && l.unitPricePiasters !== it.pricePiasters
+          ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: it.pricePiasters }] : [];
+      });
+      if (changed.length) {
+        const what = `سعر «${changed[0].name}» اتغير من ${changed[0].oldPrice / 100} لـ ${changed[0].newPrice / 100}${changed.length > 1 ? ` (و${changed.length - 1} أصناف تانية)` : ''}.`;
+        const fix = 'الأسعار اتحدّثت في الفاتورة. راجع الإجمالي واضغط دفع تاني.';
+        throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'PRICE_CHANGED', changes: changed }, 409);
+      }
       let subtotal = 0;
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
@@ -52,7 +82,7 @@ export class SalesService {
       await tx.counter.upsert({ where: { name: 'sale' }, create: { name: 'sale', value: 0 }, update: {} });
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'sale' RETURNING value`;
       const sale = await tx.sale.create({ data: {
-        number: c[0].value, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
+        number: c[0].value, clientKey, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
@@ -63,15 +93,21 @@ export class SalesService {
 
   /** Return the whole receipt: stock back, receipt marked, a negative return record is linked. */
   async returnSale(userId: number, number: number) {
+    // the refund leaves the drawer of the shift that is open now, so it must be counted on that shift
+    const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
+    if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان المرتجع يتسجل على الدرج.');
     return this.db.$transaction(async tx => {
       const s = await tx.sale.findUnique({ where: { number }, include: { lines: true } });
       if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
       if (s!.status === 'RETURNED') fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
-      const flag = await tx.sale.updateMany({ where: { id: s!.id, status: 'POSTED' }, data: { status: 'RETURNED' } });
+      // refund the way it was paid: cash that stayed in the drawer (cash - change), and the card part
+      const refundCash = s!.cashPiasters - s!.changePiasters, refundCard = s!.cardPiasters;
+      const flag = await tx.sale.updateMany({ where: { id: s!.id, status: 'POSTED' },
+        data: { status: 'RETURNED', returnedAt: new Date(), returnShiftId: shift!.id, refundCashPiasters: refundCash, refundCardPiasters: refundCard } });
       if (flag.count === 0) fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
       for (const l of [...s!.lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'RETURN', l.qty, userId, `مرتجع فاتورة ${number}`, s!.id);
-      return { number, refundPiasters: s!.totalPiasters };
+      return { number, refundPiasters: s!.totalPiasters, refundCashPiasters: refundCash, refundCardPiasters: refundCard };
     });
   }
 

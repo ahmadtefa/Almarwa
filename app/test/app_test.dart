@@ -113,4 +113,15 @@ void licenseTests() {
     await t.pumpAndSettle();
     expect(find.widgetWithText(TextField, 'http://localhost:3103'), findsOneWidget);
   });
+
+  test('cart key: same content same key (retry returns the saved sale), changed content new key', () {
+    final c = Cart()..add(1, 'شاي', 1000);
+    final k = c.clientKey;
+    expect(c.clientKey, k);
+    c.add(1, 'شاي', 1000);
+    expect(c.clientKey, isNot(k));
+    expect(Cart().clientKey, isNot(Cart().clientKey));
+    expect(c.refreshPrices({1: 1200}), ['شاي']);
+    expect(c.total, 2400);
+  });
 }

@@ -107,7 +107,13 @@ model Sale {
   changePiasters Int @default(0)
   status SaleStatus @default(POSTED)
   returnOfId Int?
+  clientKey String? @unique   // idempotency: a retried POST with the same key returns this sale
+  returnedAt DateTime?
+  returnShiftId Int?          // shift whose drawer paid the refund
+  refundCashPiasters Int @default(0)
+  refundCardPiasters Int @default(0)
   lines SaleLine[]
+  @@index([returnShiftId])
 }
 model SaleLine {
   id Int @id @default(autoincrement())

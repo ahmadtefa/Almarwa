@@ -84,8 +84,15 @@ class _CashierScreenState extends State<CashierScreen> {
     if (cash == null) { _refocus(); return; }
     int card = 0;
     if (cash < total) card = total - cash; // remainder by card
-    final sale = await guard(context, () => widget.api.post('/sales', cart.toSaleJson(cash: cash, card: card)));
-    if (sale == null) { _refocus(); return; }
+    dynamic sale;
+    try {
+      sale = await widget.api.post('/sales', cart.toSaleJson(cash: cash, card: card));
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+      if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
+      _refocus();
+      return;
+    }
     if (!mounted) return;
     await showDialog(
       context: context,
@@ -122,12 +129,20 @@ class _CashierScreenState extends State<CashierScreen> {
     _refocus();
   }
 
+  Future<void> _refreshPrices() async {
+    try {
+      final all = await widget.api.get('/items');
+      final m = {for (final i in all as List) i['id'] as int: i['pricePiasters'] as int};
+      if (mounted) setState(() => cart.refreshPrices(m));
+    } catch (_) {/* the message above already told the cashier to check the prices */}
+  }
+
   Future<void> _return() async {
     final n = await ask(context, 'مرتجع: رقم الفاتورة', label: 'رقم الفاتورة', number: true);
     final num = int.tryParse(n ?? '');
     if (num == null) { _refocus(); return; }
     final r = await guard(context, () => widget.api.post('/sales/$num/return'));
-    if (r != null && mounted) toast(context, 'اترجعت الفاتورة $num. رجّع للعميل ${fmtMoney(r['refundPiasters'])}.');
+    if (r != null && mounted) toast(context, 'اترجعت الفاتورة $num. رجّع للعميل كاش ${fmtMoney(r['refundCashPiasters'])}${(r['refundCardPiasters'] ?? 0) > 0 ? ' وكارت ${fmtMoney(r['refundCardPiasters'])} (على الماكينة)' : ''}.');
     _refocus();
   }
 

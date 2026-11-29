@@ -24,13 +24,24 @@ bool _scanHasFocus(WidgetTester t) {
 
 void main() {
   late Api api;
+  var priceChanged = false;
+  var salePosts = 0;
+  Map<String, dynamic>? lastSale;
   setUp(() {
+    priceChanged = false; salePosts = 0; lastSale = null;
     final client = MockClient((req) async {
       final p = req.url.path;
       if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
       if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 9});
       if (p == '/items/barcode/222') return _json({'id': 2, 'name': 'جبنة', 'pricePiasters': 20000, 'unitType': 'WEIGHT', 'stock': 5000});
       if (p.startsWith('/items/barcode/')) return _json({'message': 'x'}, 404);
+      if (p == '/sales' && req.method == 'POST') {
+        salePosts++;
+        if (priceChanged) return _json({'message': 'سعر «شاي» اتغير من 10 لـ 12. الأسعار اتحدّثت في الفاتورة. راجع الإجمالي واضغط دفع تاني.', 'code': 'PRICE_CHANGED'}, 409);
+        lastSale = jsonDecode(req.body) as Map<String, dynamic>;
+        return _json({'number': 1, 'totalPiasters': 1000, 'subtotalPiasters': 1000, 'discountPiasters': 0, 'cashPiasters': 1000, 'cardPiasters': 0, 'changePiasters': 0}, 201);
+      }
+      if (p == '/items' && priceChanged) return _json([{'id': 1, 'name': 'شاي', 'pricePiasters': 1200, 'unitType': 'PIECE', 'stock': 9}]);
       if (p == '/items') return _json([{'id': 3, 'name': 'سكر', 'pricePiasters': 500, 'unitType': 'PIECE', 'stock': 4}]);
       return _json([]);
     });
@@ -109,5 +120,34 @@ void main() {
     expect(_scanHasFocus(t), isTrue);
     await _scan(t, '111');
     expect(t.widget<Text>(find.byKey(const Key('total'))).data, '10.00');
+  });
+
+  testWidgets('price changed after scan: payment is refused, cart shows the new price, then pays at the new price', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '10.00');
+    priceChanged = true;
+    await t.tap(find.byKey(const Key('payBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('confirmPay')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('اتغير'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '12.00'); // refreshed from the server
+    expect(salePosts, 1);
+  });
+
+  testWidgets('every sale request carries the shown prices and an idempotency key', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    await t.tap(find.byKey(const Key('payBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('confirmPay')));
+    await t.pumpAndSettle();
+    expect(lastSale!['clientKey'], isA<String>());
+    expect((lastSale!['lines'] as List).first['unitPricePiasters'], 1000);
   });
 }

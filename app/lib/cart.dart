@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'money.dart';
 
 class CartLine {
@@ -13,6 +14,31 @@ class CartLine {
 
 class Cart {
   final List<CartLine> lines = [];
+  final String _id = '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random.secure().nextInt(1 << 31).toRadixString(36)}';
+
+  /// Idempotency key: the same cart content gives the same key, so a retry after a dropped
+  /// connection returns the saved sale instead of making a second one. A changed cart gets a new key.
+  String get clientKey {
+    var h = 0x811c9dc5;
+    for (final c in '${lines.map((l) => '${l.itemId}:${l.qty}:${l.lineDiscountPiasters}').join(';')}|$discountPiasters'.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xffffffff;
+    }
+    return '$_id-${h.toRadixString(36)}';
+  }
+
+  /// Updates prices from the server list (after a price change). Returns the names that changed.
+  List<String> refreshPrices(Map<int, int> current) {
+    final changed = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final l = lines[i];
+      final p = current[l.itemId];
+      if (p != null && p != l.pricePiasters) {
+        lines[i] = CartLine(itemId: l.itemId, name: l.name, pricePiasters: p, qty: l.qty, lineDiscountPiasters: l.lineDiscountPiasters, isWeight: l.isWeight);
+        changed.add(l.name);
+      }
+    }
+    return changed;
+  }
   int discountPiasters = 0;
 
   /// [qty] is pieces, or grams for weight items.
@@ -43,7 +69,8 @@ class Cart {
 
   /// Held (parked) carts are kept in memory by the cashier screen.
   Map<String, dynamic> toSaleJson({required int cash, required int card}) => {
-        'lines': [for (final l in lines) {'itemId': l.itemId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters}],
+        'clientKey': clientKey,
+        'lines': [for (final l in lines) {'itemId': l.itemId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters}],
         'discountPiasters': discountPiasters,
         'cashPiasters': cash,
         'cardPiasters': card,

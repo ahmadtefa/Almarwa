@@ -41,8 +41,8 @@ describe('Almarwa lite backend', () => {
     await request(h).post('/sales/1/return').set(auth()).expect(201);
     await request(h).post('/sales/1/return').set(auth()).expect(400);
     expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(5);
-    const c = await request(h).post('/shift/close').set(auth()).send({ countedPiasters: 7000 });
-    expect(c.body.expectedPiasters).toBe(7000); expect(c.body.differencePiasters).toBe(0);
+    const c = await request(h).post('/shift/close').set(auth()).send({ countedPiasters: 5000 }); // 5000 float + 2000 net cash kept - 2000 cash refunded
+    expect(c.body.expectedPiasters).toBe(5000); expect(c.body.differencePiasters).toBe(0);
   });
   it('concurrent sales never oversell and numbers are gapless', async () => {
     const h = app.getHttpServer();

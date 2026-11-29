@@ -34,11 +34,13 @@ export class StockService {
   count(itemId: number, counted: number, userId: number, note?: string) {
     if (!Number.isInteger(counted) || counted < 0) fail('الكمية المعدودة غير صحيحة.', 'اكتب عدد صفر أو أكبر.');
     return this.db.$transaction(async tx => {
-      const it = await tx.item.findUnique({ where: { id: itemId } });
-      if (!it) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
-      const diff = counted - it!.stock;
+      // lock the row first: a sale that commits meanwhile cannot make the difference stale
+      const rows = await tx.$queryRaw<{ stock: number }[]>`SELECT stock FROM "Item" WHERE id = ${itemId} FOR UPDATE`;
+      if (!rows.length) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
+      const before = rows[0].stock;
+      const diff = counted - before;
       if (diff !== 0) await this.move(tx, itemId, 'ADJUST', diff, userId, note ?? 'جرد');
-      return { itemId, before: it!.stock, after: counted, diff };
+      return { itemId, before, after: counted, diff };
     });
   }
   writeOff(itemId: number, qty: number, reason: string, userId: number) {
