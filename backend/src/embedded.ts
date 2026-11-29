@@ -85,8 +85,12 @@ export async function ensureDatabase(): Promise<void> {
           await pg.stop();
           throw new Error(`قاعدة البيانات الحالية بترميز ${enc} ومش بتدعم كل الحروف العربية. اعمل نسخة احتياطية من البرنامج القديم، وبعدين امسح مجلد ${pgDir} وشغّل البرنامج تاني واسترجع النسخة.`);
         }
-        await pg.stop();
-        rmSync(pgDir, { recursive: true, force: true });
+        try { await pg.stop(); } catch { /* already stopped */ }
+        await new Promise(r => setTimeout(r, 1500)); // let Windows release the files
+        try { rmSync(pgDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
+        catch (e: any) {
+          throw new Error(`مقدرناش نمسح مجلد قاعدة البيانات القديم (${pgDir}): ${e?.code ?? e?.message ?? 'سبب غير معروف'}. اقفل أي نسخة شغالة من المروه (Task Manager: almarwa-node.exe و postgres.exe) أو اعمل Restart للجهاز، وبعدين شغّل البرنامج تاني.`);
+        }
         pg = make();
         await step('تجهيز', () => pg.initialise());
         await step('تشغيل', () => pg.start());
