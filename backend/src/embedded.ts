@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { resolvePort } from './common/ports';
 
 /**
  * Single-install mode: when DATABASE_URL is not set, run a private PostgreSQL
@@ -14,7 +15,8 @@ export async function ensureDatabase(): Promise<void> {
     const dataDir = process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
     const pgDir = join(dataDir, 'pgdata');
     mkdirSync(dataDir, { recursive: true });
-    const port = Number(process.env.ALMARWA_PG_PORT ?? 55432);
+    // own private port range (never 5432, which a shared PostgreSQL such as KAYAN's may use); a busy port is skipped
+    const port = await resolvePort({ name: 'قاعدة البيانات', envName: 'ALMARWA_PG_PORT', env: process.env.ALMARWA_PG_PORT, start: 55432, count: 20 });
     const password = process.env.ALMARWA_PG_PASSWORD ?? 'almarwa-local';
     // embedded-postgres is ESM-only; a real dynamic import survives the CommonJS build
     const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;

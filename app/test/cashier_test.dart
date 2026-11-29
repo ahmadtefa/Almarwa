@@ -1,0 +1,113 @@
+import 'dart:convert';
+import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/screens/cashier.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+http.Response _json(Object o, [int code = 200]) =>
+    http.Response.bytes(utf8.encode(jsonEncode(o)), code, headers: {'content-type': 'application/json; charset=utf-8'});
+
+Future<void> _scan(WidgetTester t, String code) async {
+  await t.enterText(find.byKey(const Key('scan')), code);
+  await t.testTextInput.receiveAction(TextInputAction.done); // what a USB scanner's Enter does
+  await t.pumpAndSettle();
+}
+
+bool _scanHasFocus(WidgetTester t) {
+  final f = t.widget<TextField>(find.byKey(const Key('scan'))).focusNode!;
+  return f.hasFocus;
+}
+
+void main() {
+  late Api api;
+  setUp(() {
+    final client = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
+      if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 9});
+      if (p == '/items/barcode/222') return _json({'id': 2, 'name': 'جبنة', 'pricePiasters': 20000, 'unitType': 'WEIGHT', 'stock': 5000});
+      if (p.startsWith('/items/barcode/')) return _json({'message': 'x'}, 404);
+      if (p == '/items') return _json([{'id': 3, 'name': 'سكر', 'pricePiasters': 500, 'unitType': 'PIECE', 'stock': 4}]);
+      return _json([]);
+    });
+    api = Api('http://x', client: client)..token = 't';
+  });
+
+  Widget app() => MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: CashierScreen(api: api)),
+      );
+
+  testWidgets('barcode box is focused on open; scan adds item, second scan makes qty 2, focus stays', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    expect(_scanHasFocus(t), isTrue);
+    await _scan(t, '111');
+    expect(find.text('شاي'), findsOneWidget);
+    expect(find.byKey(const Key('total')), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '10.00');
+    await _scan(t, '111');
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '20.00');
+    expect(find.text('شاي'), findsOneWidget); // merged into one line
+    expect(_scanHasFocus(t), isTrue);
+  });
+
+  testWidgets('weight item asks for kg, then adds; focus returns to the barcode box', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '222');
+    expect(find.textContaining('الوزن بالكيلو'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, '0.25');
+    await t.tap(find.text('تم'));
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '50.00'); // 0.25 kg x 200.00
+    expect(_scanHasFocus(t), isTrue);
+  });
+
+  testWidgets('unknown barcode shows an Arabic fix-it message, adds nothing, focus stays', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '99999999');
+    expect(find.textContaining('مش مسجل'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '0.00');
+    expect(_scanHasFocus(t), isTrue);
+  });
+
+  testWidgets('manual search by name still works', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, 'سكر');
+    expect(find.text('سكر'), findsOneWidget);
+    await t.tap(find.text('سكر'));
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '5.00');
+    expect(_scanHasFocus(t), isTrue);
+  });
+
+  testWidgets('scanner keystrokes still reach the barcode box after a button took focus', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await t.tap(find.text('مرتجع بالرقم')); // opens a dialog
+    await t.pumpAndSettle();
+    await t.tap(find.text('إلغاء'));
+    await t.pumpAndSettle();
+    expect(_scanHasFocus(t), isTrue); // focus came back after the dialog
+    // drift focus away from the box on purpose
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump();
+    expect(_scanHasFocus(t), isFalse);
+    await t.sendKeyEvent(LogicalKeyboardKey.digit1, character: '1');
+    await t.pump();
+    // first scanner key is captured and focus jumps back to the box (the OS delivers the rest as text)
+    expect(t.widget<TextField>(find.byKey(const Key('scan'))).controller!.text, '1');
+    expect(_scanHasFocus(t), isTrue);
+    await _scan(t, '111');
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '10.00');
+  });
+}

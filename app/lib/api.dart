@@ -43,6 +43,19 @@ class Api {
     return data;
   }
 
+  /// Finds the Almarwa server on this PC (3100, or the next free port up to 3109 when 3100 was busy).
+  Future<String?> findLocalServer() async {
+    Future<String?> probe(int port) async {
+      try {
+        final r = await _c.get(Uri.parse('http://localhost:$port/ping')).timeout(const Duration(milliseconds: 800));
+        if (r.statusCode == 200 && jsonDecode(utf8.decode(r.bodyBytes))['app'] == 'almarwa') return 'http://localhost:$port';
+      } catch (_) {}
+      return null;
+    }
+    final found = await Future.wait([for (var p = 3100; p <= 3109; p++) probe(p)]);
+    return found.whereType<String>().firstOrNull;
+  }
+
   Future<dynamic> get(String p) => _send('GET', p);
   Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
   Future<dynamic> put(String p, Object b) => _send('PUT', p, b);

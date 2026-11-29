@@ -101,4 +101,16 @@ void licenseTests() {
     expect(find.byKey(const Key('actBtn')), findsOneWidget);
     expect(find.text('ALMREQ1.abc.def'), findsOneWidget);
   });
+
+  testWidgets('first run finds the local server on 3103 when 3100-3102 were busy', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final client = MockClient((req) async {
+      if (req.url.port == 3103 && req.url.path == '/ping') return http.Response('{"app":"almarwa"}', 200);
+      if (req.url.path == '/ping') return http.Response('{"app":"other"}', 200); // another program answering
+      return http.Response('[]', 200);
+    });
+    await t.pumpWidget(AlmarwaApp(api: Api('http://localhost:3100', client: client)));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'http://localhost:3103'), findsOneWidget);
+  });
 }

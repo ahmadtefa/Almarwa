@@ -20,9 +20,12 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     url.text = widget.api.baseUrl;
     // remember the server address per PC (cashier PCs point at the shop server)
-    SharedPreferences.getInstance().then((p) {
+    SharedPreferences.getInstance().then((p) async {
       final saved = p.getString('serverUrl');
-      if (saved != null && mounted) setState(() => url.text = saved);
+      if (saved != null && mounted) { setState(() => url.text = saved); return; }
+      // first run on the server PC: the server may be on 3101.. if 3100 was busy
+      final found = await widget.api.findLocalServer();
+      if (found != null && mounted) setState(() => url.text = found);
     }).catchError((_) {});
   }
 

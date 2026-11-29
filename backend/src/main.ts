@@ -4,6 +4,21 @@ import { cpus } from 'node:os';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ensureDatabase } from './embedded';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { PortError, resolvePort } from './common/ports';
+
+const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
+
+/** True when an Almarwa server from this data folder already answers (Startup + Setup may both launch it). */
+async function alreadyRunning(): Promise<boolean> {
+  try {
+    const port = Number(readFileSync(join(dataDir(), 'server.port'), 'utf8'));
+    const r = await fetch(`http://127.0.0.1:${port}/ping`, { signal: AbortSignal.timeout(1500) });
+    return ((await r.json()) as any).app === 'almarwa';
+  } catch { return false; }
+}
 
 async function boot() {
   const app = await NestFactory.create(AppModule);
@@ -15,7 +30,13 @@ async function main() {
   // one process per core (same as KAYAN); WORKERS=1 for small shops (default: 2)
   const workers = Number(process.env.WORKERS ?? Math.min(cpus().length, 2));
   if (cluster.isPrimary) {
+    if (await alreadyRunning()) { console.log('المروه شغال بالفعل على الجهاز ده.'); return; }
     await ensureDatabase();
+    // backend port: 3100 (or the next free one up to 3109). The chosen port is saved for the app and the logs.
+    const port = await resolvePort({ name: 'السيرفر', envName: 'PORT', env: process.env.PORT, start: 3100, count: 10 });
+    process.env.PORT = String(port);
+    try { mkdirSync(dataDir(), { recursive: true }); writeFileSync(join(dataDir(), 'server.port'), String(port)); } catch { /* read-only data folder: not fatal */ }
+    console.log(`المروه شغال على بورت ${port}.`);
     if (workers > 1) {
       for (let i = 0; i < workers; i++) cluster.fork();
       cluster.on('exit', () => cluster.fork());
@@ -24,4 +45,7 @@ async function main() {
   }
   await boot();
 }
-main().catch(e => { console.error(e); process.exit(1); });
+main().catch(e => {
+  console.error(e instanceof PortError ? `خطأ: ${e.message}` : e);
+  process.exit(1);
+});

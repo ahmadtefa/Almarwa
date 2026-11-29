@@ -25,9 +25,18 @@ Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"
 Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Tasks: server
 [Run]
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100 profile=private"; Flags: runhidden; Tasks: server
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100-3109 profile=private"; Flags: runhidden; Tasks: server
 Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden; Tasks: server
 Filename: "{app}\almarwa_lite.exe"; Description: "تشغيل البرنامج"; Flags: nowait postinstall skipifsilent
 [UninstallRun]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Almarwa Lite"""; Flags: runhidden; RunOnceId: "delfw"
-Filename: "taskkill"; Parameters: "/F /IM node.exe /FI ""MODULES eq node.exe"""; Flags: runhidden; RunOnceId: "stopnode"
+Filename: "taskkill"; Parameters: "/F /T /IM almarwa-node.exe"; Flags: runhidden; RunOnceId: "stopnode"
+
+[Code]
+// An upgrade must not fail because the old Almarwa server still holds its files; only Almarwa's own process is stopped.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var rc: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM almarwa-node.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Result := '';
+end;

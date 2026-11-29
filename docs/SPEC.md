@@ -52,3 +52,8 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - KAYAN keys (KYN1/KYN2) are refused by format; ALM1 keys fail in KAYAN the same way. Separate keypair.
 - Verify only; public key from `public-key.pem` in the install folder (tests may use a generated key). Private keys are refused if pasted.
 - 15-day trial before the first key; expired = read-only; activation screen opens at start when expired, banner during trial.
+
+## Batch 7: barcode + flagship cashier + coexistence with KAYAN
+- Cashier redesign: barcode box on top (always focused; scanner digits + Enter adds at once; weight items ask kg; unknown code shows a fix-it message; focus returns after dialogs; stray scanner keys are captured back into the box), cart table (name, qty with +/-, price, line total, remove), big grand total, one green Pay button (F2), cash dialog with quick amounts (exact/50/100/200/500) and live change, F4 discount, F6 hold, F7 resume. Narrow windows scroll sideways instead of overflowing.
+- Coexistence with KAYAN: own install dir `AlmarwaLite`, own AppId, own ProgramData folder, firewall rule "Almarwa Lite" (TCP 3100-3109, Private), bundled node renamed `almarwa-node.exe` so uninstall/upgrade only stops Almarwa's process (never `node.exe`). Embedded PostgreSQL uses 55432 or the next free port (never 5432). Backend uses 3100 or the next free up to 3109, saved to `server.port`; the app finds it by `/ping`. Explicit PORT / ALMARWA_PG_PORT that is busy gives an Arabic fix-it error. A second launch exits quietly ("already running"). CI guard: `installer/check-coexist.mjs`.
+- Guides (Arabic, reconciled with the real app): `docs/guides/`.

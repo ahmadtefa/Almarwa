@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../api.dart';
 import '../cart.dart';
 import '../money.dart';
@@ -24,15 +25,21 @@ class _CashierScreenState extends State<CashierScreen> {
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(_hwKey);
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
   }
 
   /// Adds an item; weight items ask for the weight in kg first.
+  void _refocus() {
+    if (mounted) focus.requestFocus();
+  }
+
   Future<void> _addItem(Map<String, dynamic> i) async {
     final isW = i['unitType'] == 'WEIGHT';
     var qty = 1;
     if (isW) {
       final t = await ask(context, 'الوزن بالكيلو - ${i['name']}', label: 'مثال 0.250');
+      _refocus();
       if (t == null) return;
       final g = parseGrams(t);
       if (g == null) {
@@ -46,44 +53,51 @@ class _CashierScreenState extends State<CashierScreen> {
 
   Future<void> _submit(String code) async {
     final q = code.trim();
-    if (q.isEmpty) return;
-    // barcode first (exact), then name search
+    scan.clear();
+    if (q.isEmpty) { _refocus(); return; }
+    // A barcode is looked up exactly first (USB scanners type the digits then Enter), then by name.
     try {
       final i = await widget.api.get('/items/barcode/${Uri.encodeComponent(q)}');
-      await _addItem(i);
-      results = [];
+      setState(() => results = []);
+      await _addItem(i as Map<String, dynamic>);
     } on ApiError catch (e) {
       if (e.status != 404) {
         if (mounted) toast(context, e.message, error: true);
+      } else if (RegExp(r'^\d{4,}$').hasMatch(q)) {
+        // looks like a barcode but is not registered: say so instead of searching names
+        if (mounted) toast(context, 'الباركود $q مش مسجل. ضيفه على صنف من شاشة الأصناف (أو اضغط الصنف بالاسم) وجرّب تاني.', error: true);
       } else {
         final r = await guard(context, () => widget.api.get('/items?q=${Uri.encodeComponent(q)}'));
         if (r != null) {
           setState(() => results = r as List);
-          if (r.isEmpty && mounted) toast(context, 'مفيش صنف بالاسم أو الباركود ده. أضفه من شاشة الأصناف.', error: true);
+          if (r.isEmpty && mounted) toast(context, 'مفيش صنف بالاسم ده. اكتب جزء تاني من الاسم أو أضف الصنف من شاشة الأصناف.', error: true);
         }
       }
     }
-    scan.clear();
-    focus.requestFocus();
+    _refocus();
   }
 
   Future<void> _pay() async {
     if (cart.isEmpty) return;
     final total = cart.total;
-    final cashS = await ask(context, 'الإجمالي ${fmtMoney(total)} - المدفوع نقدًا', label: 'نقدي', initial: fmtMoney(total).replaceAll(',', ''));
-    if (cashS == null) return;
-    final cash = parseMoney(cashS);
-    if (cash == null) { if (mounted) toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط مثل 150 أو 150.50.', error: true); return; }
+    final cash = await showDialog<int>(context: context, builder: (_) => PayDialog(total: total));
+    if (cash == null) { _refocus(); return; }
     int card = 0;
     if (cash < total) card = total - cash; // remainder by card
     final sale = await guard(context, () => widget.api.post('/sales', cart.toSaleJson(cash: cash, card: card)));
-    if (sale == null) return;
+    if (sale == null) { _refocus(); return; }
     if (!mounted) return;
     await showDialog(
       context: context,
       builder: (_) => AlertDialog(
         title: Text('فاتورة رقم ${sale['number']}'),
-        content: Text('${shop['shopName']}\n${cart.describe()}\n\nالإجمالي: ${fmtMoney(sale['totalPiasters'])}\nنقدي: ${fmtMoney(sale['cashPiasters'])}  كارت: ${fmtMoney(sale['cardPiasters'])}\nالباقي للعميل: ${fmtMoney(sale['changePiasters'])}\n${shop['receiptFooter']}'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('الإجمالي: ${fmtMoney(sale['totalPiasters'])}', style: const TextStyle(fontSize: 18)),
+          Text('نقدي: ${fmtMoney(sale['cashPiasters'])}   كارت: ${fmtMoney(sale['cardPiasters'])}'),
+          const SizedBox(height: 12),
+          const Text('الباقي للعميل', style: TextStyle(fontSize: 16)),
+          Text(fmtMoney(sale['changePiasters']), key: const Key('change'), style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Color(0xFF1B7F3B))),
+        ]),
         actions: [
           TextButton(
             key: const Key('printReceipt'),
@@ -105,77 +119,327 @@ class _CashierScreenState extends State<CashierScreen> {
       ),
     );
     setState(() => cart = Cart());
-    focus.requestFocus();
+    _refocus();
   }
 
   Future<void> _return() async {
     final n = await ask(context, 'مرتجع: رقم الفاتورة', label: 'رقم الفاتورة', number: true);
     final num = int.tryParse(n ?? '');
-    if (num == null) return;
+    if (num == null) { _refocus(); return; }
     final r = await guard(context, () => widget.api.post('/sales/$num/return'));
     if (r != null && mounted) toast(context, 'اترجعت الفاتورة $num. رجّع للعميل ${fmtMoney(r['refundPiasters'])}.');
+    _refocus();
   }
 
   Future<void> _discount() async {
     final s = await ask(context, 'خصم على الفاتورة', label: 'مبلغ الخصم');
+    _refocus();
     if (s == null) return;
     final d = parseMoney(s);
     if (d == null || d > cart.subtotal) { if (mounted) toast(context, 'الخصم غير صحيح. اكتب مبلغ من صفر لحد ${fmtMoney(cart.subtotal)}.', error: true); return; }
     setState(() => cart.discountPiasters = d);
   }
 
+  /// If focus drifted (a button was clicked), scanner keystrokes still land in the barcode box.
+  bool _hwKey(KeyEvent e) {
+    if (!mounted || focus.hasFocus || e is! KeyDownEvent) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false; // a dialog is open
+    final pf = FocusManager.instance.primaryFocus?.context?.widget;
+    if (pf is EditableText) return false; // user is typing in another box
+    return _captureKey(e);
+  }
+
+  bool _captureKey(KeyEvent e) {
+    final ch = e.character;
+    if (ch == null || ch.isEmpty || ch.codeUnitAt(0) < 32) {
+      if (e.logicalKey == LogicalKeyboardKey.enter && scan.text.isNotEmpty) {
+        _submit(scan.text);
+        return true;
+      }
+      return false;
+    }
+    focus.requestFocus();
+    scan.text += ch;
+    scan.selection = TextSelection.collapsed(offset: scan.text.length);
+    return true;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_hwKey);
+    scan.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          flex: 3,
-          child: Column(children: [
-            TextField(key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
-                decoration: const InputDecoration(labelText: 'امسح الباركود أو اكتب اسم الصنف واضغط Enter', prefixIcon: Icon(Icons.qr_code_scanner)), onSubmitted: _submit),
-            Expanded(
-              child: results.isNotEmpty
-                  ? ListView(children: [
-                      for (final i in results)
-                        ListTile(title: Text(i['name']), subtitle: Text('رصيد ${i['stock']}'), trailing: Text(fmtMoney(i['pricePiasters'])),
-                            onTap: () async { await _addItem(i as Map<String, dynamic>); setState(() => results = []); focus.requestFocus(); })
-                    ])
-                  : ListView(children: [
-                      for (final l in cart.lines)
-                        ListTile(
-                          title: Text(l.name),
-                          subtitle: Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? ' / كجم' : ''} × ${fmtQty(l.isWeight, l.qty)}'),
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                            IconButton(icon: const Icon(Icons.remove), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty - (l.isWeight ? 100 : 1)))),
-                            Text(fmtQty(l.isWeight, l.qty)),
-                            IconButton(icon: const Icon(Icons.add), onPressed: () => setState(() => cart.setQty(l.itemId, l.qty + (l.isWeight ? 100 : 1)))),
-                            SizedBox(width: 80, child: Text(fmtMoney(l.total), textAlign: TextAlign.end)),
-                          ]),
-                        )
-                    ]),
+    final cs = Theme.of(context).colorScheme;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f2): () { if (!cart.isEmpty) _pay(); },
+        const SingleActivator(LogicalKeyboardKey.f4): () { if (!cart.isEmpty) _discount(); },
+        const SingleActivator(LogicalKeyboardKey.f6): _hold,
+        const SingleActivator(LogicalKeyboardKey.f7): _resume,
+      },
+      child: LayoutBuilder(builder: (context, box) {
+        const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
+        final body = Container(
+        color: cs.surfaceContainerLowest,
+        padding: const EdgeInsets.all(16),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _scanBox(cs),
+              const SizedBox(height: 12),
+              Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
+            ]),
+          ),
+          const SizedBox(width: 16),
+          SizedBox(width: 340, child: _summary(cs)),
+        ]),
+        );
+        if (box.maxWidth >= minW) return body;
+        return SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: minW, height: box.maxHeight, child: body));
+      }),
+    );
+  }
+
+  void _hold() {
+    if (cart.isEmpty) return;
+    setState(() { held.add(cart); cart = Cart(); });
+    _refocus();
+  }
+
+  void _resume() {
+    if (held.isEmpty || !cart.isEmpty) return;
+    setState(() => cart = held.removeLast());
+    _refocus();
+  }
+
+  Widget _scanBox(ColorScheme cs) => Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: TextField(
+            key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
+            style: const TextStyle(fontSize: 22),
+            decoration: InputDecoration(
+              hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
+              prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
+              filled: true, fillColor: cs.surfaceContainerLowest,
+              contentPadding: const EdgeInsets.symmetric(vertical: 16),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
             ),
+            onSubmitted: _submit,
+          ),
+        ),
+      );
+
+  Widget _resultsList() => Column(children: [
+        ListTile(
+          tileColor: Theme.of(context).colorScheme.secondaryContainer,
+          title: const Text('نتائج البحث - اضغط الصنف لإضافته', style: TextStyle(fontWeight: FontWeight.bold)),
+          trailing: IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close), onPressed: () { setState(() => results = []); _refocus(); }),
+        ),
+        Expanded(
+          child: ListView(children: [
+            for (final i in results)
+              ListTile(
+                title: Text(i['name'], style: const TextStyle(fontSize: 18)),
+                subtitle: Text('رصيد ${i['stock']}'),
+                trailing: Text(fmtMoney(i['pricePiasters']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                onTap: () async { await _addItem(i as Map<String, dynamic>); setState(() => results = []); _refocus(); },
+              ),
           ]),
         ),
-        const SizedBox(width: 16),
-        SizedBox(
-          width: 260,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('الإجمالي', style: Theme.of(context).textTheme.titleMedium),
-            Text(fmtMoney(cart.total), key: const Key('total'), style: Theme.of(context).textTheme.displaySmall),
-            if (cart.discountPiasters > 0) Text('خصم ${fmtMoney(cart.discountPiasters)}'),
-            const SizedBox(height: 12),
-            FilledButton(key: const Key('payBtn'), onPressed: cart.isEmpty ? null : _pay, child: const Text('دفع')),
-            OutlinedButton(onPressed: cart.isEmpty ? null : _discount, child: const Text('خصم')),
-            OutlinedButton(onPressed: cart.isEmpty ? null : () => setState(() { held.add(cart); cart = Cart(); }), child: const Text('تعليق الفاتورة')),
-            if (held.isNotEmpty)
-              OutlinedButton(onPressed: cart.isEmpty ? () => setState(() => cart = held.removeLast()) : null, child: Text('استرجاع معلّقة (${held.length})')),
-            OutlinedButton(onPressed: cart.isEmpty ? null : () => setState(cart.clear), child: const Text('مسح')),
-            const Divider(),
-            OutlinedButton(onPressed: _return, child: const Text('مرتجع بالرقم')),
-          ]),
-        ),
+      ]);
+
+  static const _wQty = 150.0, _wPrice = 100.0, _wTotal = 120.0, _wDel = 48.0;
+
+  Widget _cartTable(ColorScheme cs) {
+    const hs = TextStyle(fontWeight: FontWeight.bold, fontSize: 14);
+    final header = Container(
+      color: cs.primaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: const Row(children: [
+        Expanded(child: Text('الصنف', style: hs)),
+        SizedBox(width: _wQty, child: Text('الكمية', style: hs, textAlign: TextAlign.center)),
+        SizedBox(width: _wPrice, child: Text('السعر', style: hs, textAlign: TextAlign.center)),
+        SizedBox(width: _wTotal, child: Text('الإجمالي', style: hs, textAlign: TextAlign.center)),
+        SizedBox(width: _wDel),
       ]),
+    );
+    if (cart.isEmpty) {
+      return Column(children: [
+        header,
+        Expanded(
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.shopping_cart_outlined, size: 64, color: cs.outline),
+              const SizedBox(height: 8),
+              Text('الفاتورة فاضية', style: TextStyle(fontSize: 20, color: cs.outline)),
+              Text('امسح باركود صنف للبدء', style: TextStyle(color: cs.outline)),
+            ]),
+          ),
+        ),
+      ]);
+    }
+    return Column(children: [
+      header,
+      Expanded(
+        child: ListView.separated(
+          itemCount: cart.lines.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, n) {
+            final l = cart.lines[n];
+            final step = l.isWeight ? 100 : 1;
+            return Container(
+              color: n.isEven ? null : cs.surfaceContainerLowest,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Row(children: [
+                Expanded(child: Text(l.name, style: const TextStyle(fontSize: 18))),
+                SizedBox(
+                  width: _wQty,
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    IconButton.filledTonal(tooltip: 'نقص', icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step)); _refocus(); }),
+                    SizedBox(width: 52, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                    IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step)); _refocus(); }),
+                  ]),
+                ),
+                SizedBox(width: _wPrice, child: Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center)),
+                SizedBox(width: _wTotal, child: Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0)); _refocus(); })),
+              ]),
+            );
+          },
+        ),
+      ),
+    ]);
+  }
+
+  Widget _summary(ColorScheme cs) {
+    final has = !cart.isEmpty;
+    Widget row(String k, String v) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(k), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Card(
+        margin: EdgeInsets.zero,
+        color: cs.primary,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('الإجمالي المطلوب', style: TextStyle(color: cs.onPrimary.withValues(alpha: 0.85), fontSize: 16)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(fmtMoney(cart.total), key: const Key('total'), style: TextStyle(color: cs.onPrimary, fontSize: 56, fontWeight: FontWeight.bold)),
+            ),
+            Text('جنيه مصري', style: TextStyle(color: cs.onPrimary.withValues(alpha: 0.85))),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(children: [
+            row('عدد الأصناف', '${cart.lines.length}'),
+            row('المجموع', fmtMoney(cart.subtotal)),
+            if (cart.discountPiasters > 0) row('الخصم', '- ${fmtMoney(cart.discountPiasters)}'),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 12),
+      SizedBox(
+        height: 72,
+        child: FilledButton.icon(
+          key: const Key('payBtn'),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1B7F3B)),
+          icon: const Icon(Icons.payments_outlined, size: 32),
+          onPressed: has ? _pay : null,
+          label: const Text('دفع (F2)', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: OutlinedButton(onPressed: has ? _discount : null, child: const Text('خصم (F4)'))),
+        const SizedBox(width: 8),
+        Expanded(child: OutlinedButton(onPressed: has ? _hold : null, child: const Text('تعليق (F6)'))),
+      ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(child: OutlinedButton(onPressed: held.isNotEmpty && !has ? _resume : null, child: Text('استرجاع (${held.length})'))),
+        const SizedBox(width: 8),
+        Expanded(child: OutlinedButton(onPressed: has ? () { setState(cart.clear); _refocus(); } : null, child: const Text('مسح الكل'))),
+      ]),
+      const Spacer(),
+      TextButton.icon(onPressed: _return, icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم')),
+    ]);
+  }
+}
+
+/// Cash payment: quick amounts, live change, Enter confirms.
+class PayDialog extends StatefulWidget {
+  const PayDialog({super.key, required this.total});
+  final int total;
+  @override
+  State<PayDialog> createState() => _PayDialogState();
+}
+
+class _PayDialogState extends State<PayDialog> {
+  late final TextEditingController c = TextEditingController(text: fmtMoney(widget.total).replaceAll(',', ''));
+  int? get cash => parseMoney(c.text);
+
+  void _set(int piasters) => setState(() => c.text = fmtMoney(piasters).replaceAll(',', ''));
+
+  @override
+  void dispose() { c.dispose(); super.dispose(); }
+
+  void _ok() {
+    final v = cash;
+    if (v == null) return;
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = cash;
+    final change = v == null ? null : v - widget.total;
+    return AlertDialog(
+      title: Text('الإجمالي ${fmtMoney(widget.total)}'),
+      content: SizedBox(
+        width: 380,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            key: const Key('cashField'), controller: c, autofocus: true, style: const TextStyle(fontSize: 28),
+            decoration: const InputDecoration(labelText: 'المدفوع نقدًا'),
+            onChanged: (_) => setState(() {}), onSubmitted: (_) => _ok(),
+          ),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            ActionChip(label: const Text('المبلغ بالضبط'), onPressed: () => _set(widget.total)),
+            for (final n in [50, 100, 200, 500]) ActionChip(label: Text('$n'), onPressed: () => _set(n * 100)),
+          ]),
+          const SizedBox(height: 14),
+          if (v == null)
+            const Text('اكتب المبلغ بالأرقام فقط مثل 150 أو 150.50.', style: TextStyle(color: Colors.red))
+          else if (change! >= 0) ...[
+            const Text('الباقي للعميل'),
+            Text(fmtMoney(change), key: const Key('changePreview'), style: const TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Color(0xFF1B7F3B))),
+          ] else ...[
+            const Text('المتبقي يتحاسب كارت'),
+            Text(fmtMoney(-change), key: const Key('cardRemainder'), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),
+          ],
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(key: const Key('confirmPay'), onPressed: v == null ? null : _ok, child: const Text('تأكيد الدفع')),
+      ],
     );
   }
 }
