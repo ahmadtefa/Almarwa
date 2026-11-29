@@ -1,9 +1,11 @@
 // CI guard: Almarwa must be installable next to KAYAN ERP without sharing anything.
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const here = dirname(fileURLToPath(import.meta.url)); // works from any working directory
 const read = f => readFileSync(f, 'utf8');
-const iss = read('installer/almarwa.iss');
-const scripts = readdirSync('installer/server').map(f => [f, read(join('installer/server', f))]);
+const iss = read(join(here, 'almarwa.iss'));
+const scripts = readdirSync(join(here, 'server')).map(f => [f, read(join(here, 'server', f))]);
 const all = [['almarwa.iss', iss], ...scripts];
 const bad = [];
 const KAYAN_GUID = 'D1B6074C-12D1-4B4A-9F2C-650A53F15D91';
