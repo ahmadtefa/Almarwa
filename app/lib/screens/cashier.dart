@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../cart.dart';
 import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
@@ -65,7 +67,24 @@ class _CashierScreenState extends State<CashierScreen> {
       builder: (_) => AlertDialog(
         title: Text('فاتورة رقم ${sale['number']}'),
         content: Text('${shop['shopName']}\n${cart.describe()}\n\nالإجمالي: ${fmtMoney(sale['totalPiasters'])}\nنقدي: ${fmtMoney(sale['cashPiasters'])}  كارت: ${fmtMoney(sale['cardPiasters'])}\nالباقي للعميل: ${fmtMoney(sale['changePiasters'])}\n${shop['receiptFooter']}'),
-        actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('تمام'))],
+        actions: [
+          TextButton(
+            key: const Key('printReceipt'),
+            onPressed: () async {
+              try {
+                await printReceipt(ReceiptData(
+                  shopName: '${shop['shopName']}', footer: '${shop['receiptFooter']}', number: sale['number'], at: DateTime.now(),
+                  lines: [for (final l in cart.lines) ReceiptLine(l.name, l.qty, l.pricePiasters, l.total)],
+                  subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
+                  cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']));
+              } catch (_) {
+                if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وجرّب تاني.', error: true);
+              }
+            },
+            child: const Text('طباعة الإيصال'),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(context), child: const Text('تمام')),
+        ],
       ),
     );
     setState(() => cart = Cart());

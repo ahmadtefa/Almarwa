@@ -37,3 +37,8 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Single install: Setup bundles the app + node + backend + a private PostgreSQL started by the backend (no separate DB install). Data in %ProgramData%\AlmarwaLite. Server starts at Windows login.
 - Licence tool: `tools/license-tool.js` (vendor only). `keygen` once, put public.pem content in `backend/license-public-key.txt`, keep private.pem secret.
 - Not yet: receipt printing (needs a bundled Arabic font), barcode label printing, multi-PC firewall guidance.
+
+## Delivered in batch 4
+- Receipt printing: 80mm roll PDF, Arabic RTL, bundled Noto Naskh Arabic + Noto Sans (SIL OFL, `app/assets/fonts/OFL.txt`); button on the receipt dialog opens the system print dialog.
+- Barcode labels: 50x30mm, Code128, name + price; items without a barcode get a valid internal EAN-13 style code saved on the item.
+- Checked visually from rendered PDFs. Not yet tested on a real Windows printer.

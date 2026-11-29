@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 import 'ui.dart';
 
 class ItemsScreen extends StatefulWidget {
@@ -52,6 +54,28 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (r != null) _load();
   }
 
+  Future<void> _label(Map<String, dynamic> it) async {
+    final n = await ask(context, 'عدد الملصقات - ${it['name']}', label: 'العدد', initial: '1', number: true);
+    final copies = int.tryParse(n ?? '');
+    if (copies == null || copies < 1 || copies > 500) {
+      if (n != null && mounted) toast(context, 'العدد غير صحيح. اكتب رقم من 1 إلى 500.', error: true);
+      return;
+    }
+    var code = (it['barcode'] as String?) ?? '';
+    if (code.isEmpty) {
+      // item has no barcode: give it a valid internal one, saved on the item so scanning works at the till
+      code = internalBarcode(it['id'] as int);
+      final r = await guard(context, () => widget.api.put('/items/${it['id']}', {'name': it['name'], 'barcode': code, 'pricePiasters': it['pricePiasters'], 'costPiasters': it['costPiasters'], 'minStock': it['minStock']}));
+      if (r == null) return;
+      _load();
+    }
+    try {
+      await printLabels([LabelItem(it['name'], code, it['pricePiasters'], copies)]);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER';
@@ -69,6 +93,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
               title: Text(i['name']),
               subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${i['stock']}'),
               trailing: Text(fmtMoney(i['pricePiasters'])),
+              leading: owner ? IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)) : null,
               onTap: owner ? () => _edit(i as Map<String, dynamic>) : null,
             ),
         ])),
