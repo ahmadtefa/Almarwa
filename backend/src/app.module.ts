@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { HideCostInterceptor } from './auth/hide-cost.interceptor';
 import { JwtModule } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
 import { AuthController, UsersController } from './auth/auth.controller';
@@ -24,6 +25,6 @@ import { ReportsController } from './reports/reports.controller';
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
   controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, SettingsController, LicenseController, BackupController],
-  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

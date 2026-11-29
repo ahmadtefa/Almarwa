@@ -226,4 +226,34 @@ describe('roles, cards, returns, reports', () => {
     expect((await db.item.findUnique({ where: { id: it.id } }))!.stock).toBe(0);
     void cur;
   });
+
+  it('cashier never receives cost, profit or margin (server-side), others do', async () => {
+    const it = (await request(h).post('/items').set(A(owner)).send({ name: 'تكلفة-اختبار', barcode: '6290000000017', pricePiasters: 5000, costPiasters: 3000 }).expect(201)).body;
+    expect(it.costPiasters).toBe(3000);
+    await request(h).post('/stock/receive').set(A(owner)).send({ itemId: it.id, qty: 10 }).expect(201);
+    await request(h).post('/shift/open').set(A(cashier)).send({ floatPiasters: 0 }); // may already be open
+    const bad = /cost|profit|margin/i;
+    const seen: string[] = [];
+    const chk = (label: string, r: any) => { expect([label, r.status < 400]).toEqual([label, true]); seen.push(label); expect([label, bad.test(JSON.stringify(r.body))]).toEqual([label, false]); };
+    chk('items list', await request(h).get('/items').set(A(cashier)));
+    chk('items search', await request(h).get('/items?q=' + encodeURIComponent('تكلفة')).set(A(cashier)));
+    chk('barcode', await request(h).get('/items/6290000000017').set(A(cashier)).then(r => r.status === 404 ? request(h).get('/items/barcode/6290000000017').set(A(cashier)) : r));
+    const sale = await request(h).post('/sales').set(A(cashier)).send({ lines: [{ itemId: it.id, qty: 1 }], cashPiasters: 5000, clientKey: 'nc-1' }).expect(201);
+    chk('sale response', sale);
+    chk('sale by number', await request(h).get(`/sales/${sale.body.number}`).set(A(cashier)));
+    chk('my last sale', await request(h).get('/sales/mine/last').set(A(cashier)));
+    await request(h).put('/settings').set(A(owner)).send({ cashierReturnMaxPiasters: '50000' }).expect(200);
+    const ret = await request(h).post(`/sales/${sale.body.number}/return`).set(A(cashier)).send({ lines: [{ saleLineId: sale.body.lines[0].id, qty: 1 }], reason: 'اختبار', clientKey: 'nc-r' });
+    chk('return response', ret);
+    for (const p of ['/stock', '/stock/low', '/stock/moves', '/categories', '/settings', '/shift', '/auth/me'])
+      { const r = await request(h).get(p).set(A(cashier)); if (r.status < 400) chk(p, r); }
+    // reports and exports are closed to cashiers altogether
+    for (const p of ['by-day', 'by-item', 'by-cashier', 'shifts', 'stock', 'stock-value', 'daily', 'returns'])
+      expect((await request(h).get(`/reports/${p}`).set(A(cashier))).status).toBe(403);
+    expect((await request(h).put(`/items/${it.id}`).set(A(cashier)).send({ costPiasters: 1 })).status).toBe(403);
+    // owner and manager still get cost and profit
+    expect((await request(h).get('/items?q=' + encodeURIComponent('تكلفة')).set(A(manager))).body[0].costPiasters).toBe(3000);
+    expect(JSON.stringify((await request(h).get('/reports/by-day').set(A(manager))).body)).toMatch(/profit/i);
+    expect(seen.length).toBeGreaterThan(6);
+  });
 });
