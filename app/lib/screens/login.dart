@@ -1,0 +1,83 @@
+import 'package:flutter/material.dart';
+import '../api.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key, required this.api, required this.onDone});
+  final Api api;
+  final VoidCallback onDone;
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), url = TextEditingController();
+  String? error;
+  bool busy = false, changing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    url.text = widget.api.baseUrl;
+  }
+
+  Future<void> _login() async {
+    setState(() { busy = true; error = null; });
+    try {
+      widget.api.baseUrl = url.text.trim();
+      await widget.api.login(u.text.trim(), p.text);
+      if (widget.api.mustChangePassword) {
+        oldP.text = p.text;
+        setState(() => changing = true);
+      } else {
+        widget.onDone();
+      }
+    } on ApiError catch (e) {
+      setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _change() async {
+    setState(() { busy = true; error = null; });
+    try {
+      await widget.api.changePassword(oldP.text, newP.text);
+      widget.onDone();
+    } on ApiError catch (e) {
+      setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 380),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('المروه لايت', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 24),
+              if (!changing) ...[
+                TextField(key: const Key('server'), controller: url, decoration: const InputDecoration(labelText: 'عنوان السيرفر')),
+                TextField(key: const Key('user'), controller: u, decoration: const InputDecoration(labelText: 'اسم المستخدم')),
+                TextField(key: const Key('pass'), controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور'), onSubmitted: (_) => _login()),
+                const SizedBox(height: 16),
+                FilledButton(key: const Key('loginBtn'), onPressed: busy ? null : _login, child: const Text('دخول')),
+              ] else ...[
+                const Text('لازم تغيّر كلمة المرور قبل ما تبدأ.', textAlign: TextAlign.center),
+                TextField(key: const Key('newpass'), controller: newP, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة (8 على الأقل)')),
+                const SizedBox(height: 16),
+                FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
+              ],
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

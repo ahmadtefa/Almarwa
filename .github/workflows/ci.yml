@@ -22,3 +22,37 @@ jobs:
       - run: npx prisma db push --skip-generate
       - run: npm run build
       - run: npx jest --runInBand
+  flutter:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - run: flutter build web --release
+  windows-setup:
+    runs-on: windows-latest
+    needs: [flutter]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - run: choco install innosetup -y --no-progress
+      - name: Build Windows app
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build windows --release
+      - name: Build Setup (single file)
+        shell: pwsh
+        env: { APP_VERSION: '0.1.${{ github.run_number }}' }
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\almarwa.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: almarwa-lite-setup
+          path: dist/Almarwa-Lite-Setup.exe
+          retention-days: 7

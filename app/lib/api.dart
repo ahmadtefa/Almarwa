@@ -1,0 +1,62 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+
+/// Error carrying the server's Arabic "what happened + how to fix" message.
+class ApiError implements Exception {
+  final String message;
+  final int status;
+  ApiError(this.message, this.status);
+  @override
+  String toString() => message;
+}
+
+class Api {
+  Api(this.baseUrl, {http.Client? client}) : _c = client ?? http.Client();
+  String baseUrl;
+  final http.Client _c;
+  String? token;
+  bool mustChangePassword = false;
+  String role = 'CASHIER';
+  String name = '';
+
+  Map<String, String> get _h => {
+        'Content-Type': 'application/json',
+        if (token != null) 'Authorization': 'Bearer $token',
+      };
+
+  Future<dynamic> _send(String method, String path, [Object? body]) async {
+    final uri = Uri.parse('$baseUrl$path');
+    http.Response r;
+    try {
+      final req = http.Request(method, uri)..headers.addAll(_h);
+      if (body != null) req.body = jsonEncode(body);
+      r = await http.Response.fromStream(await _c.send(req).timeout(const Duration(seconds: 15)));
+    } catch (_) {
+      throw ApiError('تعذر الاتصال بالسيرفر. تأكد إن السيرفر شغال وإن عنوانه صحيح في شاشة الدخول.', 0);
+    }
+    final text = utf8.decode(r.bodyBytes);
+    final data = text.isEmpty ? null : jsonDecode(text);
+    if (r.statusCode >= 400) {
+      final msg = data is Map && data['message'] is String ? data['message'] as String : 'حصل خطأ غير متوقع. جرّب تاني.';
+      throw ApiError(msg, r.statusCode);
+    }
+    return data;
+  }
+
+  Future<dynamic> get(String p) => _send('GET', p);
+  Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
+  Future<dynamic> put(String p, Object b) => _send('PUT', p, b);
+
+  Future<void> login(String u, String p) async {
+    final d = await post('/auth/login', {'username': u, 'password': p});
+    token = d['token'];
+    role = d['role'];
+    name = d['name'];
+    mustChangePassword = d['mustChangePassword'] == true;
+  }
+
+  Future<void> changePassword(String oldP, String newP) async {
+    await post('/auth/change-password', {'oldPassword': oldP, 'newPassword': newP});
+    mustChangePassword = false;
+  }
+}

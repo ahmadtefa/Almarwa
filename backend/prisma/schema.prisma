@@ -31,6 +31,7 @@ model User {
   fullName String
   role Role @default(CASHIER)
   active Boolean @default(true)
+  mustChangePassword Boolean @default(true)
   sales Sale[]
   shifts Shift[]
 }

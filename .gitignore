@@ -2,3 +2,6 @@ node_modules/
 dist/
 .env
 *.log
+app/build/
+app/.dart_tool/
+dist/

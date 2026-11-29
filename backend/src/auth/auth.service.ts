@@ -21,7 +21,7 @@ export class AuthService implements OnModuleInit {
     const u = await this.db.user.findUnique({ where: { username } });
     if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash)))
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName };
+    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
   async createUser(username: string, password: string, fullName: string, role: 'OWNER' | 'CASHIER') {
@@ -32,5 +32,15 @@ export class AuthService implements OnModuleInit {
       fail('اسم المستخدم موجود قبل كده.', 'اختار اسم تاني.');
     return this.db.user.create({ data: { username, fullName, role, passwordHash: await bcrypt.hash(password, 10) },
       select: { id: true, username: true, role: true, fullName: true } });
+  }
+
+  async changePassword(userId: number, oldPassword: string, newPassword: string) {
+    const u = await this.db.user.findUnique({ where: { id: userId } });
+    if (!u || !(await bcrypt.compare(oldPassword ?? '', u.passwordHash)))
+      fail('كلمة المرور الحالية غير صحيحة.', 'اكتب كلمة المرور الحالية كما هي.');
+    if (!newPassword || newPassword.length < 8) fail('كلمة المرور الجديدة قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
+    if (newPassword === oldPassword) fail('كلمة المرور الجديدة نفس القديمة.', 'اختار كلمة مرور مختلفة.');
+    await this.db.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(newPassword, 10), mustChangePassword: false } });
+    return { ok: true };
   }
 }

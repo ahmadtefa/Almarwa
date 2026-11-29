@@ -13,7 +13,14 @@ describe('Almarwa lite backend', () => {
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService);
     await db.$executeRawUnsafe('TRUNCATE "StockMove","SaleLine","Sale","Shift","Item","Counter","Setting","User" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
-    tok = (await request(app.getHttpServer()).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+    const h = app.getHttpServer();
+    const l = await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
+    expect(l.body.mustChangePassword).toBe(true);
+    const blocked = await request(h).get('/items').set({ Authorization: `Bearer ${l.body.token}` });
+    expect(blocked.status).toBe(403); expect(blocked.body.fix).toContain('كلمة');
+    await request(h).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` })
+      .send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
+    tok = l.body.token;
   });
   afterAll(async () => { await app.close(); });
 
