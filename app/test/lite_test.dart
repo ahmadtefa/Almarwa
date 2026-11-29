@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 http.Response js(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(o)), code, headers: {'content-type': 'application/json; charset=utf-8'});
 
 void main() {
+  imageTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
 
@@ -178,5 +179,26 @@ void main() {
     expect(printed!.isReturn, isTrue);
     expect(printed!.total, 2000);
     expect(printed!.refSale, 41);
+  });
+}
+
+void imageTests() {
+  test('item picture is fetched once per version and cached', () async {
+    var calls = 0;
+    final api = Api('http://x', client: MockClient((r) async {
+      calls++;
+      return http.Response(jsonEncode({'data': base64Encode([1, 2, 3]), 'v': 5}), 200, headers: {'content-type': 'application/json'});
+    }));
+    expect(await api.images.load(api, 1, null), isNull);
+    expect(calls, 0);
+    expect(await api.images.load(api, 1, 5), [1, 2, 3]);
+    await api.images.load(api, 1, 5);
+    expect(calls, 1);
+    await api.images.load(api, 1, 6);
+    expect(calls, 2);
+    api.photo = null;
+    api.logout();
+    await api.images.load(api, 1, 6);
+    expect(calls, 3);
   });
 }

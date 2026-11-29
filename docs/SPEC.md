@@ -88,3 +88,7 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - Receipts: 80 or 58 mm, logo, address, phone, cashier, invoice barcode `S<number>`, reprint marked "نسخة". Silent printing to the chosen printer (auto-print option, copies) on each PC; otherwise the print dialog. Page height follows the content; the Windows driver handles cut and drawer. Raw ESC/POS is not built: add only if the shop printer needs it.
 - Reports (owner/manager): from-to dates with presets (max 366 days): by day, by item, by cashier, shifts, returns, stock and low stock; export CSV (opens in Excel, Arabic safe) and print A4 with the logo.
 - Activation tool: `tools/Almarwa-Key-Generator.cmd` (vendor only, needs Node 20+), guide `tools/ACTIVATION-TOOL-AR.md`. The product only holds the public key. Trial default is now 5 seats.
+
+## Lite notes 17-18
+- 17 Profile photo: every user sets their own picture from the round avatar in the side rail ("صورتي": choose / change / remove). Resized to 160 px PNG on the device, stored on the user (`User.photo`), endpoints GET/PUT/DELETE `/profile/photo`, never listed in `/users`. Shown with an amber ring in the rail.
+- 18 Product pictures: add / change / remove in the item dialog (owner and manager), resized to 160 px PNG, stored in a separate `ItemImage` table (included in backups). Lists carry only `imageV`; images are fetched lazily and cached in memory per version, so the items screen and cashier search stay fast. Thumbnails show in the items list and cashier search results.

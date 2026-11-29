@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../images.dart';
 import '../api.dart';
 import 'cashier.dart';
 import 'items.dart';
@@ -9,6 +11,7 @@ import 'settings.dart';
 import 'activation.dart';
 import 'users.dart';
 import '../theme.dart';
+import 'ui.dart';
 
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.api, required this.onLogout, this.prefs});
@@ -28,6 +31,7 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     _lic(first: true);
+    _loadPhoto();
   }
 
   Future<void> _lic({bool first = false}) async {
@@ -41,6 +45,43 @@ class _ShellState extends State<Shell> {
       });
     } catch (_) {}
   }
+  Api get api => widget.api;
+
+  Future<void> _loadPhoto() async {
+    try {
+      final r = await api.get('/profile/photo');
+      final d = r is Map ? r['data'] as String? : null;
+      if (mounted) setState(() => api.photo = d == null ? null : base64Decode(d));
+    } catch (_) {/* no picture is fine */}
+  }
+
+  Future<void> _photoDialog() async {
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      title: const Text('صورتي'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        CircleAvatar(radius: 56, backgroundColor: Brand.primary, backgroundImage: api.photo != null ? MemoryImage(api.photo!) : null, child: api.photo == null ? const Icon(Icons.person, size: 56, color: Colors.white) : null),
+        const SizedBox(height: 8),
+        Text(api.name),
+      ]),
+      actions: [
+        if (api.photo != null) TextButton(key: const Key('removeMyPhoto'), onPressed: () async {
+          try { await api.delete('/profile/photo'); } catch (_) { if (ctx.mounted) toast(ctx, 'تعذر حذف الصورة. اتأكد من الاتصال بالسيرفر وجرّب تاني.', error: true); return; }
+          setState(() => api.photo = null); setD(() {});
+        }, child: const Text('شيل الصورة')),
+        TextButton(key: const Key('pickMyPhoto'), onPressed: () async {
+          try {
+            final raw = await pickImageBytes();
+            if (raw == null) return;
+            final small = await shrinkImage(raw, side: 160);
+            await api.put('/profile/photo', {'data': base64Encode(small)});
+            setState(() => api.photo = small); setD(() {});
+          } catch (_) { if (ctx.mounted) toast(ctx, 'تعذر حفظ الصورة. اختار ملف PNG أو JPG سليم وجرّب تاني.', error: true); }
+        }, child: Text(api.photo == null ? 'اختار صورة' : 'غيّر الصورة')),
+        FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
+      ],
+    )));
+  }
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER';
@@ -50,7 +91,7 @@ class _ShellState extends State<Shell> {
         onActivated: () { setState(() => showAct = false); _lic(); },
         onSkip: lic!['mode'] == 'expired' ? null : () => setState(() => showAct = false));
     }
-    final api = widget.api;
+
     final pages = <(String, IconData, Widget)>[
       ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
       if (api.canManage) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
@@ -90,6 +131,13 @@ class _ShellState extends State<Shell> {
                   Image.asset('assets/branding/almarwa-emblem-dark.png', height: 34, errorBuilder: (_, __, ___) => const SizedBox(height: 34)),
                   const SizedBox(width: 10),
                   const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
+                  InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
+                    width: 40, height: 40,
+                    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
+                    child: ClipOval(child: api.photo != null
+                        ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
+                        : const Icon(Icons.person, color: Colors.white)),
+                  ))),
                 ]),
               ),
               Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [

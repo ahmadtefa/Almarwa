@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../images.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -299,6 +300,7 @@ class _CashierScreenState extends State<CashierScreen> {
           child: ListView(children: [
             for (final i in results)
               ListTile(
+                leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?, size: 48),
                 title: Text(i['name'], style: const TextStyle(fontSize: 18)),
                 subtitle: Text('رصيد ${i['stock']}'),
                 trailing: Text(fmtMoney(i['pricePiasters']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),

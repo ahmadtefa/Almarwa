@@ -49,6 +49,7 @@ model User {
   mustChangePassword Boolean   @default(true)
   badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
   badgeSetAt         DateTime?
+  photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
   sales              Sale[]
   shifts             Shift[]
 }
@@ -80,8 +81,17 @@ model Item {
   active        Boolean     @default(true)
   moves         StockMove[]
   lines         SaleLine[]
+  image         ItemImage?
 
   @@index([name])
+}
+
+// Product picture: a small PNG/JPG made by the app (max 160 px). Kept apart so lists and receipts never carry it.
+model ItemImage {
+  itemId    Int      @id
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  data      String
+  updatedAt DateTime @updatedAt
 }
 
 model StockMove {

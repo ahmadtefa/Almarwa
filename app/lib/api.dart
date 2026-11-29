@@ -1,5 +1,7 @@
+import 'dart:typed_data';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'images.dart';
 
 /// Error carrying the server's Arabic "what happened + how to fix" message.
 class ApiError implements Exception {
@@ -14,6 +16,7 @@ class Api {
   Api(this.baseUrl, {http.Client? client}) : _c = client ?? http.Client();
   String baseUrl;
   final http.Client _c;
+  final ItemImages images = ItemImages();
   String? token;
   bool mustChangePassword = false;
   String role = 'CASHIER';
@@ -78,7 +81,11 @@ class Api {
     mustChangePassword = false;
   }
 
+  Uint8List? photo; // own profile picture, in memory only
+
   void logout() {
+    photo = null;
+    images.clear();
     token = null;
     role = 'CASHIER';
     name = '';

@@ -7,9 +7,9 @@ import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Item', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'Counter'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Item: 'item', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', Counter: 'counter' };
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt'];
+const TABLES = ['User', 'Setting', 'Category', 'Item', 'ItemImage', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'Counter'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Item: 'item', ItemImage: 'itemImage', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', Counter: 'counter' };
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt'];
 const KEEP = 3;
 
 @Injectable()
@@ -73,7 +73,7 @@ export class BackupService implements OnModuleInit {
     await this.db.$transaction(async tx => {
       await tx.$executeRawUnsafe(`TRUNCATE ${[...TABLES].reverse().map(t => `"${t}"`).join(',')} RESTART IDENTITY CASCADE`);
       for (const t of TABLES) {
-        const rows = (snap.data[t] as any[]).map(r => {
+        const rows = ((snap.data[t] ?? []) as any[]).map(r => {
           for (const k of DATE_FIELDS) if (r[k]) r[k] = new Date(r[k]);
           return r;
         });

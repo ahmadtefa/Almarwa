@@ -179,4 +179,28 @@ describe('roles, cards, returns, reports', () => {
     await request(h).delete('/settings/logo').set(A(owner)).expect(200);
     expect((await request(h).get('/settings/logo').set(A(cashier))).body.data).toBeNull();
   });
+
+  it('profile photo: own picture only, real PNG/JPG, survives in the user row', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64').toString('base64');
+    expect((await request(h).put('/profile/photo').set(A(cashier)).send({ data: Buffer.from('nope').toString('base64') })).status).toBe(400);
+    expect((await request(h).put('/profile/photo').set(A(cashier)).send({ data: png })).status).toBe(200);
+    expect((await request(h).get('/profile/photo').set(A(cashier))).body.data).toBe(png);
+    expect((await request(h).get('/profile/photo').set(A(manager))).body.data).toBeNull(); // not shared
+    expect(JSON.stringify((await request(h).get('/users').set(A(owner))).body)).not.toContain(png); // never in the user list
+    await request(h).delete('/profile/photo').set(A(cashier)).expect(200);
+    expect((await request(h).get('/profile/photo').set(A(cashier))).body.data).toBeNull();
+  });
+
+  it('product picture: items_edit only, real image, kept out of lists and receipts, versioned', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64').toString('base64');
+    const it = (await db.item.findFirst())!;
+    expect((await request(h).put(`/items/${it.id}/image`).set(A(cashier)).send({ data: png })).status).toBe(403);
+    expect((await request(h).put(`/items/${it.id}/image`).set(A(manager)).send({ data: Buffer.from('nope').toString('base64') })).status).toBe(400);
+    const ok = await request(h).put(`/items/${it.id}/image`).set(A(manager)).send({ data: png }).expect(200);
+    const list = (await request(h).get('/items').set(A(cashier))).body.find((x: any) => x.id === it.id);
+    expect(list.imageV).toBe(ok.body.v); expect(JSON.stringify(list)).not.toContain(png);
+    expect((await request(h).get(`/items/${it.id}/image`).set(A(cashier))).body.data).toBe(png);
+    await request(h).delete(`/items/${it.id}/image`).set(A(manager)).expect(200);
+    expect((await request(h).get('/items').set(A(cashier))).body.find((x: any) => x.id === it.id).imageV).toBeNull();
+  });
 });

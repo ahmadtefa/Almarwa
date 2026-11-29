@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
+import 'dart:typed_data';
 import '../api.dart';
+import '../images.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
+
+final _noApi = Api('http://unused');
 
 class ItemsScreen extends StatefulWidget {
   const ItemsScreen({super.key, required this.api});
@@ -59,11 +64,32 @@ class _ItemsScreenState extends State<ItemsScreen> {
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
     var weight = it?['unitType'] == 'WEIGHT';
     int? cat = it?['categoryId'];
+    Uint8List? newPic; // picked, already shrunk
+    var removePic = false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
         title: Text(it == null ? 'صنف جديد' : 'تعديل صنف'),
         content: SizedBox(width: 340, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            if (newPic != null) ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(newPic!, width: 64, height: 64, fit: BoxFit.cover, key: const Key('picPreview')))
+            else if (!removePic && it != null) ItemThumb(api: widget.api, itemId: it['id'], version: it['imageV'] as int?, size: 64)
+            else ItemThumb(api: _noApi, itemId: 0, version: null, size: 64),
+            const SizedBox(width: 12),
+            Expanded(child: Wrap(spacing: 8, children: [
+              OutlinedButton.icon(key: const Key('pickPic'), icon: const Icon(Icons.image), label: const Text('صورة الصنف'), onPressed: () async {
+                try {
+                  final raw = await pickImageBytes();
+                  if (raw == null) return;
+                  final small = await shrinkImage(raw);
+                  setD(() { newPic = small; removePic = false; });
+                } catch (_) {
+                  if (ctx.mounted) toast(ctx, 'تعذر قراءة الصورة. اختار ملف PNG أو JPG سليم.', error: true);
+                }
+              }),
+              if (newPic != null || (it?['imageV'] != null && !removePic)) TextButton(key: const Key('removePic'), onPressed: () => setD(() { newPic = null; removePic = true; }), child: const Text('شيل الصورة')),
+            ])),
+          ]),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
           TextField(controller: bc, decoration: const InputDecoration(labelText: 'الباركود (اختياري)')),
           DropdownButtonFormField<int?>(
@@ -95,7 +121,16 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'minStock': int.tryParse(min.text) ?? 0,
       'categoryId': cat, if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
-    if (r != null) _load();
+    if (r != null) {
+      final id = (it?['id'] ?? (r as Map)['id']) as int;
+      if (newPic != null) {
+        await guard(context, () => widget.api.put('/items/$id/image', {'data': base64Encode(newPic!)}));
+      } else if (removePic && it?['imageV'] != null) {
+        await guard(context, () => widget.api.delete('/items/$id/image'));
+      }
+      widget.api.images.forget(id);
+      _load();
+    }
   }
 
   Future<void> _label(Map<String, dynamic> it) async {
@@ -122,7 +157,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final owner = widget.api.role == 'OWNER';
+    final owner = widget.api.role == 'OWNER', edit = widget.api.canManage;
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [
@@ -137,16 +172,19 @@ class _ItemsScreenState extends State<ItemsScreen> {
             onChanged: (v) { setState(() => filterCat = v); _load(); },
           ),
           if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
-          if (owner) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
+          if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
         ]),
         Expanded(child: ListView(children: [
           for (final i in items)
             ListTile(
               title: Text(i['name']),
               subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}'),
-              trailing: Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
-              leading: owner ? IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)) : null,
-              onTap: owner ? () => _edit(i as Map<String, dynamic>) : null,
+              leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
+                if (edit) IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)),
+              ]),
+              onTap: edit ? () => _edit(i as Map<String, dynamic>) : null,
             ),
         ])),
       ]),
