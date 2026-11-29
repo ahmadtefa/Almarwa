@@ -64,7 +64,7 @@ export class SalesService {
         const fix = 'الأسعار اتحدّثت في الفاتورة. راجع الإجمالي واضغط دفع تاني.';
         throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'PRICE_CHANGED', changes: changed }, 409);
       }
-      let subtotal = 0;
+      let subtotal = 0, grossAll = 0, lineDiscAll = 0;
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
@@ -72,14 +72,15 @@ export class SalesService {
         const ld = l.lineDiscountPiasters ?? 0;
         const gross = lineAmount(it!.unitType, it!.pricePiasters, l.qty);
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
-        subtotal += gross - ld;
+        subtotal += gross - ld; grossAll += gross; lineDiscAll += ld;
         return { itemId: it!.id, qty: l.qty, unitPricePiasters: it!.pricePiasters, unitCostPiasters: it!.costPiasters, lineDiscountPiasters: ld, unitType: it!.unitType };
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
       const maxPct = Number((await tx.setting.findUnique({ where: { key: 'maxDiscountPct' } }))?.value ?? 100);
       const user = await tx.user.findUnique({ where: { id: userId } });
-      if (user!.role === 'CASHIER' && discount * 100 > subtotal * maxPct)
+      // cap covers line discounts AND invoice discount together, measured on the undiscounted total
+      if (user!.role === 'CASHIER' && (discount + lineDiscAll) * 100 > grossAll * maxPct)
         fail(`الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
       const total = subtotal - discount;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;

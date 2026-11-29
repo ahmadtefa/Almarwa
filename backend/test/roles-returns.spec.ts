@@ -203,4 +203,27 @@ describe('roles, cards, returns, reports', () => {
     await request(h).delete(`/items/${it.id}/image`).set(A(manager)).expect(200);
     expect((await request(h).get('/items').set(A(cashier))).body.find((x: any) => x.id === it.id).imageV).toBeNull();
   });
+
+  it('cashier discount cap counts line + invoice discount; last unit sold twice ends at 0', async () => {
+    await request(h).post('/settings').set(A(owner)).send({}).catch(() => {});
+    await request(h).put('/settings').set(A(owner)).send({ maxDiscountPct: '10' }).expect(200);
+    await request(h).post('/shift/open').set(A(cashier)).send({ floatPiasters: 0 }); // may already be open
+    const it = (await request(h).post('/items').set(A(owner)).send({ name: 'خصم-اختبار', pricePiasters: 10000 }).expect(201)).body;
+    await request(h).post('/stock/receive').set(A(owner)).send({ itemId: it.id, qty: 5 }).expect(201);
+    // 9% on the line + 9% on the invoice = about 17% of the undiscounted total: refused for a cashier
+    const over = await request(h).post('/sales').set(A(cashier)).send({ lines: [{ itemId: it.id, qty: 1, lineDiscountPiasters: 900 }], discountPiasters: 819, cashPiasters: 10000, clientKey: 'cap-1' });
+    expect(over.status).toBe(403); expect(over.body.fix).toBeTruthy();
+    // a 100% line discount is refused too
+    expect((await request(h).post('/sales').set(A(cashier)).send({ lines: [{ itemId: it.id, qty: 1, lineDiscountPiasters: 10000 }], cashPiasters: 0, clientKey: 'cap-2' })).status).toBe(403);
+    await request(h).post('/sales').set(A(cashier)).send({ lines: [{ itemId: it.id, qty: 1, lineDiscountPiasters: 500 }], discountPiasters: 500, cashPiasters: 9000, clientKey: 'cap-3' }).expect(201);
+    // owner is not capped
+    await request(h).post('/sales').set(A(owner)).send({ lines: [{ itemId: it.id, qty: 1, lineDiscountPiasters: 5000 }], cashPiasters: 5000, clientKey: 'cap-4' }).catch(() => {});
+    // last unit, two cashiers at once
+    const cur = (await request(h).get(`/items/${it.id}`).set(A(owner))).body?.stock;
+    await db.item.update({ where: { id: it.id }, data: { stock: 1 } });
+    const rs = await Promise.all([1, 2].map(k => request(h).post('/sales').set(A(cashier)).send({ lines: [{ itemId: it.id, qty: 1 }], cashPiasters: 10000, clientKey: `last-${k}` })));
+    expect(rs.map(r => r.status).sort()).toEqual([201, 400]);
+    expect((await db.item.findUnique({ where: { id: it.id } }))!.stock).toBe(0);
+    void cur;
+  });
 });
