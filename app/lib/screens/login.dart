@@ -1,6 +1,24 @@
+import 'dart:convert';
+import 'dart:io' show File, Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
+
+/// Last lines of the server log (C:\ProgramData\AlmarwaLite\server.log) so the real startup error is visible on the login screen.
+String serverLogHint({String? logPath}) {
+  if (kIsWeb) return '';
+  try {
+    final path = logPath ?? '${Platform.environment['ProgramData'] ?? r'C:\ProgramData'}\\AlmarwaLite\\server.log';
+    final f = File(path);
+    if (!f.existsSync()) return '\n\nملف السجل مش موجود ($path): يعني السيرفر ما بدأش خالص. شغّل «Almarwa Server» من قائمة Start.';
+    final lines = const LineSplitter().convert(utf8.decode(f.readAsBytesSync(), allowMalformed: true)).where((l) => l.trim().isNotEmpty).toList();
+    final tail = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
+    return '\n\nآخر سطور السجل ($path):\n${tail.join('\n')}';
+  } catch (_) {
+    return '';
+  }
+}
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.api, required this.onDone});
@@ -44,7 +62,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } on ApiError catch (e) {
       final local = url.text.contains('localhost') || url.text.contains('127.0.0.1');
       setState(() => error = e.status == 0 && local
-          ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اعمل خروج ودخول لويندوز أو شغّل «Almarwa Server» من قائمة Start.'
+          ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اعمل خروج ودخول لويندوز أو شغّل «Almarwa Server» من قائمة Start.${serverLogHint()}'
           : e.message);
     } finally {
       if (mounted) setState(() => busy = false);
@@ -67,7 +85,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
-        child: ConstrainedBox(
+        child: SingleChildScrollView(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 380),
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -86,10 +104,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
               ],
-              if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
+              if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
             ]),
           ),
-        ),
+        )),
       ),
     );
   }

@@ -48,6 +48,8 @@ async function dbHasData(port: number, password: string): Promise<boolean> {
  * (npm "embedded-postgres") inside the data folder and apply the schema.
  * Called once, from the primary process only.
  */
+const stamp = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
+
 export async function ensureDatabase(): Promise<void> {
   if (!process.env.DATABASE_URL) {
     const dataDir = process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -74,6 +76,7 @@ export async function ensureDatabase(): Promise<void> {
         throw new Error(`فشل ${what} لقاعدة البيانات: ${detail || 'بدون تفاصيل'}. لو الرسالة بتقول إن التشغيل بصلاحيات Administrator مش مسموح، شغّل البرنامج من حساب ويندوز عادي. وشوف إن فيه مساحة فاضية على القرص.`);
       }
     };
+    stamp(fresh ? 'تجهيز قاعدة بيانات جديدة (أول مرة، ممكن ياخد دقيقة أو أكتر)...' : 'تشغيل قاعدة البيانات...');
     if (fresh) await step('تجهيز', () => pg.initialise());
     await step('تشغيل', () => pg.start());
     if (fresh) await pg.createDatabase('almarwa');
@@ -98,6 +101,7 @@ export async function ensureDatabase(): Promise<void> {
         fresh = true;
       }
     }
+    stamp('قاعدة البيانات شغالة.');
     process.env.DATABASE_URL = `postgresql://almarwa:${password}@localhost:${port}/almarwa`;
     process.env.ALMARWA_DATA = dataDir;
     const stop = async () => { try { await pg.stop(); } finally { process.exit(0); } };
@@ -113,6 +117,12 @@ export async function ensureDatabase(): Promise<void> {
     process.env.JWT_SECRET = readFileSync(f, 'utf8').trim();
   }
   // apply schema (never accepts data loss: a destructive change fails loudly instead)
-  execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'db', 'push', '--skip-generate'],
-    { env: process.env, stdio: 'inherit' });
+  stamp('تجهيز جداول البرنامج...');
+  try {
+    execFileSync(process.execPath, [require.resolve('prisma/build/index.js'), 'db', 'push', '--skip-generate'],
+      { env: process.env, stdio: 'inherit', timeout: 300_000 });
+  } catch (e: any) {
+    throw new Error(`فشل تجهيز جداول البرنامج (${e?.code === 'ETIMEDOUT' ? 'أخد أكتر من 5 دقايق' : 'شوف السطور اللي فوق في السجل'}). جرّب تقفل برنامج الحماية مؤقتًا أو تضيف مجلد البرنامج وC:\\ProgramData\\AlmarwaLite للاستثناءات، وبعدين شغّل «Almarwa Server» تاني.`);
+  }
+  stamp('الجداول جاهزة.');
 }

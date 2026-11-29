@@ -36,7 +36,7 @@ async function main() {
     const port = await resolvePort({ name: 'السيرفر', envName: 'PORT', env: process.env.PORT, start: 3100, count: 10 });
     process.env.PORT = String(port);
     try { mkdirSync(dataDir(), { recursive: true }); writeFileSync(join(dataDir(), 'server.port'), String(port)); } catch { /* read-only data folder: not fatal */ }
-    console.log(`المروه شغال على بورت ${port}.`);
+    console.log(`[${new Date().toISOString()}] المروه شغال على بورت ${port}.`);
     if (workers > 1) {
       for (let i = 0; i < workers; i++) cluster.fork();
       cluster.on('exit', () => cluster.fork());
