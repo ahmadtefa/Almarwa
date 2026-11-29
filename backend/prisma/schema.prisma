@@ -1,0 +1,110 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  CASHIER
+}
+enum MoveType {
+  RECEIVE
+  SALE
+  RETURN
+  ADJUST
+  WRITE_OFF
+}
+enum SaleStatus {
+  POSTED
+  RETURNED
+}
+
+// Money is integer piasters. Quantities are integers (units) in v1.
+model User {
+  id Int @id @default(autoincrement())
+  username String @unique
+  passwordHash String
+  fullName String
+  role Role @default(CASHIER)
+  active Boolean @default(true)
+  sales Sale[]
+  shifts Shift[]
+}
+model Setting {
+  key String @id
+  value String
+}
+model Item {
+  id Int @id @default(autoincrement())
+  name String
+  barcode String? @unique
+  unit String @default("قطعة")
+  costPiasters Int @default(0)
+  pricePiasters Int
+  minStock Int @default(0)
+  stock Int @default(0)
+  active Boolean @default(true)
+  moves StockMove[]
+  lines SaleLine[]
+  @@index([name])
+}
+model StockMove {
+  id Int @id @default(autoincrement())
+  itemId Int
+  item Item @relation(fields: [itemId], references: [id])
+  type MoveType
+  qty Int            // signed: + in, - out
+  note String?
+  refSaleId Int?
+  userId Int
+  at DateTime @default(now())
+  @@index([itemId, at])
+}
+model Shift {
+  id Int @id @default(autoincrement())
+  userId Int
+  user User @relation(fields: [userId], references: [id])
+  openedAt DateTime @default(now())
+  closedAt DateTime?
+  floatPiasters Int
+  countedPiasters Int?
+  expectedPiasters Int?
+  sales Sale[]
+}
+model Sale {
+  id Int @id @default(autoincrement())
+  number Int @unique        // gapless receipt number
+  shiftId Int
+  shift Shift @relation(fields: [shiftId], references: [id])
+  userId Int
+  user User @relation(fields: [userId], references: [id])
+  at DateTime @default(now())
+  subtotalPiasters Int
+  discountPiasters Int @default(0)
+  totalPiasters Int
+  cashPiasters Int @default(0)
+  cardPiasters Int @default(0)
+  changePiasters Int @default(0)
+  status SaleStatus @default(POSTED)
+  returnOfId Int?
+  lines SaleLine[]
+}
+model SaleLine {
+  id Int @id @default(autoincrement())
+  saleId Int
+  sale Sale @relation(fields: [saleId], references: [id])
+  itemId Int
+  item Item @relation(fields: [itemId], references: [id])
+  qty Int
+  unitPricePiasters Int
+  unitCostPiasters Int
+  lineDiscountPiasters Int @default(0)
+}
+model Counter {
+  name String @id
+  value Int @default(0)
+}

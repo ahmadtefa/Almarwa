@@ -1,0 +1,33 @@
+# Almarwa Lite: spec v0.1
+
+Decisions taken by reputable-POS practice (Ahmed: no design questions, keep it very simple).
+
+## Standards (same as KAYAN)
+- Stack: Flutter (Windows desktop + web) front end, NestJS + Prisma + PostgreSQL backend.
+- Arabic UI (RTL). Every error says what happened and how to fix it.
+- Speed: one process per core, short DB transactions, indexed barcode lookup.
+- One Setup file. Every push runs CI (backend on real PostgreSQL, Flutter analyze/test).
+- Accuracy: money stored as integer piasters (no floats); stock never negative; document numbers gapless.
+
+## Users
+- Two roles only: OWNER (everything) and CASHIER (sell, view stock, close own shift).
+- 1 to 2 users per shop; no permission matrix. Licence: later (same activation idea as KAYAN, a single seat count).
+
+## Screens (v1)
+1. Cashier: scan/type barcode or search by name, cart with qty, line discount, invoice discount,
+   payment cash/card/mixed, change due, print receipt, hold/resume a cart, return by receipt number.
+2. Items: add/edit (name, barcode, unit, cost, price, min stock), quick add from cashier.
+3. Stock: receive goods (purchase-in), adjust/count, write-off with reason, movement history, low-stock list.
+4. Shift/cash: open shift with float, close with counted cash, difference shown.
+5. Reports: daily sales, top items, stock value, profit estimate (price minus cost).
+6. Settings: shop name, receipt footer, tax % (optional, default 0), backup now + auto weekly (keep last 3).
+
+## Rules
+- Sale rejected if qty exceeds stock (shows item and available qty, cart kept).
+- Sale and stock movements commit in one transaction; returns add stock back.
+- Cashier cannot change price above/below limits? No: only OWNER edits item prices; cashier may give discount up to owner-set max %.
+- Cancelled sale = return of the whole receipt, never deletion.
+- Backup: full DB dump, verified before old ones removed.
+
+## Not in v1
+Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (Add per demand.)
