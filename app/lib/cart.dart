@@ -2,7 +2,10 @@ import 'dart:math';
 import 'money.dart';
 
 class CartLine {
-  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false});
+  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false, this.unitId, this.unitName});
+  final int? unitId; // extra selling unit (carton...), null = the base piece
+  final String? unitName;
+  String get label => unitName == null ? name : '$name ($unitName)';
   final bool isWeight;
   final int itemId;
   final String name;
@@ -20,7 +23,7 @@ class Cart {
   /// connection returns the saved sale instead of making a second one. A changed cart gets a new key.
   String get clientKey {
     var h = 0x811c9dc5;
-    for (final c in '${lines.map((l) => '${l.itemId}:${l.qty}:${l.lineDiscountPiasters}').join(';')}|$discountPiasters'.codeUnits) {
+    for (final c in '${lines.map((l) => '${l.itemId}:${l.unitId ?? 0}:${l.qty}:${l.lineDiscountPiasters}').join(';')}|$discountPiasters'.codeUnits) {
       h = ((h ^ c) * 0x01000193) & 0xffffffff;
     }
     return '$_id-${h.toRadixString(36)}';
@@ -28,27 +31,27 @@ class Cart {
 
   Map<String, dynamic> toJson() => {
         'discount': discountPiasters,
-        'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters}],
+        'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'uid': l.unitId, 'un': l.unitName, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters}],
       };
 
   static Cart fromJson(Map<String, dynamic> j) {
     final c = Cart();
     c.discountPiasters = (j['discount'] as num?)?.toInt() ?? 0;
     for (final l in (j['lines'] as List? ?? [])) {
-      c.lines.add(CartLine(itemId: l['id'], name: l['name'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0));
+      c.lines.add(CartLine(itemId: l['id'], name: l['name'], unitId: l['uid'], unitName: l['un'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0));
     }
     return c;
   }
 
   /// Updates prices from the server list (after a price change). Returns the names that changed.
-  List<String> refreshPrices(Map<int, int> current) {
+  List<String> refreshPrices(Map<int, int> current, {Map<int, int> unitPrices = const {}}) {
     final changed = <String>[];
     for (var i = 0; i < lines.length; i++) {
       final l = lines[i];
-      final p = current[l.itemId];
+      final p = l.unitId != null ? unitPrices[l.unitId] : current[l.itemId];
       if (p != null && p != l.pricePiasters) {
-        lines[i] = CartLine(itemId: l.itemId, name: l.name, pricePiasters: p, qty: l.qty, lineDiscountPiasters: l.lineDiscountPiasters, isWeight: l.isWeight);
-        changed.add(l.name);
+        lines[i] = CartLine(itemId: l.itemId, name: l.name, unitId: l.unitId, unitName: l.unitName, pricePiasters: p, qty: l.qty, lineDiscountPiasters: l.lineDiscountPiasters, isWeight: l.isWeight);
+        changed.add(l.label);
       }
     }
     return changed;
@@ -56,20 +59,20 @@ class Cart {
   int discountPiasters = 0;
 
   /// [qty] is pieces, or grams for weight items.
-  void add(int id, String name, int price, {bool isWeight = false, int qty = 1}) {
-    final i = lines.indexWhere((l) => l.itemId == id);
+  void add(int id, String name, int price, {bool isWeight = false, int qty = 1, int? unitId, String? unitName}) {
+    final i = lines.indexWhere((l) => l.itemId == id && l.unitId == unitId);
     if (i >= 0) {
       lines[i].qty += qty;
     } else {
-      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight));
+      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName));
     }
   }
 
-  void setQty(int id, int qty) {
+  void setQty(int id, int qty, {int? unitId}) {
     if (qty <= 0) {
-      lines.removeWhere((l) => l.itemId == id);
+      lines.removeWhere((l) => l.itemId == id && l.unitId == unitId);
     } else {
-      lines.firstWhere((l) => l.itemId == id).qty = qty;
+      lines.firstWhere((l) => l.itemId == id && l.unitId == unitId).qty = qty;
     }
   }
 
@@ -84,11 +87,11 @@ class Cart {
   /// Held (parked) carts are kept in memory by the cashier screen.
   Map<String, dynamic> toSaleJson({required int cash, required int card}) => {
         'clientKey': clientKey,
-        'lines': [for (final l in lines) {'itemId': l.itemId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters}],
+        'lines': [for (final l in lines) {'itemId': l.itemId, if (l.unitId != null) 'unitId': l.unitId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters}],
         'discountPiasters': discountPiasters,
         'cashPiasters': cash,
         'cardPiasters': card,
       };
 
-  String describe() => lines.map((l) => '${l.name} × ${fmtQty(l.isWeight, l.qty)} = ${fmtMoney(l.total)}').join('\n');
+  String describe() => lines.map((l) => '${l.label} × ${fmtQty(l.isWeight, l.qty)} = ${fmtMoney(l.total)}').join('\n');
 }

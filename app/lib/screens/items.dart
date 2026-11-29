@@ -64,6 +64,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
     var weight = it?['unitType'] == 'WEIGHT';
     int? cat = it?['categoryId'];
+    var units = <Map<String, dynamic>>[for (final u in (it?['units'] as List? ?? [])) Map<String, dynamic>.from(u as Map)];
+    var unitsChanged = false;
     Uint8List? newPic; // picked, already shrunk
     var removePic = false;
     final ok = await showDialog<bool>(
@@ -106,6 +108,16 @@ class _ItemsScreenState extends State<ItemsScreen> {
             subtitle: it == null ? null : const Text('مينفعش يتغير بعد الإضافة'),
           ),
           TextField(controller: price, decoration: InputDecoration(labelText: weight ? 'سعر بيع الكيلو' : 'سعر البيع')),
+          if (!weight) ListTile(
+            key: const Key('unitsTile'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('وحدات بيع تانية (كرتونة، دستة...)'),
+            subtitle: Text(units.isEmpty ? 'مفيش. الصنف بيتباع بالقطعة.' : [for (final u in units) '${u['name']} = ${u['factor']} قطعة بـ ${fmtMoney(u['pricePiasters'])}'].join('\n')),
+            trailing: TextButton(key: const Key('editUnits'), onPressed: () async {
+              final r = await _unitsDialog(units);
+              if (r != null) setD(() { units = r; unitsChanged = true; });
+            }, child: const Text('تعديل')),
+          ),
           TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
         ]))),
@@ -128,9 +140,52 @@ class _ItemsScreenState extends State<ItemsScreen> {
       } else if (removePic && it?['imageV'] != null) {
         await guard(context, () => widget.api.delete('/items/$id/image'));
       }
+      if (unitsChanged && !weight) {
+        await guard(context, () => widget.api.put('/items/$id/units', {'units': [for (final u in units) {'name': u['name'], 'factor': u['factor'], 'pricePiasters': u['pricePiasters'], if ((u['barcode'] ?? '') != '') 'barcode': u['barcode']}]}));
+      }
       widget.api.images.forget(id);
       _load();
     }
+  }
+
+  /// Small editor for extra selling units. Each: name, how many pieces inside, price, optional barcode.
+  Future<List<Map<String, dynamic>>?> _unitsDialog(List<Map<String, dynamic>> start) async {
+    final rows = [for (final u in start) {'n': TextEditingController(text: u['name']), 'f': TextEditingController(text: '${u['factor']}'), 'p': TextEditingController(text: fmtMoney(u['pricePiasters']).replaceAll(',', '')), 'b': TextEditingController(text: u['barcode'] ?? '')}];
+    List<Map<String, dynamic>>? out;
+    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      title: const Text('وحدات البيع'),
+      content: SizedBox(width: 460, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('مثال: كرتونة = 12 قطعة بسعر 54. المخزون بيفضل بالقطعة.', style: TextStyle(fontSize: 12)),
+        for (var k = 0; k < rows.length; k++) Row(children: [
+          Expanded(flex: 3, child: TextField(controller: rows[k]['n'], decoration: const InputDecoration(labelText: 'الاسم'))),
+          const SizedBox(width: 6),
+          Expanded(flex: 2, child: TextField(controller: rows[k]['f'], keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد القطع'))),
+          const SizedBox(width: 6),
+          Expanded(flex: 2, child: TextField(controller: rows[k]['p'], keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'السعر'))),
+          const SizedBox(width: 6),
+          Expanded(flex: 3, child: TextField(controller: rows[k]['b'], decoration: const InputDecoration(labelText: 'باركود (اختياري)'))),
+          IconButton(tooltip: 'شيل', icon: const Icon(Icons.delete_outline), onPressed: () => setD(() => rows.removeAt(k))),
+        ]),
+        TextButton.icon(key: const Key('addUnit'), onPressed: () => setD(() => rows.add({'n': TextEditingController(), 'f': TextEditingController(), 'p': TextEditingController(), 'b': TextEditingController()})), icon: const Icon(Icons.add), label: const Text('وحدة جديدة')),
+      ]))),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+        FilledButton(key: const Key('unitsOk'), onPressed: () {
+          final res = <Map<String, dynamic>>[];
+          for (final r in rows) {
+            final f = int.tryParse(r['f']!.text.trim()), p = parseMoney(r['p']!.text);
+            if (r['n']!.text.trim().isEmpty || f == null || f < 2 || p == null || p <= 0) {
+              toast(ctx, 'كمّل بيانات كل وحدة: الاسم، وعدد القطع (2 أو أكتر)، والسعر.', error: true);
+              return;
+            }
+            res.add({'name': r['n']!.text.trim(), 'factor': f, 'pricePiasters': p, 'barcode': r['b']!.text.trim()});
+          }
+          out = res;
+          Navigator.pop(ctx);
+        }, child: const Text('تم')),
+      ],
+    )));
+    return out;
   }
 
   Future<void> _label(Map<String, dynamic> it) async {

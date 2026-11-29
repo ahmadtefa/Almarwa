@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/cart.dart';
 import 'package:almarwa_lite/badge_scanner.dart';
 import 'package:almarwa_lite/main.dart';
 import 'package:almarwa_lite/printing_pdf.dart';
@@ -19,6 +20,7 @@ http.Response js(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(
 
 void main() {
   imageTests();
+  unitTests();
   expenseTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
@@ -209,6 +211,28 @@ void expenseTests() {
     expect(sent!['categoryId'], 2);
     expect(sent!['amountPiasters'], 25050);
     expect(sent!['fromDrawer'], true);
+  });
+}
+
+void unitTests() {
+  test('cart keeps piece and carton lines apart, sends unitId, survives hold/resume, price refresh per unit', () {
+    final c = Cart();
+    c.add(1, 'مياه', 500);
+    c.add(1, 'مياه', 5400, unitId: 7, unitName: 'كرتونة');
+    c.add(1, 'مياه', 5400, unitId: 7, unitName: 'كرتونة');
+    expect(c.lines.length, 2);
+    expect(c.lines[1].qty, 2);
+    expect(c.total, 500 + 10800);
+    final j = c.toSaleJson(cash: 11300, card: 0)['lines'] as List;
+    expect(j[0].containsKey('unitId'), false);
+    expect(j[1]['unitId'], 7);
+    final back = Cart.fromJson(c.toJson());
+    expect(back.lines[1].unitName, 'كرتونة');
+    expect(back.lines[1].label, 'مياه (كرتونة)');
+    expect(back.refreshPrices({1: 500}, unitPrices: {7: 6000}), ['مياه (كرتونة)']);
+    expect(back.total, 500 + 12000);
+    back.setQty(1, 0, unitId: 7);
+    expect(back.lines.length, 1);
   });
 }
 

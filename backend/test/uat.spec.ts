@@ -118,3 +118,57 @@ describe('expenses', () => {
     expect(b.body.rows.Expense).toBe(2);
   });
 });
+
+describe('selling units', () => {
+  let app: INestApplication, db: PrismaService, h: any, tok = '';
+  const A = () => ({ Authorization: `Bearer ${tok}` });
+  beforeAll(async () => {
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer();
+    await db.$executeRawUnsafe('TRUNCATE "ItemUnit","Expense","ExpenseCategory","SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","Shift","Item","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+  });
+  afterAll(async () => { await app.close(); });
+
+  it('carton = 12 pieces: price per unit, stock in pieces, return, report, barcode, validation', async () => {
+    const it = (await request(h).post('/items').set(A()).send({ name: 'مياه', barcode: '111', pricePiasters: 500, costPiasters: 300 }).expect(201)).body;
+    await request(h).post('/stock/receive').set(A()).send({ itemId: it.id, qty: 100 }).expect(201);
+    const kg = (await request(h).post('/items').set(A()).send({ name: 'طماطم', pricePiasters: 1000, unitType: 'WEIGHT' }).expect(201)).body;
+    expect((await request(h).put(`/items/${kg.id}/units`).set(A()).send({ units: [{ name: 'صندوق', factor: 5, pricePiasters: 100 }] })).status).toBe(400);
+    for (const bad of [{ name: '', factor: 12, pricePiasters: 5000 }, { name: 'كرتونة', factor: 1, pricePiasters: 5000 }, { name: 'كرتونة', factor: 12, pricePiasters: 0 }, { name: 'كرتونة', factor: 12, pricePiasters: 5000, barcode: '111' }])
+      expect((await request(h).put(`/items/${it.id}/units`).set(A()).send({ units: [bad] })).status).toBe(400);
+    const us = (await request(h).put(`/items/${it.id}/units`).set(A()).send({ units: [{ name: 'كرتونة', factor: 12, pricePiasters: 5400, barcode: '222' }] }).expect(200)).body;
+    expect(us.length).toBe(1);
+    expect((await request(h).get('/items/barcode/222').set(A()).expect(200)).body.sellUnit.factor).toBe(12);
+    expect((await request(h).get('/items').set(A()).expect(200)).body.find((x: any) => x.id === it.id).units[0].name).toBe('كرتونة');
+    await request(h).post('/shift/open').set(A()).send({ floatPiasters: 0 }).expect(201);
+    // 2 cartons (54.00 each) + 3 pieces (5.00 each) = 123.00; stock 100 - 24 - 3 = 73
+    const sale = (await request(h).post('/sales').set(A()).send({ lines: [{ itemId: it.id, qty: 2, unitId: us[0].id, unitPricePiasters: 5400 }, { itemId: it.id, qty: 3 }], cashPiasters: 12300, clientKey: 'un-1' }).expect(201)).body;
+    expect(sale.totalPiasters).toBe(12300);
+    expect(sale.lines[0].unitName).toBe('كرتونة'); expect(sale.lines[0].unitFactor).toBe(12); expect(sale.lines[1].unitFactor).toBe(1);
+    expect((await db.item.findUnique({ where: { id: it.id } }))!.stock).toBe(73);
+    // a wrong unit or a changed price is refused
+    expect((await request(h).post('/sales').set(A()).send({ lines: [{ itemId: it.id, qty: 1, unitId: 999 }], cashPiasters: 9999999 })).status).toBe(409);
+    expect((await request(h).post('/sales').set(A()).send({ lines: [{ itemId: it.id, qty: 1, unitId: us[0].id, unitPricePiasters: 5000 }], cashPiasters: 9999999 })).status).toBe(409);
+    // not enough pieces for 7 cartons (84 > 73)
+    expect((await request(h).post('/sales').set(A()).send({ lines: [{ itemId: it.id, qty: 7, unitId: us[0].id }], cashPiasters: 9999999 })).status).toBe(400);
+    // return one carton: 54.00 back, stock +12
+    const ret = (await request(h).post(`/sales/${sale.number}/return`).set(A()).send({ lines: [{ saleLineId: sale.lines[0].id, qty: 1 }], reason: 'x', clientKey: 'un-r' }).expect(201)).body;
+    expect(ret.refundPiasters).toBe(5400); expect(ret.lines[0].name).toContain('كرتونة');
+    expect((await db.item.findUnique({ where: { id: it.id } }))!.stock).toBe(85);
+    const today = new Date().toLocaleDateString('en-CA');
+    const bi = (await request(h).get(`/reports/by-item?from=${today}&to=${today}`).set(A()).expect(200)).body.rows[0];
+    expect(bi.qty).toBe(27); expect(bi.returnedQty).toBe(12);       // base pieces
+    expect(bi.totalPiasters).toBe(12300);
+    expect(bi.profitPiasters).toBe(12300 - (2 * 3600 + 3 * 300)); // cost 3.00 per piece, 36.00 per carton
+    // unit list survives backup and restore
+    await request(h).post('/shift/close').set(A()).send({ countedPiasters: 0 }).expect(201);
+    const bk = (await request(h).post('/backup/now').set(A()).expect(201)).body;
+    expect(bk.rows.ItemUnit).toBe(1);
+    await request(h).post('/backup/restore').set(A()).send({ file: bk.file }).expect(201);
+    expect(await db.itemUnit.count()).toBe(1);
+  });
+});

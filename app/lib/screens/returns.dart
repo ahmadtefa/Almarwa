@@ -93,7 +93,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       for (final e in pick.entries) {
         final l = lines.firstWhere((x) => x['id'] == e.key);
         final per = (r['lines'] as List).cast<Map<String, dynamic>>().firstWhere((x) => x['saleLineId'] == e.key, orElse: () => {'amountPiasters': 0});
-        named.add(ReceiptLine('${l['item']['name']}', fmtQty(_isW(l), e.value), l['unitPricePiasters'], per['amountPiasters'] as int));
+        named.add(ReceiptLine('${l['item']['name']}${l['unitName'] != null ? ' (${l['unitName']})' : ''}', fmtQty(_isW(l), e.value), l['unitPricePiasters'], per['amountPiasters'] as int));
       }
       setState(() { done = r as Map<String, dynamic>; doneLines = named; });
       _print(auto: true);
@@ -149,7 +149,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
 
   Future<void> _qty(Map<String, dynamic> l) async {
     final isW = _isW(l);
-    final t = await ask(context, 'كمية المرتجع - ${l['item']['name']}', label: isW ? 'بالكيلو (المتبقي ${fmtQty(true, _remaining(l))})' : 'العدد (المتبقي ${_remaining(l)})', initial: fmtQty(isW, pick[l['id']] ?? _remaining(l)));
+    final t = await ask(context, 'كمية المرتجع - ${l['item']['name']}${l['unitName'] != null ? ' (${l['unitName']})' : ''}', label: isW ? 'بالكيلو (المتبقي ${fmtQty(true, _remaining(l))})' : 'العدد (المتبقي ${_remaining(l)})', initial: fmtQty(isW, pick[l['id']] ?? _remaining(l)));
     if (t == null) return;
     final q = isW ? parseGrams(t) : int.tryParse(t.trim());
     if (q == null || q <= 0 || q > _remaining(l)) {
@@ -193,7 +193,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             ListTile(
               key: Key('rl-${l['id']}'),
               leading: Checkbox(value: pick.containsKey(l['id']), onChanged: (v) => setState(() { if (v == true) { pick[l['id']] = _remaining(l); } else { pick.remove(l['id']); } })),
-              title: Text('${l['item']['name']}'),
+              title: Text('${l['item']['name']}${l['unitName'] != null ? ' (${l['unitName']})' : ''}'),
               subtitle: Text('اتباع ${fmtQty(_isW(l), l['qty'])}${(l['returnedQty'] as int) > 0 ? ' - اترجع ${fmtQty(_isW(l), l['returnedQty'])}' : ''} × ${fmtMoney(l['unitPricePiasters'])}'),
               trailing: pick.containsKey(l['id']) ? OutlinedButton(key: Key('rq-${l['id']}'), onPressed: () => _qty(l), child: Text('الكمية ${fmtQty(_isW(l), pick[l['id']]!)}')) : null,
               onTap: () => setState(() { if (pick.containsKey(l['id'])) { pick.remove(l['id']); } else { pick[l['id']] = _remaining(l); } }),

@@ -82,6 +82,7 @@ model Item {
   moves         StockMove[]
   lines         SaleLine[]
   image         ItemImage?
+  units         ItemUnit[]
 
   @@index([name])
 }
@@ -159,6 +160,8 @@ model SaleLine {
   unitCostPiasters     Int
   lineDiscountPiasters Int              @default(0)
   returnLines          SaleReturnLine[]
+  unitName             String?          // selling unit typed by the user (carton, roll...); qty and price are in this unit
+  unitFactor           Int              @default(1) // base units inside one selling unit; stock moves qty * unitFactor
 }
 
 // One document per (partial or full) return. refundCash is paid from the drawer of shiftId.
@@ -218,4 +221,17 @@ model Expense {
   shift         Shift?          @relation(fields: [shiftId], references: [id])
   userId        Int
   createdAt     DateTime        @default(now())
+}
+
+// Extra selling unit of a piece item (carton = 12 pieces ...). Stock stays in the base unit.
+model ItemUnit {
+  id             Int     @id @default(autoincrement())
+  itemId         Int
+  item           Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  name           String
+  factor         Int
+  pricePiasters  Int
+  barcode        String? @unique
+
+  @@unique([itemId, name])
 }

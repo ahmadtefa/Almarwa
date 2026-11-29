@@ -61,9 +61,9 @@ export class ReportsController {
     const row = (id: number, name: string, weight: boolean) => { if (!m.has(id)) m.set(id, { itemId: id, name, isWeight: weight, qty: 0, totalPiasters: 0, profitPiasters: 0, returnedQty: 0, returnedPiasters: 0 }); return m.get(id); };
     for (const s of sales) for (const l of s.lines) {
       const w = l.item.unitType === 'WEIGHT', net = lineAmount(l.item.unitType, l.unitPricePiasters, l.qty) - l.lineDiscountPiasters;
-      const r = row(l.itemId, l.item.name, w); r.qty += l.qty; r.totalPiasters += net; r.profitPiasters += net - costOf(w, l.unitCostPiasters, l.qty);
+      const r = row(l.itemId, l.item.name, w); r.qty += l.qty * l.unitFactor; r.totalPiasters += net; r.profitPiasters += net - costOf(w, l.unitCostPiasters, l.qty);
     }
-    for (const x of returns) for (const l of x.lines) { const r = row(l.itemId, l.saleLine.item.name, l.saleLine.item.unitType === 'WEIGHT'); r.returnedQty += l.qty; r.returnedPiasters += l.amountPiasters; }
+    for (const x of returns) for (const l of x.lines) { const r = row(l.itemId, l.saleLine.item.name, l.saleLine.item.unitType === 'WEIGHT'); r.returnedQty += l.qty * l.saleLine.unitFactor; r.returnedPiasters += l.amountPiasters; }
     return { from: q.from, to: q.to, rows: [...m.values()].sort((a, b) => b.totalPiasters - a.totalPiasters) };
   }
 

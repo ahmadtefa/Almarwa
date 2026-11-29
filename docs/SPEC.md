@@ -98,3 +98,9 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - 19 Backup: automatic copy once a day, last 7 automatic and last 7 manual kept; restore asks with the copy's date; corrupt file refused, data untouched.
 - 20 Cashier never receives cost, profit or margin: a global response filter on the server removes those fields for the cashier role.
 - 22 Expenses (owner and manager): ready types (إيجار، مرتبات، مياه، كهرباء، إنترنت، مواصلات، صيانة، أخرى) + own types; one form (type, amount, note, date, "paid from drawer"). Drawer expenses lower the shift's expected cash; others do not. Totals by type and by month on the screen; the daily report has expenses and profit after expenses. Drawer expense of a closed shift cannot be deleted. Included in backups.
+
+## Lite note 21: selling units
+- Piece items can have extra selling units with free-text names (carton, dozen, roll...): name, pieces inside (2+), price, optional own barcode. Stock stays in pieces. Items screen: "وحدات بيع تانية" in the item form.
+- Cashier: scanning a carton barcode adds the carton line; tapping an item that has units asks once (piece or a unit). Lines of the same item in different units stay separate. Receipt, returns and held sales show "اسم (وحدة)".
+- Sale line stores quantity and price in the selling unit plus the name and factor; stock moves quantity x factor (sale and return). Cost is per unit (cost x factor), so profit is right. Reports by item show pieces.
+- Weight items cannot have extra units. Included in backups.

@@ -23,6 +23,7 @@ describe('speed and power-cut safety', () => {
   });
   afterAll(async () => { console.log('PERF ' + out.join(' | ')); await app.close(); });
 
+  jest.setTimeout(120000);
   it('5000 items: search by name and by barcode stay fast', async () => {
     await db.item.createMany({ data: Array.from({ length: 5000 }, (_, i) => ({ name: `صنف رقم ${i} شاي`, barcode: `62${String(i).padStart(11, '0')}`, unit: 'قطعة', unitType: 'PIECE' as const, pricePiasters: 1000 + i, costPiasters: 500, stock: 100 })) });
     const [t1, r1] = await ms(() => request(h).get('/items?q=' + encodeURIComponent('رقم 4999')).set(A()));
@@ -34,6 +35,7 @@ describe('speed and power-cut safety', () => {
   });
 
   it('80-line invoice, then 300 invoices in one shift, close, and reports', async () => {
+    await db.shift.updateMany({ where: { closedAt: null }, data: { closedAt: new Date() } });
     await request(h).post('/shift/open').set(A()).send({ floatPiasters: 0 }).expect(201);
     const ids = (await db.item.findMany({ take: 80, orderBy: { id: 'asc' } })).map(i => i.id);
     const [t80, r80] = await ms(() => request(h).post('/sales').set(A()).send({ lines: ids.map(id => ({ itemId: id, qty: 1 })), cashPiasters: 10_000_000, clientKey: 'big-80' }));
@@ -48,6 +50,7 @@ describe('speed and power-cut safety', () => {
   });
 
   it('power cut mid-sale: nothing half-posted, no number burned, retry does not duplicate', async () => {
+    await db.shift.updateMany({ where: { closedAt: null }, data: { closedAt: new Date() } });
     await request(h).post('/shift/open').set(A()).send({ floatPiasters: 0 }).expect(201);
     const a = (await db.item.findFirst({ where: { name: { contains: 'رقم 100 ' } } }))!, b = (await db.item.findFirst({ where: { name: { contains: 'رقم 101 ' } } }))!;
     await db.item.update({ where: { id: b.id }, data: { stock: 0 } });

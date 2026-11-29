@@ -15,7 +15,7 @@ export interface ReturnInput {
 }
 
 export interface SaleInput {
-  lines: { itemId: number; qty: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
+  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
   clientKey?: string;
   discountPiasters?: number;
   cashPiasters?: number;
@@ -53,11 +53,20 @@ export class SalesService {
       const ids = [...new Set(input.lines.map(l => l.itemId))].sort((a, b) => a - b); // fixed order: no deadlocks
       const items = await tx.item.findMany({ where: { id: { in: ids }, active: true } });
       const byId = new Map(items.map(i => [i.id, i]));
+      const unitIds = input.lines.map(l => l.unitId).filter((x): x is number => typeof x === 'number');
+      const unitRows = unitIds.length ? await tx.itemUnit.findMany({ where: { id: { in: unitIds } } }) : [];
+      const unitOf = (l: { itemId: number; unitId?: number }) => {
+        if (l.unitId === undefined || l.unitId === null) return null;
+        const u = unitRows.find(x => x.id === l.unitId && x.itemId === l.itemId);
+        if (!u) fail('وحدة البيع دي اتغيرت أو اتشالت.', 'اختار الصنف تاني من البحث وحدد الوحدة.', 409);
+        return u!;
+      };
       // The cashier screen sends the price it showed. If it changed since the scan, stop and tell the screen the new prices.
       const changed = input.lines.flatMap(l => {
         const it = byId.get(l.itemId);
-        return it && l.unitPricePiasters !== undefined && l.unitPricePiasters !== it.pricePiasters
-          ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: it.pricePiasters }] : [];
+        const cur = unitOf(l)?.pricePiasters ?? it?.pricePiasters;
+        return it && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
+          ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: cur as number }] : [];
       });
       if (changed.length) {
         const what = `سعر «${changed[0].name}» اتغير من ${changed[0].oldPrice / 100} لـ ${changed[0].newPrice / 100}${changed.length > 1 ? ` (و${changed.length - 1} أصناف تانية)` : ''}.`;
@@ -70,10 +79,11 @@ export class SalesService {
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
         if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         const ld = l.lineDiscountPiasters ?? 0;
-        const gross = lineAmount(it!.unitType, it!.pricePiasters, l.qty);
+        const u = unitOf(l), price = u?.pricePiasters ?? it!.pricePiasters, factor = u?.factor ?? 1;
+        const gross = lineAmount(it!.unitType, price, l.qty);
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
         subtotal += gross - ld; grossAll += gross; lineDiscAll += ld;
-        return { itemId: it!.id, qty: l.qty, unitPricePiasters: it!.pricePiasters, unitCostPiasters: it!.costPiasters, lineDiscountPiasters: ld, unitType: it!.unitType };
+        return { itemId: it!.id, qty: l.qty, unitPricePiasters: price, unitCostPiasters: it!.costPiasters * factor, unitName: u?.name ?? null, unitFactor: factor, lineDiscountPiasters: ld, unitType: it!.unitType };
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
@@ -97,7 +107,7 @@ export class SalesService {
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
-        await this.stock.move(tx, l.itemId, 'SALE', -l.qty, userId, undefined, sale.id);
+        await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       return sale;
     });
   }
@@ -198,10 +208,10 @@ export class SalesService {
           lines: { create: rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
         if (!input.damaged)
           for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))
-            await this.stock.move(tx, r.line.itemId, 'RETURN', r.qty, userId, `مرتجع فاتورة ${number}`, s!.id);
+            await this.stock.move(tx, r.line.itemId, 'RETURN', r.qty * r.line.unitFactor, userId, `مرتجع فاتورة ${number}`, s!.id);
         const allBack = s!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
         await tx.sale.update({ where: { id: s!.id }, data: { status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED', returnedAt: new Date() } });
-        return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name, qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
+        return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name + (r.line.unitName ? ` (${r.line.unitName})` : ''), qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
       });
     } catch (e: any) {
       if (key && e?.code === 'P2002') {

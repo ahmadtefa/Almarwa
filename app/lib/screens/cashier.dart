@@ -49,6 +49,24 @@ class _CashierScreenState extends State<CashierScreen> {
   Future<void> _addItem(Map<String, dynamic> i) async {
     final isW = i['unitType'] == 'WEIGHT';
     var qty = 1;
+    // a carton/roll barcode already says which unit; otherwise an item with extra units asks once
+    Map<String, dynamic>? unit = i['sellUnit'] as Map<String, dynamic>?;
+    final units = (i['units'] as List? ?? []).cast<Map<String, dynamic>>();
+    if (unit == null && units.isNotEmpty && !isW) {
+      final pick = await showDialog<Map<String, dynamic>?>(context: context, builder: (ctx) => SimpleDialog(
+        title: Text('${i['name']} - بتبيع بإيه؟'),
+        children: [
+          SimpleDialogOption(key: const Key('unitBase'), onPressed: () => Navigator.pop(ctx, <String, dynamic>{}), child: Text('${i['unit'] ?? 'قطعة'}  -  ${fmtMoney(i['pricePiasters'])}')),
+          for (final u in units) SimpleDialogOption(key: Key('unit-${u['id']}'), onPressed: () => Navigator.pop(ctx, u), child: Text('${u['name']} (${u['factor']})  -  ${fmtMoney(u['pricePiasters'])}')),
+        ]));
+      _refocus();
+      if (pick == null) return;
+      if (pick.isNotEmpty) unit = pick;
+    }
+    if (unit != null) {
+      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name']));
+      return;
+    }
     if (isW) {
       final t = await ask(context, 'الوزن بالكيلو - ${i['name']}', label: 'مثال 0.250');
       _refocus();
@@ -138,7 +156,7 @@ class _CashierScreenState extends State<CashierScreen> {
       final data = ReceiptData(
         shopName: shopInfo.name, footer: shopInfo.footer, address: shopInfo.address, phone: shopInfo.phone, logo: decodeLogo(logoB64), cashier: widget.api.name,
         number: sale['number'], at: DateTime.now(), reprint: reprint,
-        lines: [for (final l in c.lines) ReceiptLine(l.name, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
+        lines: [for (final l in c.lines) ReceiptLine(l.label, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
         subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
         cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']);
       await printReceipt(data, prefs: pp, silent: silent);
@@ -157,9 +175,10 @@ class _CashierScreenState extends State<CashierScreen> {
 
   Future<void> _refreshPrices() async {
     try {
-      final all = await widget.api.get('/items');
+      final all = await widget.api.get('/items?limit=1000');
       final m = {for (final i in all as List) i['id'] as int: i['pricePiasters'] as int};
-      if (mounted) setState(() => cart.refreshPrices(m));
+      final u = {for (final i in all) for (final x in (i['units'] as List? ?? [])) x['id'] as int: x['pricePiasters'] as int};
+      if (mounted) setState(() => cart.refreshPrices(m, unitPrices: u));
     } catch (_) {/* the message above already told the cashier to check the prices */}
   }
 
@@ -353,18 +372,18 @@ class _CashierScreenState extends State<CashierScreen> {
               color: n.isEven ? null : cs.surfaceContainerLowest,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Row(children: [
-                Expanded(child: Text(l.name, style: const TextStyle(fontSize: 18))),
+                Expanded(child: Text(l.label, style: const TextStyle(fontSize: 18))),
                 SizedBox(
                   width: _wQty,
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    IconButton.filledTonal(tooltip: 'نقص', icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step)); _refocus(); }),
+                    IconButton.filledTonal(tooltip: 'نقص', icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
                     SizedBox(width: 52, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-                    IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step)); _refocus(); }),
+                    IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
                   ]),
                 ),
                 SizedBox(width: _wPrice, child: Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center)),
                 SizedBox(width: _wTotal, child: Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-                SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0)); _refocus(); })),
+                SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); })),
               ]),
             );
           },
