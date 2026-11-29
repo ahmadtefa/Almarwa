@@ -26,7 +26,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
   void initState() { super.initState(); _load(); }
 
   Future<void> _load() async {
-    final qs = 'q=${Uri.encodeComponent(q.text.trim())}${filterCat != null ? '&categoryId=$filterCat' : ''}';
+    final qs = 'limit=500&q=${Uri.encodeComponent(q.text.trim())}${filterCat != null ? '&categoryId=$filterCat' : ''}';
     final r = await guard(context, () => widget.api.get('/items?$qs'));
     final c = await guard(context, () => widget.api.get('/categories'));
     if (!mounted) return;
@@ -174,6 +174,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
           if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
           if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
         ]),
+        if (items.length >= 500) const Padding(padding: EdgeInsets.all(6), child: Text('معروض أول 500 صنف. اكتب في البحث أو اختار تصنيف عشان توصل لباقي الأصناف.', style: TextStyle(fontSize: 12))),
         Expanded(child: ListView(children: [
           for (final i in items)
             ListTile(

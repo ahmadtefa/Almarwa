@@ -11,9 +11,10 @@ const IMG = { select: { updatedAt: true } };
 export class ItemsController {
   constructor(private db: PrismaService) {}
 
-  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string) {
+  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('limit') limit?: string) {
+    const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 50, 1), 1000);
     return this.db.item.findMany({ include: { category: true, image: IMG }, where: { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(q ? { OR: [
-      { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) }, orderBy: { name: 'asc' }, take: 50 }).then(r => r.map(withV));
+      { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) }, orderBy: { name: 'asc' }, take }).then(r => r.map(withV));
   }
   @Get(':id/image') async image(@Param('id', ParseIntPipe) id: number) {
     const r = await this.db.itemImage.findUnique({ where: { itemId: id } });
