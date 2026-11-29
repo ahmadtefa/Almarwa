@@ -8,7 +8,8 @@ import { PrismaService } from '../src/prisma.service';
 describe('month-end numbers', () => {
   let app: any, db: PrismaService, h: any, tok = '';
   const A = () => ({ Authorization: `Bearer ${tok}` });
-  const today = new Date().toISOString().slice(0, 10);
+  const d0 = new Date(), pad = (n: number) => String(n).padStart(2, '0');
+  const today = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`; // the server's day is the local day
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer();
