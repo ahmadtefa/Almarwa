@@ -195,7 +195,7 @@ jobs:
           KillAll $d2
           $c = RunNode $d2 "legacy.mjs count `"$d2\pgdata`" 55432" $true
           Write-Host (Get-Content "$d2\o*.log" -ErrorAction SilentlyContinue | Select-Object -Last 3)
-          if ($c.ExitCode -ne 0 -or ((Get-Content "$d2\o*.log" -Raw) -notmatch 'items=1 encoding=WIN1252')) { $fail += "case2: data was changed" }
+          if ($c.ExitCode -ne 0 -or (((Get-Content "$d2\o*.log" -Raw) -join "`n") -notmatch 'items=1 encoding=WIN1252')) { $fail += "case2: data was changed" }
           KillAll $d2
           if ($fail.Count) { $fail | ForEach-Object { Write-Host "FAIL $_" }; throw "legacy-encoding checks failed" }
           Write-Host "legacy-encoding checks ok"
