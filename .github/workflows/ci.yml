@@ -107,6 +107,7 @@ jobs:
           Get-Process almarwa-node,postgres -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "smoke test failed" }
       - name: Old-encoding (WIN1252) data folder is rebuilt, or protected when it has data
+        timeout-minutes: 5
         continue-on-error: true
         shell: pwsh
         run: |
