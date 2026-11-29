@@ -45,7 +45,14 @@ async function main() {
   }
   await boot();
 }
+/** Always prints something useful: libraries sometimes reject with a string, an object or nothing at all. */
+function describeError(e: unknown): string {
+  if (e instanceof Error) return e.stack ?? e.message;
+  if (e === undefined || e === null) return 'فشل تشغيل السيرفر بدون رسالة خطأ. شوف ملف server.log في مجلد البيانات، أو شغّل البرنامج من حساب ويندوز عادي مش Administrator.';
+  if (typeof e === 'string') return e;
+  try { return JSON.stringify(e); } catch { return String(e); }
+}
 main().catch(e => {
-  console.error(e instanceof PortError ? `خطأ: ${e.message}` : e);
+  console.error(e instanceof PortError ? `خطأ: ${e.message}` : describeError(e));
   process.exit(1);
 });

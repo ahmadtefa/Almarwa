@@ -23,8 +23,14 @@ export async function ensureDatabase(): Promise<void> {
     const { default: EmbeddedPostgres } = await esmImport('embedded-postgres');
     const pg = new EmbeddedPostgres({ databaseDir: pgDir, user: 'almarwa', password, port, persistent: true });
     const fresh = !existsSync(join(pgDir, 'PG_VERSION'));
-    if (fresh) await pg.initialise();
-    await pg.start();
+    const step = async (what: string, f: () => Promise<unknown>) => {
+      try { await f(); } catch (e: any) {
+        const detail = e instanceof Error ? e.message : (e === undefined || e === null ? '' : typeof e === 'string' ? e : JSON.stringify(e));
+        throw new Error(`فشل ${what} لقاعدة البيانات: ${detail || 'بدون تفاصيل'}. لو الرسالة بتقول إن التشغيل بصلاحيات Administrator مش مسموح، شغّل البرنامج من حساب ويندوز عادي. وشوف إن فيه مساحة فاضية على القرص.`);
+      }
+    };
+    if (fresh) await step('تجهيز', () => pg.initialise());
+    await step('تشغيل', () => pg.start());
     if (fresh) await pg.createDatabase('almarwa');
     process.env.DATABASE_URL = `postgresql://almarwa:${password}@localhost:${port}/almarwa`;
     process.env.ALMARWA_DATA = dataDir;
