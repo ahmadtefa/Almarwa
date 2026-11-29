@@ -81,11 +81,14 @@ jobs:
         run: |
           $pw = ConvertTo-SecureString 'Sm0ke-Test-Pw-9271!' -AsPlainText -Force
           New-LocalUser -Name almsmoke -Password $pw -PasswordNeverExpires | Out-Null
-          $data = "C:\almsmoke-data"
+          $data = "C:\ProgramData\AlmarwaLite"
           New-Item -ItemType Directory -Force "$data\tmp" | Out-Null
-          $stage = (Resolve-Path installer/stage).Path
-          icacls $stage /grant "almsmoke:(OI)(CI)RX" /T /C | Out-Null
-          icacls $data /grant "almsmoke:(OI)(CI)F" /T /C | Out-Null
+          # same layout as the real Setup: server under Program Files (users read+execute only), data under ProgramData (users modify)
+          $app = "C:\Program Files\AlmarwaLite"
+          New-Item -ItemType Directory -Force "$app\server" | Out-Null
+          Copy-Item -Recurse -Force "installer/stage/server/*" "$app\server"
+          $stage = $app
+          icacls $data /grant "Users:(OI)(CI)M" /T /C | Out-Null
           $cred = New-Object System.Management.Automation.PSCredential('.\almsmoke', $pw)
           $cmd = "set ALMARWA_DATA=$data&& set TEMP=$data\tmp&& set TMP=$data\tmp&& set WORKERS=1&& `"$stage\server\almarwa-node.exe`" dist/main.js"
           $p = Start-Process -FilePath cmd.exe -ArgumentList "/c $cmd" -WorkingDirectory "$stage\server\backend" -Credential $cred -PassThru -RedirectStandardOutput "$data\out.log" -RedirectStandardError "$data\err.log" -ErrorAction Stop

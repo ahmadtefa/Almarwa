@@ -6,6 +6,18 @@ import { join } from 'node:path';
 import { resolvePort } from './common/ports';
 
 /**
+ * The PostgreSQL library tries to chmod postgres.exe at start. On Windows that is meaningless (no exec bit),
+ * and a normal user cannot do it under Program Files. Ignore a refused chmod there so a normal user can start the server.
+ */
+function tolerateRefusedChmodOnWindows(): void {
+  if (process.platform !== 'win32') return;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fsp = require('node:fs/promises');
+  const orig = fsp.chmod.bind(fsp);
+  fsp.chmod = async (...a: any[]) => { try { return await orig(...a); } catch (e: any) { if (e?.code === 'EPERM' || e?.code === 'EACCES') return; throw e; } };
+}
+
+/**
  * Single-install mode: when DATABASE_URL is not set, run a private PostgreSQL
  * (npm "embedded-postgres") inside the data folder and apply the schema.
  * Called once, from the primary process only.
@@ -23,6 +35,7 @@ export async function ensureDatabase(): Promise<void> {
     const port = await resolvePort({ name: 'قاعدة البيانات', envName: 'ALMARWA_PG_PORT', env: process.env.ALMARWA_PG_PORT, start: 55432, count: 20 });
     const password = process.env.ALMARWA_PG_PASSWORD ?? 'almarwa-local';
     // embedded-postgres is ESM-only; a real dynamic import survives the CommonJS build
+    tolerateRefusedChmodOnWindows();
     const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
     const { default: EmbeddedPostgres } = await esmImport('embedded-postgres');
     const pg = new EmbeddedPostgres({ databaseDir: pgDir, user: 'almarwa', password, port, persistent: true });

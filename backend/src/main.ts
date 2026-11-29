@@ -52,6 +52,7 @@ function describeError(e: unknown): string {
   if (typeof e === 'string') return e;
   try { return JSON.stringify(e); } catch { return String(e); }
 }
+process.on('unhandledRejection', e => { console.error(describeError(e)); process.exit(1); });
 main().catch(e => {
   console.error(e instanceof PortError ? `خطأ: ${e.message}` : describeError(e));
   process.exit(1);
