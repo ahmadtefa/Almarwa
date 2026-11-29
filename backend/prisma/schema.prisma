@@ -118,6 +118,7 @@ model Shift {
   countedPiasters  Int?
   expectedPiasters Int?
   sales            Sale[]
+  expenses         Expense[]
 }
 
 model Sale {
@@ -197,4 +198,24 @@ model SaleReturnLine {
 model Counter {
   name  String @id
   value Int    @default(0)
+}
+
+model ExpenseCategory {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  expenses Expense[]
+}
+
+model Expense {
+  id            Int             @id @default(autoincrement())
+  at            DateTime
+  categoryId    Int
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id])
+  amountPiasters Int
+  note          String?
+  fromDrawer    Boolean         @default(false)
+  shiftId       Int?
+  shift         Shift?          @relation(fields: [shiftId], references: [id])
+  userId        Int
+  createdAt     DateTime        @default(now())
 }

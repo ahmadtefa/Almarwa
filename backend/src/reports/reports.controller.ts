@@ -39,17 +39,19 @@ export class ReportsController {
   @Need('reports') @Get('by-day') async byDay(@Query('from') from?: string, @Query('to') to?: string) {
     const q = range(from, to), { sales, returns } = await this.load(q);
     const days = new Map<string, any>();
-    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, netPiasters: 0, profitPiasters: 0 }); return days.get(k); };
+    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0 }); return days.get(k); };
     for (const s of sales) {
       const r = row(dayKey(s.at));
       r.count++; r.grossPiasters += s.totalPiasters; r.cashPiasters += s.cashPiasters - s.changePiasters; r.cardPiasters += s.cardPiasters;
       r.discountPiasters += s.discountPiasters; r.profitPiasters += s.totalPiasters - this.saleCost(s);
     }
     for (const x of returns) { const r = row(dayKey(x.at)); r.returnsPiasters += x.refundTotalPiasters; r.profitPiasters -= x.refundTotalPiasters - this.returnCost(x); }
-    const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters }));
+    const exps = await this.db.expense.findMany({ where: { at: { gte: q.start, lt: q.end } } });
+    for (const e of exps) row(dayKey(e.at)).expensesPiasters += e.amountPiasters;
+    const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters, profitAfterExpensesPiasters: r.profitPiasters - r.expensesPiasters }));
     const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
     return { from: q.from, to: q.to, rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
-      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters') } };
+      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters') } };
   }
 
   /** Per product: quantity and value sold (before invoice-level discount), profit, and what came back. */

@@ -10,6 +10,7 @@ import 'reports.dart';
 import 'settings.dart';
 import 'activation.dart';
 import 'users.dart';
+import 'expenses.dart';
 import '../theme.dart';
 import 'ui.dart';
 
@@ -98,6 +99,7 @@ class _ShellState extends State<Shell> {
       if (api.canManage) ('المخزون', Icons.warehouse, StockScreen(api: api)),
       ('الوردية', Icons.access_time, ShiftScreen(api: api)),
       if (api.canManage) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
+      if (api.canManage) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];

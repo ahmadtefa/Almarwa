@@ -38,9 +38,9 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
   switch (tab) {
     case 'day':
       final t = d['totals'] as Map<String, dynamic>;
-      return ReportTable('المبيعات حسب اليوم', ['اليوم', 'الفواتير', 'المبيعات', 'نقدي', 'كارت', 'الخصومات', 'المرتجع', 'الصافي', 'الربح'], [
-        for (final r in rows) [r['day'], '${r['count']}', _m(r['grossPiasters']), _m(r['cashPiasters']), _m(r['cardPiasters']), _m(r['discountPiasters']), _m(r['returnsPiasters']), _m(r['netPiasters']), _m(r['profitPiasters'])],
-      ], totals: ['الإجمالي', '${t['count']}', _m(t['grossPiasters']), _m(t['cashPiasters']), _m(t['cardPiasters']), _m(t['discountPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['profitPiasters'])]);
+      return ReportTable('المبيعات حسب اليوم', ['اليوم', 'الفواتير', 'المبيعات', 'نقدي', 'كارت', 'الخصومات', 'المرتجع', 'الصافي', 'الربح', 'المصروفات', 'الربح بعد المصروفات'], [
+        for (final r in rows) [r['day'], '${r['count']}', _m(r['grossPiasters']), _m(r['cashPiasters']), _m(r['cardPiasters']), _m(r['discountPiasters']), _m(r['returnsPiasters']), _m(r['netPiasters']), _m(r['profitPiasters']), _m(r['expensesPiasters'] ?? 0), _m(r['profitAfterExpensesPiasters'] ?? r['profitPiasters'])],
+      ], totals: ['الإجمالي', '${t['count']}', _m(t['grossPiasters']), _m(t['cashPiasters']), _m(t['cardPiasters']), _m(t['discountPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['profitPiasters']), _m(t['expensesPiasters'] ?? 0), _m(t['profitAfterExpensesPiasters'] ?? t['profitPiasters'])]);
     case 'item':
       return ReportTable('المبيعات حسب الصنف', ['الصنف', 'الكمية', 'القيمة', 'الربح', 'المرتجع (كمية)', 'المرتجع (قيمة)'], [
         for (final r in rows) [r['name'], _q(r['isWeight'], r['qty']), _m(r['totalPiasters']), _m(r['profitPiasters']), _q(r['isWeight'], r['returnedQty']), _m(r['returnedPiasters'])],

@@ -64,3 +64,57 @@ describe('UAT supermarket day', () => {
     expect(close.body.expectedPiasters).toBe(117300); expect(close.body.differencePiasters).toBe(0);
   });
 });
+
+describe('expenses', () => {
+  let app: INestApplication, db: PrismaService, h: any, tok = '', cash = '';
+  const A = (t: string) => ({ Authorization: `Bearer ${t}` });
+  beforeAll(async () => {
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer();
+    await db.$executeRawUnsafe('TRUNCATE "Expense","ExpenseCategory","SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","Shift","Item","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+    await request(h).post('/users').set(A(tok)).send({ username: 'k', password: 'cashier123', fullName: 'ك', role: 'CASHIER' }).expect(201);
+    await db.user.updateMany({ data: { mustChangePassword: false } });
+    cash = (await request(h).post('/auth/login').send({ username: 'k', password: 'cashier123' })).body.token;
+  });
+  afterAll(async () => { await app.close(); });
+
+  it('ready categories, own category, drawer vs outside expense, shift close, reports, cashier refused', async () => {
+    const cats = (await request(h).get('/expenses/categories').set(A(tok)).expect(200)).body;
+    expect(cats.map((c: any) => c.name)).toEqual(['إيجار', 'مرتبات', 'مياه', 'كهرباء', 'إنترنت', 'مواصلات', 'صيانة', 'أخرى']);
+    const mine = (await request(h).post('/expenses/categories').set(A(tok)).send({ name: 'نظافة' }).expect(201)).body;
+    expect((await request(h).post('/expenses/categories').set(A(tok)).send({ name: 'نظافة' })).status).toBe(409);
+    // drawer expense without an open shift is refused with a fix
+    const noShift = await request(h).post('/expenses').set(A(tok)).send({ categoryId: cats[2].id, amountPiasters: 5000, fromDrawer: true });
+    expect(noShift.status).toBe(400); expect(noShift.body.fix).toContain('وردية');
+    await request(h).post('/shift/open').set(A(tok)).send({ floatPiasters: 100000 }).expect(201);
+    const today = new Date().toLocaleDateString('en-CA');
+    const e1 = (await request(h).post('/expenses').set(A(tok)).send({ categoryId: cats[2].id, amountPiasters: 5000, fromDrawer: true, note: 'مياه' }).expect(201)).body;
+    await request(h).post('/expenses').set(A(tok)).send({ categoryId: cats[0].id, amountPiasters: 300000, fromDrawer: false, date: today }).expect(201);
+    await request(h).post('/expenses').set(A(tok)).send({ categoryId: mine.id, amountPiasters: 2000, fromDrawer: false }).expect(201);
+    expect((await request(h).post('/expenses').set(A(tok)).send({ categoryId: cats[0].id, amountPiasters: 0 })).status).toBe(400);
+    expect((await request(h).post('/expenses').set(A(tok)).send({ amountPiasters: 100 })).status).toBe(400);
+    const list = (await request(h).get(`/expenses?from=${today}&to=${today}`).set(A(tok)).expect(200)).body;
+    expect(list.totalPiasters).toBe(307000);
+    expect(list.byCategory.length).toBe(3); expect(list.byMonth[0].totalPiasters).toBe(307000);
+    const rep = (await request(h).get(`/reports/by-day?from=${today}&to=${today}`).set(A(tok)).expect(200)).body;
+    expect(rep.totals.expensesPiasters).toBe(307000);
+    expect(rep.totals.profitAfterExpensesPiasters).toBe(rep.totals.profitPiasters - 307000);
+    // only the drawer expense lowers the drawer: 1000.00 - 50.00 = 950.00
+    const close = await request(h).post('/shift/close').set(A(tok)).send({ countedPiasters: 95000 }).expect(201);
+    expect(close.body.expectedPiasters).toBe(95000); expect(close.body.differencePiasters).toBe(0);
+    // after the shift is closed the drawer expense cannot be deleted; an outside one can
+    expect((await request(h).delete(`/expenses/${e1.id}`).set(A(tok))).status).toBe(409);
+    const outside = (await db.expense.findFirst({ where: { fromDrawer: false } }))!;
+    await request(h).delete(`/expenses/${outside.id}`).set(A(tok)).expect(200);
+    // cashier cannot see or add expenses
+    expect((await request(h).get('/expenses').set(A(cash))).status).toBe(403);
+    expect((await request(h).post('/expenses').set(A(cash)).send({ categoryId: cats[0].id, amountPiasters: 100 })).status).toBe(403);
+    // backup keeps expenses
+    const b = await request(h).post('/backup/now').set(A(tok)).expect(201);
+    expect(b.body.rows.Expense).toBe(2);
+  });
+});

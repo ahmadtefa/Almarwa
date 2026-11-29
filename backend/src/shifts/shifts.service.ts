@@ -28,7 +28,8 @@ export class ShiftsService {
     // cash refunds paid from this drawer (for sales of this or an earlier shift): old whole-receipt returns and new return documents
     const r = await this.db.sale.aggregate({ where: { returnShiftId: s!.id }, _sum: { refundCashPiasters: true } });
     const r2 = await this.db.saleReturn.aggregate({ where: { shiftId: s!.id }, _sum: { refundCashPiasters: true } });
-    const expected = s!.floatPiasters + (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0) - (r._sum.refundCashPiasters ?? 0) - (r2._sum.refundCashPiasters ?? 0);
+    const ex = await this.db.expense.aggregate({ where: { shiftId: s!.id, fromDrawer: true }, _sum: { amountPiasters: true } });
+    const expected = s!.floatPiasters - (ex._sum.amountPiasters ?? 0) + (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0) - (r._sum.refundCashPiasters ?? 0) - (r2._sum.refundCashPiasters ?? 0);
     const closed = await this.db.shift.update({ where: { id: s!.id }, data: { closedAt: new Date(), countedPiasters: counted, expectedPiasters: expected } });
     const diff = counted - expected;
     if (role === 'CASHIER') return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };

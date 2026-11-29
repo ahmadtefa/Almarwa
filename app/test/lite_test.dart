@@ -4,6 +4,7 @@ import 'package:almarwa_lite/badge_scanner.dart';
 import 'package:almarwa_lite/main.dart';
 import 'package:almarwa_lite/printing_pdf.dart';
 import 'package:almarwa_lite/receipts.dart';
+import 'package:almarwa_lite/screens/expenses.dart';
 import 'package:almarwa_lite/screens/reports.dart';
 import 'package:almarwa_lite/screens/returns.dart';
 import 'package:almarwa_lite/theme.dart';
@@ -18,6 +19,7 @@ http.Response js(Object o, [int code = 200]) => http.Response.bytes(utf8.encode(
 
 void main() {
   imageTests();
+  expenseTests();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({'serverUrl': 'http://shop-pc:3100'}));
 
@@ -179,6 +181,34 @@ void main() {
     expect(printed!.isReturn, isTrue);
     expect(printed!.total, 2000);
     expect(printed!.refSale, 41);
+  });
+}
+
+void expenseTests() {
+  testWidgets('expense form: pick type, amount, drawer tick, posts integer piasters', (t) async {
+    Map<String, dynamic>? sent;
+    final api = Api('http://x', client: MockClient((r) async {
+      final j = {'content-type': 'application/json; charset=utf-8'};
+      if (r.method == 'POST') { sent = jsonDecode(r.body); return http.Response('{"id":1}', 201, headers: j); }
+      if (r.url.path == '/expenses/categories') return http.Response(jsonEncode([{'id': 1, 'name': 'إيجار'}, {'id': 2, 'name': 'مياه'}]), 200, headers: j);
+      return http.Response(jsonEncode({'rows': [], 'totalPiasters': 0, 'byCategory': [], 'byDay': [], 'byMonth': []}), 200, headers: j);
+    }));
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: ExpensesScreen(api: api))));
+    await t.pumpAndSettle();
+    expect(find.text('مفيش مصروفات في الفترة دي.'), findsOneWidget);
+    await t.tap(find.byKey(const Key('addExpense')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('expCat')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('مياه').last);
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('expAmount')), '250.50');
+    await t.tap(find.byKey(const Key('expDrawer')));
+    await t.tap(find.byKey(const Key('expSave')));
+    await t.pumpAndSettle();
+    expect(sent!['categoryId'], 2);
+    expect(sent!['amountPiasters'], 25050);
+    expect(sent!['fromDrawer'], true);
   });
 }
 

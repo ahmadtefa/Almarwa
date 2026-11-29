@@ -93,3 +93,8 @@ Accounting, HR, purchases ledger, customers' credit, multi-branch, e-invoice. (A
 - 17 Profile photo: every user sets their own picture from the round avatar in the side rail ("صورتي": choose / change / remove). Resized to 160 px PNG on the device, stored on the user (`User.photo`), endpoints GET/PUT/DELETE `/profile/photo`, never listed in `/users`. Shown with an amber ring in the rail.
 - Discount cap (cashier): line discounts + invoice discount together must stay within the max % of the undiscounted total.
 - 18 Product pictures: add / change / remove in the item dialog (owner and manager), resized to 160 px PNG, stored in a separate `ItemImage` table (included in backups). Lists carry only `imageV`; images are fetched lazily and cached in memory per version, so the items screen and cashier search stay fast. Thumbnails show in the items list and cashier search results.
+
+## Lite notes 19, 20, 22
+- 19 Backup: automatic copy once a day, last 7 automatic and last 7 manual kept; restore asks with the copy's date; corrupt file refused, data untouched.
+- 20 Cashier never receives cost, profit or margin: a global response filter on the server removes those fields for the cashier role.
+- 22 Expenses (owner and manager): ready types (إيجار، مرتبات، مياه، كهرباء، إنترنت، مواصلات، صيانة، أخرى) + own types; one form (type, amount, note, date, "paid from drawer"). Drawer expenses lower the shift's expected cash; others do not. Totals by type and by month on the screen; the daily report has expenses and profit after expenses. Drawer expense of a closed shift cannot be deleted. Included in backups.
