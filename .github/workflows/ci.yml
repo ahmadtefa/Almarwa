@@ -268,6 +268,8 @@ jobs:
             Write-Host "ok  round $round installed key equals repo key"
             if ($round -eq 1) { Set-Content -Path $dest -Value "old key left from an earlier version" }
           }
+          # taskkill returns non-zero when no server process is left; the checks above already threw on any real problem
+          exit 0
       - uses: actions/upload-artifact@v4
         with:
           name: almarwa-lite-setup
