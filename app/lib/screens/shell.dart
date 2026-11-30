@@ -120,6 +120,7 @@ class _ShellState extends State<Shell> {
     const rail = Brand.navy;
     Widget railBtn(IconData ic, String tip, VoidCallback? f, {Key? key}) =>
         IconButton(key: key, tooltip: tip, color: Colors.white, disabledColor: Colors.white24, icon: Icon(ic, size: 20), onPressed: f);
+    final topMode = menuPrefs.top || MediaQuery.sizeOf(context).width < 700; // phone: always the top bar
     return Scaffold(
       body: Column(children: [
         if (lic != null && lic!['mode'] != 'licensed')
@@ -132,9 +133,9 @@ class _ShellState extends State<Shell> {
               trailing: TextButton(onPressed: () => setState(() => showAct = true), child: const Text('تفعيل')),
             ),
           ),
-        if (menuPrefs.top) TopMenuBar(
+        if (topMode) TopMenuBar(
           items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
-          leading: ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
+          leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
           trailing: [
             InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
               width: 40, height: 40,
@@ -149,7 +150,7 @@ class _ShellState extends State<Shell> {
           ],
         ),
         Expanded(child: Row(children: [
-          if (!menuPrefs.top && !menuPrefs.hidden) Container(
+          if (!topMode && !menuPrefs.hidden) Container(
             key: const Key('sideRail'),
             width: 220,
             color: rail,
@@ -211,7 +212,7 @@ class _ShellState extends State<Shell> {
               )),
             ]),
           ),
-          if (!menuPrefs.top) const MenuHandle(),
+          if (!topMode) const MenuHandle(),
           Expanded(child: MinSizeScroll(child: pages[i].$3)),
       ])),
       ]),

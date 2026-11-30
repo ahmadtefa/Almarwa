@@ -216,19 +216,24 @@ class _ItemsScreenState extends State<ItemsScreen> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [
-        Row(children: [
-          Expanded(child: TextField(controller: q, decoration: const InputDecoration(labelText: 'بحث بالاسم أو الباركود'), onSubmitted: (_) => _load())),
-          const SizedBox(width: 8),
-          DropdownButton<int?>(
-            key: const Key('catFilter'),
-            value: filterCat,
-            hint: const Text('كل التصنيفات'),
-            items: [const DropdownMenuItem<int?>(value: null, child: Text('كل التصنيفات')), for (final c in cats) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
-            onChanged: (v) { setState(() => filterCat = v); _load(); },
-          ),
-          if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
-          if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
-        ]),
+        Builder(builder: (context) {
+          final search = TextField(controller: q, decoration: const InputDecoration(labelText: 'بحث بالاسم أو الباركود'), onSubmitted: (_) => _load());
+          final tools = <Widget>[
+            DropdownButton<int?>(
+              key: const Key('catFilter'),
+              value: filterCat,
+              hint: const Text('كل التصنيفات'),
+              items: [const DropdownMenuItem<int?>(value: null, child: Text('كل التصنيفات')), for (final c in cats) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
+              onChanged: (v) { setState(() => filterCat = v); _load(); },
+            ),
+            if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
+            if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
+          ];
+          if (MediaQuery.sizeOf(context).width < 700) { // phone: search on its own line, buttons wrap under it
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [search, Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: tools)]);
+          }
+          return Row(children: [Expanded(child: search), const SizedBox(width: 8), ...tools]);
+        }),
         if (items.length >= 500) const Padding(padding: EdgeInsets.all(6), child: Text('معروض أول 500 صنف. اكتب في البحث أو اختار تصنيف عشان توصل لباقي الأصناف.', style: TextStyle(fontSize: 12))),
         Expanded(child: ListView(children: [
           for (final i in items)

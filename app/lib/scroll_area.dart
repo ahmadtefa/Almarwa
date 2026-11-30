@@ -26,7 +26,7 @@ class _MinSizeScrollState extends State<MinSizeScroll> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, c) {
-        final w = math.max(c.maxWidth, widget.minW), ht = math.max(c.maxHeight, widget.minH);
+        final w = c.maxWidth < 700 ? c.maxWidth : math.max(c.maxWidth, widget.minW), ht = math.max(c.maxHeight, widget.minH);
         if (w <= c.maxWidth && ht <= c.maxHeight) return widget.child; // fits: no wrapper, nothing changes
         return Scrollbar(
           controller: h, thumbVisibility: true, notificationPredicate: (n) => n.depth == 0,

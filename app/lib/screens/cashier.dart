@@ -292,6 +292,16 @@ class _CashierScreenState extends State<CashierScreen> {
       },
       child: LayoutBuilder(builder: (context, box) {
         const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
+        _narrow = box.maxWidth < 700; // phone: one column, nothing wider than the screen
+        if (_narrow) return Container(
+          key: const Key('phoneSell'), color: cs.surfaceContainerLowest, padding: const EdgeInsets.all(8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _scanBox(cs), _catBar(), const SizedBox(height: 6),
+            Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
+            const SizedBox(height: 6),
+            SizedBox(height: 230, child: _summary(cs)),
+          ]),
+        );
         final body = Container(
         color: cs.surfaceContainerLowest,
         padding: const EdgeInsets.all(16),
@@ -394,11 +404,30 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
       ]);
 
+  bool _narrow = false;
+
+  /// Phone: one cart line = name on top, then qty buttons, total and delete.
+  Widget _narrowLine(CartLine l, int n, ColorScheme cs, int step) => Container(
+        color: n.isEven ? null : cs.surfaceContainerLowest,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(l.label, style: const TextStyle(fontSize: 16), maxLines: 2, overflow: TextOverflow.ellipsis),
+          Row(children: [
+            IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
+            SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
+            const Spacer(),
+            Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
+          ]),
+        ]),
+      );
+
   static const _wQty = 150.0, _wPrice = 100.0, _wTotal = 120.0, _wDel = 48.0;
 
   Widget _cartTable(ColorScheme cs) {
     const hs = TextStyle(fontWeight: FontWeight.bold, fontSize: 14);
-    final header = Container(
+    final header = _narrow ? const SizedBox.shrink() : Container(
       color: cs.primaryContainer,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: const Row(children: [
@@ -433,6 +462,7 @@ class _CashierScreenState extends State<CashierScreen> {
           itemBuilder: (_, n) {
             final l = cart.lines[n];
             final step = l.isWeight ? 100 : 1;
+            if (_narrow) return _narrowLine(l, n, cs, step);
             return Container(
               color: n.isEven ? null : cs.surfaceContainerLowest,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

@@ -7,18 +7,18 @@ void main() {
   Widget host(Widget child) => MaterialApp(scrollBehavior: const AllDragScroll(), home: Scaffold(body: child));
 
   testWidgets('small window: screen keeps its size and scrolls both ways, nothing cut off or overflowing', (t) async {
-    t.view.physicalSize = const Size(600, 400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    t.view.physicalSize = const Size(800, 400); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     await t.pumpWidget(host(const MinSizeScroll(child: Stack(children: [
       Positioned(left: 0, top: 0, child: Text('top-left', key: Key('tl'))),
       Positioned(right: 0, bottom: 0, child: Text('bottom-right', key: Key('br'))),
     ]))));
     // bottom-right is outside the window until scrolled
-    expect(t.getBottomRight(find.byKey(const Key('br'))).dx > 600, isTrue);
-    await t.dragFrom(const Offset(300, 200), const Offset(-400, 0), kind: PointerDeviceKind.mouse); // mouse drag works
+    expect(t.getBottomRight(find.byKey(const Key('br'))).dx > 800, isTrue);
+    await t.dragFrom(const Offset(300, 200), const Offset(-600, 0), kind: PointerDeviceKind.mouse); // mouse drag works
     await t.pumpAndSettle();
     await t.dragFrom(const Offset(300, 200), const Offset(0, -300), kind: PointerDeviceKind.mouse);
     await t.pumpAndSettle();
-    expect(t.getBottomRight(find.byKey(const Key('br'))).dx <= 600, isTrue);
+    expect(t.getBottomRight(find.byKey(const Key('br'))).dx <= 800, isTrue);
     expect(t.getBottomRight(find.byKey(const Key('br'))).dy <= 400, isTrue);
   });
 
