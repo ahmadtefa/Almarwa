@@ -70,6 +70,19 @@ export class BackupService implements OnModuleInit {
     return { file: name, bytes: statSync(path).size, rows: Object.fromEntries(TABLES.map(t => [t, snap.data[t].length])) };
   }
 
+  /** Saves a backup file picked from disk (base64 of the .json.gz) into the backups folder so it can be restored like any other copy. */
+  importFile(b64: string) {
+    let buf: Buffer;
+    try { buf = Buffer.from(String(b64 ?? ''), 'base64'); } catch { buf = Buffer.alloc(0); }
+    let snap: any = null;
+    try { snap = JSON.parse(gunzipSync(buf).toString()); } catch { /* not a backup */ }
+    if (!snap || snap.version !== 1 || !snap.data || typeof snap.data !== 'object')
+      fail('الملف ده مش نسخة احتياطية من المروه.', 'اختار ملف اسمه بيبدأ بـ almarwa- وينتهي بـ .json.gz (من «نسخة احتياطية الآن» أو الملف التجريبي).');
+    const name = `almarwa-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json.gz`;
+    writeFileSync(join(this.dir(), name), buf);
+    return { file: name, bytes: buf.length };
+  }
+
   async restore(file: string) {
     if (!/^almarwa-[\w-]+\.json\.gz$/.test(file) || !existsSync(join(this.dir(), file)))
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);

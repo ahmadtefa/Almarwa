@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import cluster from 'node:cluster';
 import { cpus } from 'node:os';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ensureDatabase } from './embedded';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,8 @@ async function alreadyRunning(): Promise<boolean> {
 }
 
 async function boot() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.useBodyParser('json', { limit: '200mb' }); // backup files picked from disk
   app.enableCors();
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
