@@ -112,6 +112,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }
   }
 
+  /// Choose a backup file from the disk (a copy made by «نسخة احتياطية الآن», or the demo file), then restore it.
+  Future<void> _pickBackup() async {
+    final f = await FilePicker.platform.pickFiles(dialogTitle: 'اختار ملف النسخة الاحتياطية', type: FileType.any, withData: true);
+    final bytes = f?.files.single.bytes;
+    if (f == null || !mounted) return;
+    if (bytes == null) { toast(context, 'مقدرناش نقرا الملف ده. اختار الملف تاني أو انسخه على سطح المكتب وجرّب.', error: true); return; }
+    final r = await guard(context, () => widget.api.post('/backup/import', {'data': base64Encode(bytes)}));
+    if (r == null || !mounted) return;
+    await _restore((r as Map)['file'] as String, f.files.single.name);
+  }
+
+
   @override
   Widget build(BuildContext context) {
     return ListView(padding: const EdgeInsets.all(16), children: [
@@ -207,6 +219,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.post('/backup/now'));
         if (r != null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية.'); _load(); }
       }, label: const Text('نسخة احتياطية الآن'))),
+      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('restoreFromFile'), icon: const Icon(Icons.folder_open), onPressed: _pickBackup, label: const Text('استرجاع من ملف...'))),
       for (final b in backups)
         ListTile(
           dense: true,
