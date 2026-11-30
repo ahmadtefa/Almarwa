@@ -43,6 +43,7 @@ describe('ALM1 licence', () => {
     const s = await status();
     expect(s.mode).toBe('trial'); expect(s.daysLeft).toBeGreaterThan(13);
     expect(s.machineId).toMatch(/^KM-[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
+    expect(s.keyId).toMatch(/^[0-9A-F]{16}$/);
     const rc = (await request(h()).get('/license/request').set(auth())).body.requestCode as string;
     const parts = rc.split('.');
     expect(parts[0]).toBe('ALMREQ1'); expect(parts.length).toBe(3);

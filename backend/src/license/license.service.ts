@@ -48,6 +48,12 @@ export class LicenseService {
     return existsSync(file) ? loadPublicKey(readFileSync(file, 'utf8')) : null;
   }
 
+  /** First 16 hex of sha256(public key DER): shows which vendor key this install trusts (public data). */
+  keyFingerprint(): string | null {
+    const k = this.publicKey();
+    return k ? createHash('sha256').update(k.export({ type: 'spki', format: 'der' })).digest('hex').slice(0, 16).toUpperCase() : null;
+  }
+
   private async setting(key: string, make?: () => string) {
     const r = await this.db.setting.findUnique({ where: { key } });
     if (r) return r.value;

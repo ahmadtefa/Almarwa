@@ -247,6 +247,21 @@ jobs:
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }
         run: |
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\almarwa.iss
+      - name: Silent install and upgrade keep the vendor public key
+        shell: pwsh
+        run: |
+          $want = (Get-FileHash distribution/public-key.pem -Algorithm SHA256).Hash
+          $dest = "C:\Program Files\AlmarwaLite\server\backend\public-key.pem"
+          foreach ($round in 1, 2) {
+            $p = Start-Process -FilePath "dist\Almarwa-Lite-Setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=server' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Setup round $round exit code $($p.ExitCode)" }
+            taskkill /F /T /IM almarwa-node.exe 2>$null | Out-Null
+            if (-not (Test-Path $dest)) { throw "round ${round}: installed public-key.pem missing" }
+            $got = (Get-FileHash $dest -Algorithm SHA256).Hash
+            if ($got -ne $want) { throw "round ${round}: installed public-key.pem differs from distribution/public-key.pem" }
+            Write-Host "ok  round $round installed key equals repo key"
+            if ($round -eq 1) { Set-Content -Path $dest -Value "old key left from an earlier version" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: almarwa-lite-setup

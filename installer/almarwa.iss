@@ -22,7 +22,9 @@ Name: "{commonappdata}\AlmarwaLite"; Permissions: users-modify; Tasks: server
 [Files]
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "..\app\windows\runner\resources\app_icon.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "stage\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs ignoreversion; Tasks: server
+Source: "stage\server\*"; DestDir: "{app}\server"; Excludes: "public-key.pem"; Flags: recursesubdirs ignoreversion; Tasks: server
+; the vendor public key is always rewritten, also on an upgrade, so an older key can never stay behind
+Source: "stage\server\backend\public-key.pem"; DestDir: "{app}\server\backend"; Flags: ignoreversion; Tasks: server
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
