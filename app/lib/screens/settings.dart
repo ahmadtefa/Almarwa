@@ -134,7 +134,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }, child: const Text('حفظ إعدادات المرتجع'))),
       const Divider(height: 32),
       Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
-      SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('بيطبع على الطابعة المختارة بدون نافذة. لازم تختار طابعة.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
+      SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. لو اخترت طابعة بتطبع من غير نافذة، ولو مفيش طابعة (أو من المتصفح) بتظهر نافذة الطباعة. أطفيه لو مش عايز طباعة تلقائي.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
       DropdownButtonFormField<String?>(
         key: const Key('printerPick'),
         initialValue: printers.any((p) => p.url == pp.printerUrl) ? pp.printerUrl : null,

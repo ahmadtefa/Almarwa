@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import '../api.dart';
 import '../badge_scanner.dart';
+import '../pass_field.dart';
 import '../theme.dart';
 
 /// Removes colour codes (and the stray replacement character the console leaves in front of them) from a log line.
@@ -37,7 +38,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), url = TextEditingController();
+  final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), newP2 = TextEditingController(), url = TextEditingController();
   String? error;
   bool busy = false, changing = false, starting = false;
   int _tries = 0;
@@ -113,6 +114,7 @@ class _LoginScreenState extends State<LoginScreen> {
     HardwareKeyboard.instance.addHandler(_key);
     // remember the server address per PC (cashier PCs point at the shop server)
     SharedPreferences.getInstance().then((p) async {
+      if (kIsWeb) return; // in a browser the server is the page's own address
       final saved = p.getString('serverUrl');
       if (saved != null && mounted) { setState(() => url.text = saved); return; }
       // first run on the server PC: the server may be on 3101.. if 3100 was busy
@@ -128,7 +130,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       widget.api.baseUrl = url.text.trim();
       await widget.api.login(u.text.trim(), p.text);
-      try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (_) {}
+      if (!kIsWeb) { try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (_) {} }
       if (widget.api.mustChangePassword) {
         oldP.text = p.text;
         setState(() => changing = true);
@@ -153,6 +155,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _change() async {
+    if (newP.text != newP2.text) {
+      setState(() => error = 'كلمتين المرور الجديدتين مش زي بعض. اكتبهم تاني بنفس الشكل بالظبط (دوس على العين عشان تشوف اللي كتبته).');
+      return;
+    }
     setState(() { busy = true; error = null; });
     try {
       await widget.api.changePassword(oldP.text, newP.text);
@@ -168,7 +174,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Stack(children: [
-       Positioned(top: 12, right: 12, child: IconButton(key: const Key('gear'), tooltip: 'إعدادات الاتصال', icon: const Icon(Icons.settings), onPressed: _server)),
+       if (!kIsWeb) Positioned(top: 12, right: 12, child: IconButton(key: const Key('gear'), tooltip: 'إعدادات الاتصال', icon: const Icon(Icons.settings), onPressed: _server)),
        Center(
         child: SingleChildScrollView(child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 380),
@@ -179,13 +185,14 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 24),
               if (!changing) ...[
                 TextField(key: const Key('user'), controller: u, decoration: const InputDecoration(labelText: 'اسم المستخدم')),
-                TextField(key: const Key('pass'), controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور'), onSubmitted: (_) => _login()),
+                PassField(key: const Key('pass'), eyeKey: const Key('passEye'), controller: p, label: 'كلمة المرور', onSubmitted: (_) => _login()),
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('loginBtn'), onPressed: busy ? null : _login, child: const Text('دخول')),
                 const Padding(padding: EdgeInsets.only(top: 12), child: Text('الكاشير: امسح كارتك بالقارئ للدخول.', textAlign: TextAlign.center)),
               ] else ...[
                 const Text('لازم تغيّر كلمة المرور قبل ما تبدأ.', textAlign: TextAlign.center),
-                TextField(key: const Key('newpass'), controller: newP, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة (8 على الأقل)')),
+                PassField(key: const Key('newpass'), eyeKey: const Key('newpassEye'), controller: newP, label: 'كلمة المرور الجديدة (8 على الأقل)'),
+                PassField(key: const Key('newpass2'), controller: newP2, label: 'اكتب كلمة المرور الجديدة تاني للتأكيد', onSubmitted: (_) => _change()),
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
               ],

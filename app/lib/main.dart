@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api.dart';
@@ -19,7 +20,7 @@ class AlmarwaApp extends StatefulWidget {
 }
 
 class _AlmarwaAppState extends State<AlmarwaApp> {
-  late Api api = widget.api ?? Api(const String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3100'));
+  late Api api = widget.api ?? Api(kIsWeb ? Uri.base.origin : const String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3100'));
   late final Prefs prefs = widget.prefs ?? Prefs();
   bool loggedIn = false;
 

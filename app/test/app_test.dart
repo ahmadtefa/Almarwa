@@ -75,6 +75,17 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('newpass')), findsOneWidget);
     await t.enterText(find.byKey(const Key('newpass')), 'newpass123');
+    await t.enterText(find.byKey(const Key('newpass2')), 'newpass124');
+    await t.tap(find.byKey(const Key('changeBtn')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('مش زي بعض'), findsOneWidget); // mismatch: nothing sent, clear fix
+    expect(changed, false);
+    // eye toggle shows what was typed
+    expect(t.widget<TextField>(find.descendant(of: find.byKey(const Key('newpass')), matching: find.byType(TextField))).obscureText, true);
+    await t.tap(find.byKey(const Key('newpassEye')));
+    await t.pump();
+    expect(t.widget<TextField>(find.descendant(of: find.byKey(const Key('newpass')), matching: find.byType(TextField))).obscureText, false);
+    await t.enterText(find.byKey(const Key('newpass2')), 'newpass123');
     await t.tap(find.byKey(const Key('changeBtn')));
     await t.pumpAndSettle();
     expect(find.text('البيع'), findsWidgets);

@@ -7,6 +7,7 @@ import { ensureDatabase } from './embedded';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { mountWeb } from './web';
 import { PortError, resolvePort } from './common/ports';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -23,6 +24,8 @@ async function alreadyRunning(): Promise<boolean> {
 async function boot() {
   const app = await NestFactory.create(AppModule);
   app.enableCors();
+  const web = mountWeb(app);
+  if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
   await app.listen(Number(process.env.PORT ?? 3100));
 }
 

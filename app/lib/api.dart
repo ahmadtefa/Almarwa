@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'images.dart';
 
@@ -17,6 +18,8 @@ class Api {
   String baseUrl;
   final http.Client _c;
   final ItemImages images = ItemImages();
+  /// Bumped after every successful change (add/edit/receive/sell...) so open screens reload their lists.
+  final ValueNotifier<int> dataVersion = ValueNotifier(0);
   String? token;
   bool mustChangePassword = false;
   String role = 'CASHIER';
@@ -44,6 +47,7 @@ class Api {
       final msg = data is Map && data['message'] is String ? data['message'] as String : 'حصل خطأ غير متوقع. جرّب تاني.';
       throw ApiError(msg, r.statusCode);
     }
+    if (method != 'GET') dataVersion.value++;
     return data;
   }
 

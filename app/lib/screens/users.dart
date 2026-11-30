@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../pass_field.dart';
 import '../print_actions.dart';
 import 'ui.dart';
 
@@ -80,7 +81,7 @@ class _UsersScreenState extends State<UsersScreen> {
         const SizedBox(height: 8),
         TextField(key: const Key('nuUser'), controller: un, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'اسم المستخدم (إنجليزي)')),
         const SizedBox(height: 8),
-        TextField(key: const Key('nuPass'), controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة مرور مؤقتة (8 على الأقل)')),
+        PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (8 على الأقل)'),
         const SizedBox(height: 8),
         JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         const SizedBox(height: 6),
@@ -104,7 +105,7 @@ class _UsersScreenState extends State<UsersScreen> {
         const SizedBox(height: 8),
         JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         SwitchListTile(title: const Text('شغّال'), value: active, onChanged: (v) => set(() => active = v)),
-        TextField(controller: pw, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)')),
+        PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
       ]))),
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ'))],
     )));

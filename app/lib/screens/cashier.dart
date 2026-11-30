@@ -26,6 +26,8 @@ class _CashierScreenState extends State<CashierScreen> {
   final scan = TextEditingController();
   final focus = FocusNode();
   List<dynamic> results = [];
+  List<dynamic> cats = [];
+  int? catId;
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
   String? logoB64;
   PrintPrefs pp = PrintPrefs();
@@ -36,6 +38,8 @@ class _CashierScreenState extends State<CashierScreen> {
     super.initState();
     HardwareKeyboard.instance.addHandler(_hwKey);
     _loadHeld();
+    _loadCats();
+    widget.api.dataVersion.addListener(_loadCats);
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
     PrintPrefs.load().then((v) { if (mounted) pp = v; });
@@ -81,6 +85,29 @@ class _CashierScreenState extends State<CashierScreen> {
     setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty));
   }
 
+  Future<void> _loadCats() async {
+    try {
+      final c = await widget.api.get('/categories');
+      if (!mounted) return;
+      setState(() {
+        cats = (c as List?) ?? [];
+        if (catId != null && !cats.any((x) => x['id'] == catId)) { catId = null; results = []; }
+      });
+    } catch (_) {}
+  }
+
+  /// Shows every item of the chosen category so the cashier taps the one she wants (null = back to the cart).
+  Future<void> _pickCategory(int? id) async {
+    setState(() { catId = id; if (id == null) results = []; });
+    if (id == null) { _refocus(); return; }
+    final r = await guard(context, () => widget.api.get('/items?limit=500&categoryId=$id'));
+    if (!mounted) return;
+    if (r != null) {
+      setState(() => results = r as List);
+      if (r.isEmpty) toast(context, 'مفيش أصناف في التصنيف ده. ضيف أصناف ليه من شاشة الأصناف.', error: true);
+    }
+  }
+
   Future<void> _submit(String code) async {
     final q = code.trim();
     scan.clear();
@@ -97,7 +124,7 @@ class _CashierScreenState extends State<CashierScreen> {
         // looks like a barcode but is not registered: say so instead of searching names
         if (mounted) toast(context, 'الباركود $q مش مسجل. ضيفه على صنف من شاشة الأصناف (أو اضغط الصنف بالاسم) وجرّب تاني.', error: true);
       } else {
-        final r = await guard(context, () => widget.api.get('/items?q=${Uri.encodeComponent(q)}'));
+        final r = await guard(context, () => widget.api.get('/items?limit=100&q=${Uri.encodeComponent(q)}${catId != null ? '&categoryId=$catId' : ''}'));
         if (r != null) {
           setState(() => results = r as List);
           if (r.isEmpty && mounted) toast(context, 'مفيش صنف بالاسم ده. اكتب جزء تاني من الاسم أو أضف الصنف من شاشة الأصناف.', error: true);
@@ -251,6 +278,7 @@ class _CashierScreenState extends State<CashierScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_hwKey);
+    widget.api.dataVersion.removeListener(_loadCats);
     scan.dispose();
     focus.dispose();
     super.dispose();
@@ -275,7 +303,8 @@ class _CashierScreenState extends State<CashierScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _scanBox(cs),
-              const SizedBox(height: 12),
+              _catBar(),
+              const SizedBox(height: 8),
               Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
             ]),
           ),
@@ -337,11 +366,20 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
       );
 
+  Widget _catBar() => cats.isEmpty ? const SizedBox.shrink() : SizedBox(
+        height: 46,
+        child: ListView(key: const Key('catBar'), scrollDirection: Axis.horizontal, children: [
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6), child: ChoiceChip(key: const Key('cat-all'), label: const Text('كل الأصناف'), selected: catId == null, onSelected: (_) => _pickCategory(null))),
+          for (final c in cats)
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6), child: ChoiceChip(key: Key('cat-${c['id']}'), label: Text('${c['name']}'), selected: catId == c['id'], onSelected: (_) => _pickCategory(c['id'] as int))),
+        ]),
+      );
+
   Widget _resultsList() => Column(children: [
         ListTile(
           tileColor: Theme.of(context).colorScheme.secondaryContainer,
-          title: const Text('نتائج البحث - اضغط الصنف لإضافته', style: TextStyle(fontWeight: FontWeight.bold)),
-          trailing: IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close), onPressed: () { setState(() => results = []); _refocus(); }),
+          title: Text(catId == null ? 'نتائج البحث - اضغط الصنف لإضافته' : 'أصناف التصنيف - اضغط الصنف لإضافته', style: TextStyle(fontWeight: FontWeight.bold)),
+          trailing: IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close), onPressed: () { setState(() { results = []; catId = null; }); _refocus(); }),
         ),
         Expanded(
           child: ListView(children: [
@@ -351,7 +389,7 @@ class _CashierScreenState extends State<CashierScreen> {
                 title: Text(i['name'], style: const TextStyle(fontSize: 18)),
                 subtitle: Text('رصيد ${i['stock']}'),
                 trailing: Text(fmtMoney(i['pricePiasters']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                onTap: () async { await _addItem(i as Map<String, dynamic>); setState(() => results = []); _refocus(); },
+                onTap: () async { await _addItem(i as Map<String, dynamic>); if (catId == null) setState(() => results = []); _refocus(); },
               ),
           ]),
         ),

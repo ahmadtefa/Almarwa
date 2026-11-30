@@ -104,6 +104,12 @@ jobs:
           New-Item -ItemType Directory -Force "$s/backend" | Out-Null
           Copy-Item (Get-Command node).Source "$s/almarwa-node.exe"
           Copy-Item installer/server/* $s
+          # web app served by the server on the same port (http://SERVER-IP:3100 in any browser)
+          Push-Location app
+          flutter build web --release --no-web-resources-cdn
+          Pop-Location
+          New-Item -ItemType Directory -Force "$s/web" | Out-Null
+          Copy-Item -Recurse app/build/web/* "$s/web"
           Copy-Item -Recurse backend/dist, backend/prisma, backend/node_modules, backend/package.json "$s/backend"
           # the vendor's PUBLIC key (Ed25519 SPKI PEM) is installed as public-key.pem; the product has no secret
           if (Test-Path distribution/public-key.pem) {
@@ -114,7 +120,7 @@ jobs:
         shell: pwsh
         run: |
           $s = "installer/stage/server"
-          $need = @("almarwa-node.exe","start-server.cmd","start-server.vbs","backend/dist/main.js","backend/prisma/schema.prisma","backend/package.json","backend/node_modules/.prisma/client","backend/node_modules/@embedded-postgres/windows-x64")
+          $need = @("almarwa-node.exe","start-server.cmd","start-server.vbs","backend/dist/main.js","web/index.html","backend/prisma/schema.prisma","backend/package.json","backend/node_modules/.prisma/client","backend/node_modules/@embedded-postgres/windows-x64")
           foreach ($n in $need) { if (-not (Test-Path "$s/$n")) { throw "missing in Setup server bundle: $n" } else { Write-Host "ok  $n" } }
           if (Test-Path "$s/backend/public-key.pem") { Write-Host "ok  public-key.pem (activation enabled)" } else { Write-Warning "public-key.pem missing: trial only" }
           Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 FullName

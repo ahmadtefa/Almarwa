@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'printing_pdf.dart';
 
 /// Printing choices for this PC (each cashier PC has its own printer).
 class PrintPrefs {
-  PrintPrefs({this.autoPrint = false, this.printerUrl, this.printerName, this.paperMm = 80, this.copies = 1});
+  PrintPrefs({this.autoPrint = true, this.printerUrl, this.printerName, this.paperMm = 80, this.copies = 1});
   bool autoPrint;
   String? printerUrl, printerName;
   int paperMm, copies;
@@ -15,7 +16,7 @@ class PrintPrefs {
     try {
       final p = await SharedPreferences.getInstance();
       return PrintPrefs(
-        autoPrint: p.getBool('autoPrint') ?? false, printerUrl: p.getString('printerUrl'), printerName: p.getString('printerName'),
+        autoPrint: p.getBool('autoPrint') ?? true, printerUrl: p.getString('printerUrl'), printerName: p.getString('printerName'),
         paperMm: (p.getInt('paperMm') ?? 80) == 58 ? 58 : 80, copies: (p.getInt('copies') ?? 1).clamp(1, 5));
     } catch (_) {
       return PrintPrefs();
@@ -34,7 +35,7 @@ class PrintPrefs {
 /// Sends a receipt PDF: straight to the chosen printer (no dialog) when one is set, else the print dialog.
 Future<void> sendPdf(String name, Uint8List pdf, PrintPrefs pp, {bool silent = true}) async {
   final copies = silent ? pp.copies : 1;
-  if (silent && pp.printerUrl != null) {
+  if (silent && !kIsWeb && pp.printerUrl != null) {
     for (var i = 0; i < copies; i++) {
       final ok = await Printing.directPrintPdf(printer: Printer(url: pp.printerUrl!, name: pp.printerName), onLayout: (_) async => pdf, name: name);
       if (!ok) throw StateError('print failed');

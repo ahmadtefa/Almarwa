@@ -14,10 +14,15 @@ class _StockScreenState extends State<StockScreen> {
   List<dynamic> items = [], low = [];
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() { super.initState(); _load(); widget.api.dataVersion.addListener(_reload); }
+
+  void _reload() { if (mounted) _load(); }
+
+  @override
+  void dispose() { widget.api.dataVersion.removeListener(_reload); super.dispose(); }
 
   Future<void> _load() async {
-    final a = await guard(context, () => widget.api.get('/items'));
+    final a = await guard(context, () => widget.api.get('/items?limit=1000'));
     final b = await guard(context, () => widget.api.get('/stock/low'));
     if (mounted) setState(() { items = (a as List?) ?? []; low = (b as List?) ?? []; });
   }

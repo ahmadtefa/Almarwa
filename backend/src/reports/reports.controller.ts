@@ -109,9 +109,11 @@ export class ReportsController {
     const from = new Date(`${d}T00:00:00.000Z`), to = new Date(from.getTime() + 86400000);
     const s = await this.db.sale.aggregate({ where: { at: { gte: from, lt: to }, status: 'POSTED' },
       _sum: { totalPiasters: true, cashPiasters: true, cardPiasters: true }, _count: true });
+    // ids picked with the same Prisma filter as the totals above: a raw date compare shifts with the PC's time zone
+    const ids = (await this.db.sale.findMany({ where: { at: { gte: from, lt: to }, status: 'POSTED' }, select: { id: true } })).map(x => x.id);
     const p = await this.db.$queryRaw<{ profit: bigint | null }[]>`
       SELECT SUM(CASE WHEN i."unitType" = 'WEIGHT' THEN ROUND((l."unitPricePiasters" - l."unitCostPiasters")::numeric * l.qty / 1000) ELSE (l."unitPricePiasters" - l."unitCostPiasters") * l.qty END - l."lineDiscountPiasters") AS profit
-      FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId" WHERE s.at >= ${from} AND s.at < ${to} AND s.status = 'POSTED'`;
+      FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId" WHERE s.id = ANY(${ids}::int[])`;
     return { date: d, count: s._count, totalPiasters: s._sum.totalPiasters ?? 0, cashPiasters: s._sum.cashPiasters ?? 0,
       cardPiasters: s._sum.cardPiasters ?? 0, profitEstimatePiasters: Number(p[0]?.profit ?? 0) };
   }
