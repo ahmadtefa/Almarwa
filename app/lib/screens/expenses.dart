@@ -49,7 +49,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     final amount = TextEditingController(), note = TextEditingController();
     var drawer = false;
     var date = DateTime.now();
-    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('مصروف جديد'),
       content: SizedBox(width: 340, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         DropdownButtonFormField<int>(
@@ -110,7 +110,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     title: Text('${e['category']['name']}  -  ${fmtMoney(e['amountPiasters'])}'),
                     subtitle: Text('${_d(DateTime.parse(e['at']).toLocal())}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}${e['fromDrawer'] == true ? '  -  من الدرج' : ''}'),
                     trailing: IconButton(tooltip: 'حذف', icon: const Icon(Icons.delete_outline), onPressed: () async {
-                      final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+                      final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true, 
                         title: const Text('حذف المصروف'), content: const Text('تحذف المصروف ده؟'),
                         actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('احذف'))]));
                       if (ok != true || !mounted) return;

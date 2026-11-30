@@ -1,3 +1,4 @@
+import '../scroll_area.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../images.dart';
@@ -58,7 +59,7 @@ class _ShellState extends State<Shell> {
   }
 
   Future<void> _photoDialog() async {
-    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('صورتي'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         CircleAvatar(radius: 56, backgroundColor: Brand.primary, backgroundImage: api.photo != null ? MemoryImage(api.photo!) : null, child: api.photo == null ? const Icon(Icons.person, size: 56, color: Colors.white) : null),
@@ -179,7 +180,7 @@ class _ShellState extends State<Shell> {
               )),
             ]),
           ),
-          Expanded(child: pages[i].$3),
+          Expanded(child: MinSizeScroll(child: pages[i].$3)),
       ])),
       ]),
     );

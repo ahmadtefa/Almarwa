@@ -1,3 +1,4 @@
+import 'scroll_area.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -31,6 +32,7 @@ class _AlmarwaAppState extends State<AlmarwaApp> {
       builder: (context, _) => MaterialApp(
         title: 'المروه لايت',
         debugShowCheckedModeBanner: false,
+        scrollBehavior: const AllDragScroll(),
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar')],
         localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],

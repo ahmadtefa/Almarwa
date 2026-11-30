@@ -32,7 +32,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
   Future<void> _add() async {
     final name = TextEditingController(), phone = TextEditingController();
     var supplier = false;
-    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('حساب جديد'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('partyName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
@@ -50,7 +50,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final supplier = st!['party']['kind'] == 'SUPPLIER';
     final amount = TextEditingController(), note = TextEditingController();
     var drawer = false;
-    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: Text(purchase ? 'بضاعة اتسلمت (آجل)' : supplier ? 'دفعنا للمورّد' : 'العميل دفع'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('entryAmount'), controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ')),

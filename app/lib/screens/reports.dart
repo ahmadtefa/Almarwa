@@ -1,3 +1,4 @@
+import '../scroll_area.dart';
 import 'dart:convert';
 import 'dart:io' show File;
 import 'package:file_picker/file_picker.dart';
@@ -161,7 +162,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _view(ReportTable t) {
     if (t.rows.isEmpty && t.totals == null && t.notes.isEmpty) return const Center(child: Text('مفيش بيانات في الفترة دي. غيّر التاريخ.', key: Key('emptyReport')));
-    return SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return SingleChildScrollView(child: HScroll(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       for (final n in t.notes) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(n)),
       DataTable(
         key: const Key('reportTable'),

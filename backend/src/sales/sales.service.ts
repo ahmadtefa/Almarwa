@@ -109,7 +109,7 @@ export class SalesService {
       if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت.');
 
       // gapless receipt number (row lock serialises concurrent sales; short transaction)
-      await tx.counter.upsert({ where: { name: 'sale' }, create: { name: 'sale', value: 0 }, update: {} });
+      await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES ('sale', 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'sale' RETURNING value`;
       const sale = await tx.sale.create({ data: {
         number: c[0].value, clientKey, partyId: credit > 0 ? input.partyId : null, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
@@ -213,7 +213,7 @@ export class SalesService {
           if (card > remCard) { cash += card - remCard; card = remCard; }
         }
 
-        await tx.counter.upsert({ where: { name: 'return' }, create: { name: 'return', value: 0 }, update: {} });
+        await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES ('return', 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
         const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'return' RETURNING value`;
         const doc = await tx.saleReturn.create({ data: {
           number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,

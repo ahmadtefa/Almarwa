@@ -77,7 +77,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _server() async {
     final t = TextEditingController(text: url.text);
     String? msg;
-    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(scrollable: true, 
       title: const Text('إعدادات الاتصال'),
       content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Text('عنوان السيرفر: على جهاز السيرفر سيبه http://localhost:3100. على باقي الأجهزة اكتب عنوان جهاز السيرفر مثل http://192.168.1.10:3100.'),

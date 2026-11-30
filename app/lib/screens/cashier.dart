@@ -158,7 +158,7 @@ class _CashierScreenState extends State<CashierScreen> {
     if (pp.autoPrint) _printSale(sale, soldCart, reprint: false, silent: true);
     await showDialog(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => AlertDialog(scrollable: true, 
         title: Text('فاتورة رقم ${sale['number']}'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('الإجمالي: ${fmtMoney(sale['totalPiasters'])}', style: const TextStyle(fontSize: 18)),
@@ -187,7 +187,7 @@ class _CashierScreenState extends State<CashierScreen> {
     try { customers = (await widget.api.get('/parties?kind=CUSTOMER')) as List; } catch (_) {}
     if (customers.isEmpty || !mounted) return 0;
     int? pick;
-    return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: Text('الباقي ${fmtMoney(rest)}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('يتدفع بالكارت، ولا يتسجل آجل على حساب عميل؟'),
@@ -545,7 +545,7 @@ class _PayDialogState extends State<PayDialog> {
   Widget build(BuildContext context) {
     final v = cash;
     final change = v == null ? null : v - widget.total;
-    return AlertDialog(
+    return AlertDialog(scrollable: true, 
       title: Text('الإجمالي ${fmtMoney(widget.total)}'),
       content: SizedBox(
         width: 380,

@@ -110,7 +110,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
 
   Future<void> _approve(String why) async {
     final u = TextEditingController(), p = TextEditingController();
-    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(scrollable: true, 
       title: const Text('محتاج موافقة مدير'),
       content: SizedBox(width: 360, child: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(why),

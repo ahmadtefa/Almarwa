@@ -19,7 +19,7 @@ Future<String?> ask(BuildContext c, String title, {String label = '', String? in
   final t = TextEditingController(text: initial);
   return showDialog<String>(
     context: c,
-    builder: (_) => AlertDialog(
+    builder: (_) => AlertDialog(scrollable: true, 
       title: Text(title),
       content: TextField(controller: t, autofocus: true, keyboardType: number ? TextInputType.number : null, decoration: InputDecoration(labelText: label), onSubmitted: (v) => Navigator.pop(c, v)),
       actions: [
@@ -46,7 +46,7 @@ Future<int?> askWeight(BuildContext c, String title) {
         if (k * 1000 + r <= 0) { setD(() => err = 'الوزن صفر. اكتب كيلو أو جرامات.'); return; }
         Navigator.pop(ctx, k * 1000 + r);
       }
-      return AlertDialog(
+      return AlertDialog(scrollable: true, 
         title: Text(title),
         content: Row(mainAxisSize: MainAxisSize.min, children: [
           Expanded(child: TextField(key: const Key('wKg'), controller: kg, autofocus: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'كيلو', hintText: '0'))),

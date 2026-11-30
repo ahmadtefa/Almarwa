@@ -38,7 +38,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
   }
 
   Future<void> _cats() async {
-    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('التصنيفات'),
       content: SizedBox(width: 320, child: Column(mainAxisSize: MainAxisSize.min, children: [
         for (final c in cats)
@@ -70,7 +70,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     var removePic = false;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
         title: Text(it == null ? 'صنف جديد' : 'تعديل صنف'),
         content: SizedBox(width: 340, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           Row(children: [
@@ -152,7 +152,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
   Future<List<Map<String, dynamic>>?> _unitsDialog(List<Map<String, dynamic>> start) async {
     final rows = [for (final u in start) {'n': TextEditingController(text: u['name']), 'f': TextEditingController(text: '${u['factor']}'), 'p': TextEditingController(text: fmtMoney(u['pricePiasters']).replaceAll(',', '')), 'b': TextEditingController(text: u['barcode'] ?? '')}];
     List<Map<String, dynamic>>? out;
-    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+    await showDialog(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('وحدات البيع'),
       content: SizedBox(width: 460, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Text('مثال: كرتونة = 12 قطعة بسعر 54. المخزون بيفضل بالقطعة.', style: TextStyle(fontSize: 12)),

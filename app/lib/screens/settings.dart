@@ -102,7 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _restore(String file, String title) async {
-    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true, 
       title: const Text('استرجاع نسخة'),
       content: Text('هترجّع بيانات المحل زي ما كانت وقت: $title.\nأي بيع أو تعديل بعد الوقت ده هيتشال. وبنعمل نسخة من الحالي قبلها عشان تقدر ترجع لها.\nتكمل؟'),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(key: const Key('confirmRestore'), onPressed: () => Navigator.pop(context, true), child: const Text('أيوه، استرجع'))]));

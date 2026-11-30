@@ -74,7 +74,7 @@ class _UsersScreenState extends State<UsersScreen> {
     final un = TextEditingController(), fn = TextEditingController(), pw = TextEditingController();
     var job = 'CASHIER';
     var perms = {...jobPresets['CASHIER']!};
-    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(scrollable: true, 
       title: const Text('مستخدم جديد'),
       content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('nuName'), controller: fn, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
@@ -98,7 +98,7 @@ class _UsersScreenState extends State<UsersScreen> {
     final fn = TextEditingController(text: u['fullName']), pw = TextEditingController();
     var job = jobOf(u), active = u['active'] == true;
     var perms = <String>{for (final x in (u['perms'] as List? ?? [])) '$x'};
-    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(
+    final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(scrollable: true, 
       title: Text('تعديل ${u['username']}'),
       content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: fn, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
@@ -141,7 +141,7 @@ class _UsersScreenState extends State<UsersScreen> {
     if (r['code'] != null) {
       final shop = (await guard(context, () => widget.api.get('/settings')))?['shopName'] ?? '';
       if (!mounted) return;
-      await showDialog(context: context, builder: (c) => AlertDialog(
+      await showDialog(context: context, builder: (c) => AlertDialog(scrollable: true, 
         title: const Text('اتعمل الكارت'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('الكود ده بيظهر مرة واحدة. اطبع الكارت دلوقتي وخليه مع الكاشير.'),
