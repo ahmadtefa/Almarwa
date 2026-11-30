@@ -1,3 +1,4 @@
+import '../brand_mark.dart';
 import '../menu_prefs.dart';
 import '../shop_brand.dart';
 import '../scroll_area.dart';
@@ -144,6 +145,7 @@ class _ShellState extends State<Shell> {
             ))),
             if (pr != null) railBtn(pr.dark ? Icons.light_mode : Icons.dark_mode, pr.dark ? 'الوضع الفاتح' : 'الوضع الداكن', () => pr.setDark(!pr.dark), key: const Key('themeBtn')),
             railBtn(Icons.logout, 'خروج (${api.name})', widget.onLogout, key: const Key('logout')),
+            const AlmarwaMark(light: true, compact: true, height: 26),
           ],
         ),
         Expanded(child: Row(children: [
@@ -198,6 +200,7 @@ class _ShellState extends State<Shell> {
                     railBtn(Icons.add, 'تكبير الخط', stepScale(pr.scale, 1) == null ? null : pr.bigger, key: const Key('fontPlus')),
                     railBtn(pr.dark ? Icons.light_mode : Icons.dark_mode, pr.dark ? 'الوضع الفاتح' : 'الوضع الداكن', () => pr.setDark(!pr.dark), key: const Key('themeBtn')),
                   ])),
+              const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: AlmarwaMark(light: true, height: 20)),
               const Divider(color: Colors.white24, height: 1),
               Material(color: Colors.transparent, child: ListTile(
                 dense: true,

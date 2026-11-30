@@ -1,3 +1,4 @@
+import '../brand_mark.dart';
 import '../menu_prefs.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -190,6 +191,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         IconButton(onPressed: stepScale(widget.prefs!.scale, 1) == null ? null : widget.prefs!.bigger, icon: const Icon(Icons.add)),
         TextButton(onPressed: widget.prefs!.resetScale, child: const Text('الحجم الأصلي')),
       ])),
+      const Divider(height: 32),
+      Text('عن البرنامج', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Row(key: const Key('aboutAlmarwa'), children: [
+        Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 64, errorBuilder: (_, __, ___) => const SizedBox(height: 64)),
+        const SizedBox(width: 12),
+        const Expanded(child: Text('المروه لايت\nبرنامج إدارة المحل: كاشير ومخزون وتقارير.')),
+      ]),
       const Divider(height: 32),
       Text('الترخيص', style: Theme.of(context).textTheme.titleMedium),
       Text(_licText(), key: const Key('licText')),

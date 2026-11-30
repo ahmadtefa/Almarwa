@@ -1,3 +1,4 @@
+import '../brand_mark.dart';
 import '../shop_brand.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -203,6 +204,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 SizedBox(height: 8),
                 Text('السيرفر بيشتغل... أول مرة بعد التثبيت ممكن ياخد دقيقة أو اتنين. استنى، وهتدخل لوحدك.', textAlign: TextAlign.center),
               ])),
+              const SizedBox(height: 20),
+              const Center(child: AlmarwaMark()),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
             ]),
           ),
