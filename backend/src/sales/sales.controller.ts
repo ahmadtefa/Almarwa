@@ -1,3 +1,4 @@
+import { fail } from '../common/errors';
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { SalesService } from './sales.service';
 import { ShiftsService } from '../shifts/shifts.service';
@@ -12,6 +13,14 @@ export class SalesController {
   @Get('sales/mine/last') mine(@Req() r: any) { return this.s.lastOf(r.user.sub); }
   @Get('sales/:number') get(@Param('number', ParseIntPipe) n: number) { return this.s.byNumber(n); }
   @Get('shift') cur(@Req() r: any) { return this.sh.current(r.user.sub); }
+  /** The cashier's own open shift: totals and what the drawer should hold (unless the owner turned this off in Settings). */
+  @Get('shift/summary') async summary(@Req() r: any) {
+    const s = await this.sh.current(r.user.sub);
+    if (!s) return null;
+    if (!r.user.perms.includes('shifts_all') && !(await this.sh.cashierSeesDrawer()))
+      fail('صاحب المحل قافل عرض مبلغ الدرج للكاشير.', 'اعدّ الدرج واقفل الوردية. صاحب المحل يقدر يفتح الخيار من الإعدادات.', 403);
+    return this.sh.summary(s.id);
+  }
   @Need('sell') @Post('shift/open') open(@Body() b: any, @Req() r: any) { return this.sh.open(r.user.sub, b.floatPiasters ?? 0); }
   @Post('shift/close') close(@Body() b: any, @Req() r: any) { return this.sh.close(r.user.sub, b.countedPiasters, !r.user.perms.includes('shifts_all')); }
   @Need('shifts_all') @Get('shifts/open') openShifts() { return this.sh.openShifts(); }

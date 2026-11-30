@@ -40,6 +40,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  bool seesDrawer = true;
   final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
@@ -66,7 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; pp = ppl; printers = pl;
     setState(() {
-      if (s != null) { shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
+      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
@@ -111,17 +112,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }
   }
 
-  /// Choose a backup file from the disk (a copy made by «نسخة احتياطية الآن», or the demo file), then restore it.
-  Future<void> _pickBackup() async {
-    final f = await FilePicker.platform.pickFiles(dialogTitle: 'اختار ملف النسخة الاحتياطية', type: FileType.any, withData: true);
-    final bytes = f?.files.single.bytes;
-    if (f == null || !mounted) return;
-    if (bytes == null) { toast(context, 'مقدرناش نقرا الملف ده. اختار الملف تاني أو انسخه على سطح المكتب وجرّب.', error: true); return; }
-    final r = await guard(context, () => widget.api.post('/backup/import', {'data': base64Encode(bytes)}));
-    if (r == null || !mounted) return;
-    await _restore((r as Map)['file'] as String, f.files.single.name);
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListView(padding: const EdgeInsets.all(16), children: [
@@ -154,6 +144,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (r != null && mounted) toast(context, 'اتحفظت إعدادات المرتجع.');
       }, child: const Text('حفظ إعدادات المرتجع'))),
       const Divider(height: 32),
+      SwitchListTile(key: const Key('cashierSeesDrawer'), title: const Text('الكاشير يشوف ملخص الوردية ومبلغ الدرج'), subtitle: const Text('في شاشة «الوردية» بس (مش في شاشة البيع). لو قفلته الكاشير يعدّ الدرج من غير ما يعرف المفروض.'), value: seesDrawer, onChanged: (v) async {
+        final r = await guard(context, () => widget.api.put('/settings', {'cashierSeesDrawer': v ? '1' : '0'}));
+        if (r != null && mounted) setState(() => seesDrawer = v);
+      }),
       Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
       SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. لو اخترت طابعة بتطبع من غير نافذة، ولو مفيش طابعة (أو من المتصفح) بتظهر نافذة الطباعة. أطفيه لو مش عايز طباعة تلقائي.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
       DropdownButtonFormField<String?>(
@@ -213,7 +207,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.post('/backup/now'));
         if (r != null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية.'); _load(); }
       }, label: const Text('نسخة احتياطية الآن'))),
-      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('restoreFromFile'), icon: const Icon(Icons.folder_open), onPressed: _pickBackup, label: const Text('استرجاع من ملف...'))),
       for (final b in backups)
         ListTile(
           dense: true,

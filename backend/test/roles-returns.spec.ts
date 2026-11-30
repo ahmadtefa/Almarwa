@@ -121,7 +121,7 @@ describe('roles, cards, returns, reports', () => {
     expect((await request(h).post(`/sales/${n}/return`).set(A(cashier)).send({})).status).toBe(400);
     // cash drawer: float 100.00 + 125.00 kept cash - 125.00 refunded = 100.00 ; blind close for the cashier
     const c = await request(h).post('/shift/close').set(A(cashier)).send({ countedPiasters: 10000 }).expect(201);
-    expect(c.body.result).toBe('MATCH'); expect(c.body.expectedPiasters).toBeUndefined(); expect(c.body.differencePiasters).toBeUndefined();
+    expect(c.body.result).toBe('MATCH'); expect(c.body.expectedPiasters).toBe(10000); expect(c.body.differencePiasters).toBe(0); // default: cashier sees the drawer
     const sh = await db.shift.findFirst({ orderBy: { id: 'desc' } });
     expect(sh!.expectedPiasters).toBe(10000);
 

@@ -3,7 +3,7 @@ import '../api.dart';
 import '../money.dart';
 import 'ui.dart';
 
-/// Cashier close is blind (only MATCH/SHORT/OVER); owner and manager also see the amounts.
+/// Close result: amounts shown unless the owner hid the drawer from cashiers (then only MATCH/SHORT/OVER).
 String shiftResultText(Map<String, dynamic> r, int counted) {
   if (r['differencePiasters'] is int) {
     final d = r['differencePiasters'] as int;
@@ -28,6 +28,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
   List<dynamic> others = [];
   bool loaded = false;
   String? result;
+  Map<String, dynamic>? sum; // totals of the open shift (null when hidden by the owner or no shift)
 
   @override
   void initState() { super.initState(); _load(); }
@@ -36,7 +37,11 @@ class _ShiftScreenState extends State<ShiftScreen> {
     final s = await guard(context, () => widget.api.get('/shift'));
     List<dynamic> o = [];
     if (widget.api.can('shifts_all')) { o = ((await guard(context, () => widget.api.get('/shifts/open'))) as List?) ?? []; }
-    if (mounted) setState(() { shift = s is Map<String, dynamic> ? s : null; others = o.where((x) => x['id'] != (s is Map ? s['id'] : null)).toList(); loaded = true; });
+    Map<String, dynamic>? sm;
+    if (s is Map<String, dynamic>) {
+      try { final r = await widget.api.get('/shift/summary'); if (r is Map<String, dynamic> && r['expectedPiasters'] != null) sm = r; } on ApiError catch (_) { /* owner hid it from cashiers: show nothing */ }
+    }
+    if (mounted) setState(() { sum = sm; shift = s is Map<String, dynamic> ? s : null; others = o.where((x) => x['id'] != (s is Map ? s['id'] : null)).toList(); loaded = true; });
   }
 
   Future<void> _open() async {
@@ -59,6 +64,33 @@ class _ShiftScreenState extends State<ShiftScreen> {
     _load();
   }
 
+  Widget _summaryCard(Map<String, dynamic> m) {
+    Widget row(String k, dynamic v, {bool bold = false, String? key}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            Expanded(child: Text(k, style: TextStyle(fontWeight: bold ? FontWeight.bold : null, fontSize: bold ? 18 : 15))),
+            Text(fmtMoney(v as int), key: key == null ? null : Key(key), style: TextStyle(fontWeight: bold ? FontWeight.bold : null, fontSize: bold ? 20 : 15)),
+          ]));
+    return Card(
+      key: const Key('shiftSummary'),
+      child: SizedBox(width: 380, child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('ملخص الوردية (${m['salesCount']} فاتورة)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        const Divider(),
+        row('إجمالي المبيعات', m['salesTotalPiasters'], key: 'sumTotal'),
+        row('مبيعات نقدي (بعد الباقي للعميل)', m['cashSalesPiasters']),
+        row('مبيعات كارت', m['cardSalesPiasters']),
+        if ((m['creditSalesPiasters'] as int) > 0) row('مبيعات آجل', m['creditSalesPiasters']),
+        const Divider(),
+        row('الفكة اللي فتحت بيها', m['floatPiasters']),
+        if ((m['cashRefundsPiasters'] as int) > 0) row('مرتجعات نقدي (خارجة من الدرج)', -(m['cashRefundsPiasters'] as int)),
+        if ((m['drawerExpensesPiasters'] as int) > 0) row('مصروفات من الدرج', -(m['drawerExpensesPiasters'] as int)),
+        if ((m['customerSupplierCashPiasters'] as int) != 0) row('دفعات عملاء وموردين نقدي', m['customerSupplierCashPiasters']),
+        const Divider(),
+        row('المفروض يكون في الدرج', m['expectedPiasters'], bold: true, key: 'sumExpected'),
+      ]))),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!loaded) return const Center(child: CircularProgressIndicator());
@@ -66,6 +98,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(shift == null ? 'مفيش وردية مفتوحة' : 'وردية مفتوحة من ${shift!['openedAt']}', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 16),
+        if (shift != null && sum != null) _summaryCard(sum!),
         if (shift == null) FilledButton(key: const Key('openShift'), onPressed: _open, child: const Text('فتح وردية')) else FilledButton(onPressed: _close, child: const Text('قفل الوردية')),
         if (result != null) Padding(padding: const EdgeInsets.all(16), child: Text(result!, key: const Key('shiftResult'))),
         for (final o in others)

@@ -17,6 +17,33 @@ export class ShiftsService {
     if (!s) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول.');
     return this.closeById(s!.id, countedPiasters, blind);
   }
+  /** Owner's choice (Settings): may the cashier see what should be in the drawer? Default yes. */
+  async cashierSeesDrawer() {
+    const r = await this.db.setting.findUnique({ where: { key: 'cashierSeesDrawer' } });
+    return (r?.value ?? '1') !== '0';
+  }
+
+  /** What happened in one shift and what the drawer should hold now. All amounts in piasters. */
+  async summary(shiftId: number) {
+    const s = await this.db.shift.findUnique({ where: { id: shiftId } });
+    if (!s) fail('الوردية دي مش موجودة.', 'اختار وردية صحيحة.', 404);
+    const a = await this.db.sale.aggregate({ where: { shiftId }, _sum: { totalPiasters: true, cashPiasters: true, changePiasters: true, cardPiasters: true, creditPiasters: true }, _count: true });
+    // cash refunds paid from this drawer (for sales of this or an earlier shift): old whole-receipt returns and new return documents
+    const r = await this.db.sale.aggregate({ where: { returnShiftId: shiftId }, _sum: { refundCashPiasters: true } });
+    const r2 = await this.db.saleReturn.aggregate({ where: { shiftId }, _sum: { refundCashPiasters: true } });
+    const ex = await this.db.expense.aggregate({ where: { shiftId, fromDrawer: true }, _sum: { amountPiasters: true } });
+    const pe = await this.db.partyEntry.aggregate({ where: { shiftId }, _sum: { drawerPiasters: true } });
+    const cashSales = (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0);
+    const refundCash = (r._sum.refundCashPiasters ?? 0) + (r2._sum.refundCashPiasters ?? 0);
+    const expenses = ex._sum.amountPiasters ?? 0, party = pe._sum.drawerPiasters ?? 0;
+    return {
+      shiftId, openedAt: s!.openedAt, floatPiasters: s!.floatPiasters, salesCount: a._count, salesTotalPiasters: a._sum.totalPiasters ?? 0,
+      cashSalesPiasters: cashSales, cardSalesPiasters: a._sum.cardPiasters ?? 0, creditSalesPiasters: a._sum.creditPiasters ?? 0,
+      cashRefundsPiasters: refundCash, drawerExpensesPiasters: expenses, customerSupplierCashPiasters: party,
+      expectedPiasters: s!.floatPiasters + party - expenses + cashSales - refundCash,
+    };
+  }
+
   /** Counting is blind for a cashier: the answer says match, short or over, without the day's takings. */
   async closeById(shiftId: number, countedPiasters: unknown, blind = false) {
     const s = await this.db.shift.findUnique({ where: { id: shiftId } });
@@ -24,16 +51,11 @@ export class ShiftsService {
     if (typeof countedPiasters !== 'number' || !Number.isInteger(countedPiasters) || countedPiasters < 0 || countedPiasters > 1_000_000_000_00)
       fail('الفلوس المعدودة غير صحيحة.', 'عدّ الدرج واكتب المبلغ بالأرقام (صفر أو أكبر). الوردية لسه مفتوحة.');
     const counted = countedPiasters as number;
-    const a = await this.db.sale.aggregate({ where: { shiftId: s!.id }, _sum: { cashPiasters: true, changePiasters: true } });
-    // cash refunds paid from this drawer (for sales of this or an earlier shift): old whole-receipt returns and new return documents
-    const r = await this.db.sale.aggregate({ where: { returnShiftId: s!.id }, _sum: { refundCashPiasters: true } });
-    const r2 = await this.db.saleReturn.aggregate({ where: { shiftId: s!.id }, _sum: { refundCashPiasters: true } });
-    const ex = await this.db.expense.aggregate({ where: { shiftId: s!.id, fromDrawer: true }, _sum: { amountPiasters: true } });
-    const pe = await this.db.partyEntry.aggregate({ where: { shiftId: s!.id }, _sum: { drawerPiasters: true } });
-    const expected = s!.floatPiasters + (pe._sum.drawerPiasters ?? 0) - (ex._sum.amountPiasters ?? 0) + (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0) - (r._sum.refundCashPiasters ?? 0) - (r2._sum.refundCashPiasters ?? 0);
+    const sm = await this.summary(s!.id);
+    const expected = sm.expectedPiasters;
     const closed = await this.db.shift.update({ where: { id: s!.id }, data: { closedAt: new Date(), countedPiasters: counted, expectedPiasters: expected } });
     const diff = counted - expected;
-    if (blind) return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
-    return { ...closed, differencePiasters: diff, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
+    if (blind && !(await this.cashierSeesDrawer())) return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
+    return { ...closed, summary: sm, differencePiasters: diff, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
   }
 }

@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma.service';
 import { OwnerOnly } from '../auth/guard';
 import { fail } from '../common/errors';
 
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24' };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1' };
 
 @Controller('settings')
 export class SettingsController {
@@ -21,6 +21,7 @@ export class SettingsController {
     for (const [k, lo, hi, what] of [['cashierReturnMaxPiasters', 0, 100_000_000, 'حد مرتجع الكاشير'], ['returnWindowHours', 1, 8760, 'مهلة المرتجع بالساعات']] as const)
       if (b[k] !== undefined && !(Number.isInteger(Number(b[k])) && Number(b[k]) >= lo && Number(b[k]) <= hi))
         fail(`${what} غير صحيح.`, `اكتب رقم صحيح من ${lo} إلى ${hi}.`);
+    if (b.cashierSeesDrawer !== undefined && !['0', '1'].includes(String(b.cashierSeesDrawer))) fail('اختيار «الكاشير يشوف الدرج» غير صحيح.', 'اقفل الخيار أو افتحه من شاشة الإعدادات.');
     for (const k of Object.keys(DEFAULTS))
       if (b[k] !== undefined) await this.db.setting.upsert({ where: { key: k }, create: { key: k, value: String(b[k]) }, update: { value: String(b[k]) } });
     return this.get();
