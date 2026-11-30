@@ -75,12 +75,36 @@ void main() {
     t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
     await t.pumpAndSettle();
     await _scan(t, '222');
-    expect(find.textContaining('الوزن بالكيلو'), findsOneWidget);
-    await t.enterText(find.byType(TextField).last, '0.25');
+    expect(find.byKey(const Key('wKg')), findsOneWidget);
+    await t.enterText(find.byKey(const Key('wG')), '250'); // kilos left empty = 0
     await t.tap(find.text('تم'));
     await t.pumpAndSettle();
     expect(t.widget<Text>(find.byKey(const Key('total'))).data, '50.00'); // 0.25 kg x 200.00
     expect(_scanHasFocus(t), isTrue);
+  });
+
+  testWidgets('weight dialog: kilos + grams, empty box is zero, bad input explained', (t) async {
+    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset); await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '222');
+    await t.tap(find.byKey(const Key('wOk'))); // both empty
+    await t.pump();
+    expect(find.textContaining('الوزن صفر'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('wG')), '1500');
+    await t.tap(find.byKey(const Key('wOk')));
+    await t.pump();
+    expect(find.textContaining('من 0 لـ 999'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('wKg')), '1');
+    await t.enterText(find.byKey(const Key('wG')), '');
+    await t.tap(find.byKey(const Key('wOk')));
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '200.00'); // 1 kg x 200.00
+    await _scan(t, '222');
+    await t.enterText(find.byKey(const Key('wKg')), '1');
+    await t.enterText(find.byKey(const Key('wG')), '250');
+    await t.tap(find.byKey(const Key('wOk')));
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '450.00'); // + 1.250 kg x 200.00 merged
   });
 
   testWidgets('unknown barcode shows an Arabic fix-it message, adds nothing, focus stays', (t) async {

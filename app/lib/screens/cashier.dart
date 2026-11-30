@@ -72,14 +72,9 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     if (isW) {
-      final t = await ask(context, 'الوزن بالكيلو - ${i['name']}', label: 'مثال 0.250');
+      final g = await askWeight(context, 'الوزن - ${i['name']}');
       _refocus();
-      if (t == null) return;
-      final g = parseGrams(t);
-      if (g == null) {
-        if (mounted) toast(context, 'الوزن غير صحيح. اكتب رقم بالكيلو مثل 0.25 أو 1.5.', error: true);
-        return;
-      }
+      if (g == null) return;
       qty = g;
     }
     setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty));

@@ -29,3 +29,35 @@ Future<String?> ask(BuildContext c, String title, {String label = '', String? in
     ),
   );
 }
+
+/// Weight at the till: a kilograms box and a grams box. An empty box counts as 0. Returns grams (> 0), null when cancelled.
+Future<int?> askWeight(BuildContext c, String title) {
+  final kg = TextEditingController(), g = TextEditingController();
+  String? err;
+  return showDialog<int>(
+    context: c,
+    builder: (_) => StatefulBuilder(builder: (ctx, setD) {
+      void ok() {
+        final k = kg.text.trim().isEmpty ? 0 : int.tryParse(kg.text.trim());
+        final r = g.text.trim().isEmpty ? 0 : int.tryParse(g.text.trim());
+        if (k == null || r == null || k < 0 || r < 0) { setD(() => err = 'اكتب أرقام صحيحة بس (من غير فاصلة). مثال: 1 كيلو و 250 جرام.'); return; }
+        if (r > 999) { setD(() => err = 'الجرامات من 0 لـ 999. لو الوزن أكتر من كده زوّد الكيلوات.'); return; }
+        if (k > 100000) { setD(() => err = 'الكيلوات كبيرة جداً. راجع الرقم.'); return; }
+        if (k * 1000 + r <= 0) { setD(() => err = 'الوزن صفر. اكتب كيلو أو جرامات.'); return; }
+        Navigator.pop(ctx, k * 1000 + r);
+      }
+      return AlertDialog(
+        title: Text(title),
+        content: Row(mainAxisSize: MainAxisSize.min, children: [
+          Expanded(child: TextField(key: const Key('wKg'), controller: kg, autofocus: true, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'كيلو', hintText: '0'))),
+          const SizedBox(width: 12),
+          Expanded(child: TextField(key: const Key('wG'), controller: g, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'جرام', hintText: '0', errorText: err, errorMaxLines: 3), onSubmitted: (_) => ok())),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(key: const Key('wOk'), onPressed: ok, child: const Text('تم')),
+        ],
+      );
+    }),
+  );
+}
