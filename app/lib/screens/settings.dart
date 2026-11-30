@@ -1,4 +1,3 @@
-import '../brand_mark.dart';
 import '../menu_prefs.dart';
 import 'dart:convert';
 import 'dart:typed_data';
