@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Put } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { OwnerOnly } from '../auth/guard';
+import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
 
 const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1' };
@@ -25,6 +25,13 @@ export class SettingsController {
     for (const k of Object.keys(DEFAULTS))
       if (b[k] !== undefined) await this.db.setting.upsert({ where: { key: k }, create: { key: k, value: String(b[k]) }, update: { value: String(b[k]) } });
     return this.get();
+  }
+
+  /** Shop name + logo for the login screen (printed on every receipt anyway, so not secret). */
+  @Public() @Get('brand') async brand() {
+    const rows = await this.db.setting.findMany({ where: { key: { in: ['shopName', 'shopLogo'] } } });
+    const m = new Map(rows.map(r => [r.key, r.value]));
+    return { shopName: m.get('shopName') ?? DEFAULTS.shopName, logo: m.get('shopLogo') ?? null };
   }
 
   /** Shop logo: a PNG made by the app (max 384 px wide), kept in the data so backups carry it. */

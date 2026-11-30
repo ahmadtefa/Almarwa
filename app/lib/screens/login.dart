@@ -1,3 +1,4 @@
+import '../shop_brand.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File, Platform;
@@ -181,7 +182,8 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 110, errorBuilder: (_, __, ___) => Text('المروه لايت', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium)),
+              ShopBrand(api: widget.api, logoHeight: 100, vertical: true, nameStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 22),
+                fallback: Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 110, errorBuilder: (_, __, ___) => Text('المروه لايت', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium))),
               const SizedBox(height: 24),
               if (!changing) ...[
                 TextField(key: const Key('user'), controller: u, decoration: const InputDecoration(labelText: 'اسم المستخدم')),

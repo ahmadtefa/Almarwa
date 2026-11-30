@@ -1,3 +1,4 @@
+import '../shop_brand.dart';
 import '../scroll_area.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -133,9 +134,14 @@ class _ShellState extends State<Shell> {
                 color: Brand.navyDeep,
                 padding: const EdgeInsets.all(14),
                 child: Row(children: [
-                  Image.asset('assets/branding/almarwa-emblem-dark.png', height: 34, errorBuilder: (_, __, ___) => const SizedBox(height: 34)),
-                  const SizedBox(width: 10),
-                  const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
+                  Expanded(child: ShopBrand(
+                    api: api, logoHeight: 34, nameStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
+                    fallback: Row(children: [
+                      Image.asset('assets/branding/almarwa-emblem-dark.png', height: 34, errorBuilder: (_, __, ___) => const SizedBox(height: 34)),
+                      const SizedBox(width: 10),
+                      const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
+                    ]),
+                  )),
                   InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
                     width: 40, height: 40,
                     decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),

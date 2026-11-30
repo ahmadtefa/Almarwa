@@ -1,3 +1,4 @@
+import '../shop_brand.dart';
 import '../scroll_area.dart';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -150,6 +151,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ],
       ]),
       const SizedBox(height: 8),
+      Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: AlignmentDirectional.centerStart, child: ShopBrand(api: widget.api, logoHeight: 36))),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: SegmentedButton<String>(
         showSelectedIcon: false,
         segments: [for (final x in _tabs) ButtonSegment(value: x.$1, label: Text(x.$2))],
