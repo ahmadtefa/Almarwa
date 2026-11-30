@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../cart.dart';
+import '../held_picker.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
@@ -329,14 +330,17 @@ class _CashierScreenState extends State<CashierScreen> {
 
   void _hold() {
     if (cart.isEmpty) return;
+    cart.heldAt = DateTime.now();
     setState(() { held.add(cart); cart = Cart(); });
     _saveHeld();
     _refocus();
   }
 
-  void _resume() {
+  Future<void> _resume() async {
     if (held.isEmpty || !cart.isEmpty) return;
-    setState(() => cart = held.removeLast());
+    final i = held.length == 1 ? 0 : await pickHeld(context, held);
+    if (i == null || !mounted || i >= held.length || !cart.isEmpty) return;
+    setState(() => cart = held.removeAt(i));
     _saveHeld();
     _refreshPrices(); // prices may have changed while it was held: the price at payment time wins
     _refocus();

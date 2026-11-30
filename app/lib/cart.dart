@@ -17,6 +17,8 @@ class CartLine {
 
 class Cart {
   final List<CartLine> lines = [];
+  /// When it was parked (shown in the held list).
+  DateTime heldAt = DateTime.now();
   final String _id = '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random.secure().nextInt(1 << 31).toRadixString(36)}';
 
   /// Idempotency key: the same cart content gives the same key, so a retry after a dropped
@@ -31,12 +33,15 @@ class Cart {
 
   Map<String, dynamic> toJson() => {
         'discount': discountPiasters,
+        'at': heldAt.millisecondsSinceEpoch,
         'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'uid': l.unitId, 'un': l.unitName, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters}],
       };
 
   static Cart fromJson(Map<String, dynamic> j) {
     final c = Cart();
     c.discountPiasters = (j['discount'] as num?)?.toInt() ?? 0;
+    final at = (j['at'] as num?)?.toInt();
+    if (at != null) c.heldAt = DateTime.fromMillisecondsSinceEpoch(at);
     for (final l in (j['lines'] as List? ?? [])) {
       c.lines.add(CartLine(itemId: l['id'], name: l['name'], unitId: l['uid'], unitName: l['un'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0));
     }
