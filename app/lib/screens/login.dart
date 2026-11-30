@@ -205,7 +205,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Text('السيرفر بيشتغل... أول مرة بعد التثبيت ممكن ياخد دقيقة أو اتنين. استنى، وهتدخل لوحدك.', textAlign: TextAlign.center),
               ])),
               const SizedBox(height: 20),
-              const Center(child: AlmarwaMark()),
+              const Center(child: AlmarwaMark(full: true, height: 110)),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
             ]),
           ),
