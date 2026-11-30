@@ -10,6 +10,9 @@ import { fail } from '../common/errors';
 const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'PartyEntry', 'Counter'] as const;
 const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', Counter: 'counter' };
 const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt'];
+/** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
+// machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
+const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid'];
 const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / before-restore copies
 
 @Injectable()
@@ -77,6 +80,7 @@ export class BackupService implements OnModuleInit {
     if (snap.version !== 1) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
       fail('فيه وردية مفتوحة، ومينفعش نرجّع نسخة احتياطية دلوقتي.', 'اقفل الوردية الأول من شاشة الوردية وبعدين جرّب الاسترجاع تاني.', 409);
+    const local = await this.db.setting.findMany({ where: { key: { in: KEEP_LOCAL } } });
     await this.create(); // safety copy of the current state before replacing it
     await this.db.$transaction(async tx => {
       await tx.$executeRawUnsafe(`TRUNCATE ${[...TABLES].reverse().map(t => `"${t}"`).join(',')} RESTART IDENTITY CASCADE`);
@@ -85,8 +89,10 @@ export class BackupService implements OnModuleInit {
           for (const k of DATE_FIELDS) if (r[k]) r[k] = new Date(r[k]);
           return r;
         });
-        if (rows.length) await (tx as any)[DELEGATE[t]].createMany({ data: rows });
+        const keep = t === 'Setting' ? rows.filter(r => !KEEP_LOCAL.includes(r.key)) : rows;
+        if (keep.length) await (tx as any)[DELEGATE[t]].createMany({ data: keep });
       }
+      if (local.length) await tx.setting.createMany({ data: local });
       for (const t of ['User', 'Category', 'Party', 'PartyEntry', 'Item', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'ExpenseCategory', 'Expense'])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
     }, { timeout: 120_000 });
