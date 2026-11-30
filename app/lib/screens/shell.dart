@@ -1,3 +1,4 @@
+import '../menu_prefs.dart';
 import '../shop_brand.dart';
 import '../scroll_area.dart';
 import 'dart:convert';
@@ -36,7 +37,13 @@ class _ShellState extends State<Shell> {
     super.initState();
     _lic(first: true);
     _loadPhoto();
+    menuPrefs.addListener(_menuChanged);
+    menuPrefs.load();
   }
+
+  void _menuChanged() { if (mounted) setState(() {}); }
+  @override
+  void dispose() { menuPrefs.removeListener(_menuChanged); super.dispose(); }
 
   Future<void> _lic({bool first = false}) async {
     try {
@@ -124,8 +131,23 @@ class _ShellState extends State<Shell> {
               trailing: TextButton(onPressed: () => setState(() => showAct = true), child: const Text('تفعيل')),
             ),
           ),
+        if (menuPrefs.top) TopMenuBar(
+          items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
+          leading: ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
+          trailing: [
+            InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
+              width: 40, height: 40,
+              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
+              child: ClipOval(child: api.photo != null
+                  ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
+                  : const Icon(Icons.person, color: Colors.white)),
+            ))),
+            if (pr != null) railBtn(pr.dark ? Icons.light_mode : Icons.dark_mode, pr.dark ? 'الوضع الفاتح' : 'الوضع الداكن', () => pr.setDark(!pr.dark), key: const Key('themeBtn')),
+            railBtn(Icons.logout, 'خروج (${api.name})', widget.onLogout, key: const Key('logout')),
+          ],
+        ),
         Expanded(child: Row(children: [
-          Container(
+          if (!menuPrefs.top && !menuPrefs.hidden) Container(
             key: const Key('sideRail'),
             width: 220,
             color: rail,
@@ -186,6 +208,7 @@ class _ShellState extends State<Shell> {
               )),
             ]),
           ),
+          if (!menuPrefs.top) const MenuHandle(),
           Expanded(child: MinSizeScroll(child: pages[i].$3)),
       ])),
       ]),

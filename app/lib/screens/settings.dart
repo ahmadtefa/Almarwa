@@ -1,3 +1,4 @@
+import '../menu_prefs.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -156,6 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (r != null && mounted) toast(context, 'اتحفظت إعدادات المرتجع.');
       }, child: const Text('حفظ إعدادات المرتجع'))),
       const Divider(height: 32),
+      ListenableBuilder(listenable: menuPrefs, builder: (_, __) => SwitchListTile(key: const Key('menuOnTop'), title: const Text('القائمة الرئيسية فوق'), subtitle: const Text('مقفول = القائمة على اليمين (وتقدر تخفيها وتظهرها بضغطة). بيتحفظ لكل جهاز.'), value: menuPrefs.top, onChanged: (v) => menuPrefs.setTop(v))),
       SwitchListTile(key: const Key('cashierSeesDrawer'), title: const Text('الكاشير يشوف ملخص الوردية ومبلغ الدرج'), subtitle: const Text('في شاشة «الوردية» بس (مش في شاشة البيع). لو قفلته الكاشير يعدّ الدرج من غير ما يعرف المفروض.'), value: seesDrawer, onChanged: (v) async {
         final r = await guard(context, () => widget.api.put('/settings', {'cashierSeesDrawer': v ? '1' : '0'}));
         if (r != null && mounted) setState(() => seesDrawer = v);
