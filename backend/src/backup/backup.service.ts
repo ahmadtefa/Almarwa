@@ -83,6 +83,13 @@ export class BackupService implements OnModuleInit {
     return { file: name, bytes: buf.length };
   }
 
+  /** One backup file as base64, so the app can save a copy wherever the user chooses. */
+  readFile(file: string) {
+    if (!/^almarwa-[\w-]+\.json\.gz$/.test(file) || !existsSync(join(this.dir(), file)))
+      fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
+    return { file, data: readFileSync(join(this.dir(), file)).toString('base64') };
+  }
+
   async restore(file: string) {
     if (!/^almarwa-[\w-]+\.json\.gz$/.test(file) || !existsSync(join(this.dir(), file)))
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);

@@ -20,6 +20,8 @@ describe('restore from a file chosen on disk', () => {
     await db.category.create({ data: { name: 'من ملف' } });
     const made = await bk.create();
     const gz = readFileSync(join(process.env.BACKUP_DIR!, made.file));
+    expect(Buffer.from(bk.readFile(made.file).data, 'base64').equals(gz)).toBe(true);
+    expect(() => bk.readFile('../x.json.gz')).toThrow();
     await db.category.deleteMany();
     const imp = bk.importFile(gz.toString('base64'));
     expect(imp.file).toMatch(/^almarwa-import-.*\.json\.gz$/);

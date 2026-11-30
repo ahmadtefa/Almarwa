@@ -1,5 +1,7 @@
 import '../menu_prefs.dart';
 import 'dart:convert';
+import 'dart:io' show File;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
@@ -111,6 +113,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok != true || !mounted) return;
     final r = await guard(context, () => widget.api.post('/backup/restore', {'file': file}));
     if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }
+  }
+
+  /// Makes the backup, then asks where to save a copy (the server keeps its own copy too).
+  Future<void> _backupNow() async {
+    final r = await guard(context, () => widget.api.post('/backup/now'));
+    if (r == null || !mounted) return;
+    _load();
+    final file = (r as Map)['file'] as String;
+    try {
+      final got = await widget.api.get('/backup/file/$file');
+      final bytes = base64Decode((got as Map)['data'] as String);
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'اختار مكان حفظ النسخة الاحتياطية', fileName: file, bytes: kIsWeb ? bytes : null);
+      if (path == null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية على الجهاز، ومحفظتش نسخة في مكان تاني.'); return; }
+      if (!kIsWeb) await File(path).writeAsBytes(bytes);
+      if (mounted) toast(context, 'اتعملت نسخة احتياطية واتحفظت في المكان اللي اخترته.');
+    } catch (_) {
+      if (mounted) toast(context, 'اتعملت نسخة احتياطية على الجهاز، لكن مقدرناش نحفظ نسخة في المكان اللي اخترته. جرّب مكان تاني.', error: true);
+    }
   }
 
   /// Choose a backup file from the disk (a copy made by «نسخة احتياطية الآن», or the demo file), then restore it.
@@ -225,10 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Text('بيتعمل نسخة تلقائي مرة كل يوم، وبنحتفظ بآخر 7 نسخ تلقائية وآخر 7 نسخ يدوية.'),
       if (backupInfo != null) SelectableText('مكان النسخ على الجهاز: ${backupInfo!['folder']}  (انسخ الفولدر ده على فلاشة من وقت لتاني)'),
       if (backupInfo?['lastError'] != null) Text('آخر نسخة تلقائية فشلت: ${backupInfo!['lastError']}. اتأكد من مساحة القرص وجرّب «نسخة احتياطية الآن».', style: const TextStyle(color: Colors.red)),
-      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('backupNow'), icon: const Icon(Icons.save_alt), onPressed: () async {
-        final r = await guard(context, () => widget.api.post('/backup/now'));
-        if (r != null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية.'); _load(); }
-      }, label: const Text('نسخة احتياطية الآن'))),
+      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('backupNow'), icon: const Icon(Icons.save_alt), onPressed: _backupNow, label: const Text('نسخة احتياطية الآن'))),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('restoreFromFile'), icon: const Icon(Icons.folder_open), onPressed: _pickBackup, label: const Text('استرجاع من ملف...'))),
       for (final b in backups)
         ListTile(
