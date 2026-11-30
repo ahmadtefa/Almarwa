@@ -143,7 +143,7 @@ class _ShellState extends State<Shell> {
                     ]),
                   )),
                   InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
-                    width: 40, height: 40,
+                    width: 52, height: 52,
                     decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
                     child: ClipOval(child: api.photo != null
                         ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
