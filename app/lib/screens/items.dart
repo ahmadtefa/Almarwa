@@ -244,6 +244,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
       content: SizedBox(width: 560, height: 480, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('الرصيد الحالي: ${fmtQty(w, c['item']['stock'])}${c['item']['shelf'] != null ? '  -  ${c['item']['shelf']}' : ''}  -  الفترة: ${c['from']} إلى ${c['to']}', key: const Key('cardHead')),
         Text('اتباع: ${fmtQty(w, c['totals']['soldQty'])} بـ ${fmtMoney(c['totals']['salesPiasters'])}  -  اتشرى: ${fmtQty(w, c['totals']['purchasedQty'])}'),
+        if (widget.api.can('cost') && c['item']['costPiasters'] != null)
+          Text('متوسط التكلفة: ${fmtMoney(c['item']['costPiasters'])}${w ? ' للكيلو' : ''}', key: const Key('cardAvgCost')),
         if (widget.api.can('cost')) Text('الربح في الفترة: ${fmtMoney(c['totals']['profitPiasters'])}'),
         const Divider(),
         Expanded(child: ListView(children: [

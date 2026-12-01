@@ -70,12 +70,12 @@ class _StockScreenState extends State<StockScreen> {
             TextButton.icon(key: const Key('takePickAll'), onPressed: () => setD(() { for (final i in visible) { chosen.add(i['id'] as int); counted.putIfAbsent(i['id'] as int, () => TextEditingController()); } }),
               icon: const Icon(Icons.playlist_add), label: Text(shelf == null ? 'ضيف كل الأصناف' : 'ضيف أصناف «$shelf»')),
           ] else ...[
-            Text('اتحفظ الجرد. المختلف: ${result!['summary']['changed']} من ${result!['summary']['counted']}  -  زيادة: ${result!['summary']['plus']}  -  ناقص: ${result!['summary']['minus']}',
+            Text('اتحفظ الجرد. المختلف: ${result!['summary']['changed']} من ${result!['summary']['counted']}  -  زيادة: ${result!['summary']['plus']}  -  ناقص: ${result!['summary']['minus']}${result!['summary']['valuePiasters'] != null ? '  -  قيمة الفرق: ${fmtMoney(result!['summary']['valuePiasters'] as int)}' : ''}',
               key: const Key('takeSummary'), style: const TextStyle(fontWeight: FontWeight.bold)),
             const Divider(),
             Expanded(child: ListView(children: [
               for (final r in (result!['rows'] as List).where((x) => x['diff'] != 0))
-                ListTile(dense: true, title: Text(r['name']), trailing: Text('${r['before']} → ${r['after']} (${(r['diff'] as int) > 0 ? '+' : ''}${r['diff']})',
+                ListTile(dense: true, title: Text(r['name']), trailing: Text('${r['before']} → ${r['after']} (${(r['diff'] as int) > 0 ? '+' : ''}${r['diff']})${r['valuePiasters'] != null ? '  -  ${fmtMoney(r['valuePiasters'] as int)}' : ''}',
                   style: TextStyle(color: (r['diff'] as int) < 0 ? Colors.red : Colors.green, fontWeight: FontWeight.bold))),
             ])),
           ],

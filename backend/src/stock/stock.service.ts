@@ -50,7 +50,7 @@ export class StockService {
   }
 
   /** Finish a stocktake in one go: every counted item is set, the answer is the per-item differences and their totals. */
-  async countMany(userId: number, counts: { itemId: number; counted: number }[], note?: string) {
+  async countMany(userId: number, counts: { itemId: number; counted: number }[], note?: string, withValue = false) {
     if (!Array.isArray(counts) || !counts.length) fail('قائمة الجرد فاضية.', 'عدّ صنف واحد على الأقل.');
     if (counts.length > 2000) fail('عدد الأصناف كبير.', 'اقسم الجرد على مرتين.');
     const seen = new Set<number>();
@@ -60,15 +60,18 @@ export class StockService {
         if (seen.has(c.itemId)) fail('صنف مكرر في الجرد.', 'كل صنف يتعد مرة واحدة.');
         seen.add(c.itemId);
         if (!Number.isInteger(c.counted) || c.counted < 0) fail('الكمية المعدودة غير صحيحة.', 'اكتب عدد صفر أو أكبر.');
-        const found = await tx.$queryRaw<{ stock: number; name: string }[]>`SELECT stock, name FROM "Item" WHERE id = ${c.itemId} FOR UPDATE`;
+        const found = await tx.$queryRaw<{ stock: number; name: string; costPiasters: number; unitType: string }[]>`SELECT stock, name, "costPiasters", "unitType" FROM "Item" WHERE id = ${c.itemId} FOR UPDATE`;
         if (!found.length) fail('صنف في الجرد مش موجود.', 'حدّث القايمة وجرّب تاني.', 404);
         const before = found[0].stock, diff = c.counted - before;
         if (diff !== 0) await this.move(tx, c.itemId, 'ADJUST', diff, userId, note ?? 'جرد');
-        rows.push({ itemId: c.itemId, name: found[0].name, before, after: c.counted, diff });
+        // the value of the difference at the shelf's average cost; only for someone who may see cost
+        const valuePiasters = withValue ? Math.round((diff * found[0].costPiasters) / (found[0].unitType === 'WEIGHT' ? 1000 : 1)) : undefined;
+        rows.push({ itemId: c.itemId, name: found[0].name, before, after: c.counted, diff, ...(withValue ? { valuePiasters } : {}) });
       }
       const changed = rows.filter(r => r.diff !== 0);
       return { rows, summary: { counted: rows.length, changed: changed.length,
-        plus: changed.filter(r => r.diff > 0).reduce((a, r) => a + r.diff, 0), minus: changed.filter(r => r.diff < 0).reduce((a, r) => a - r.diff, 0) } };
+        plus: changed.filter(r => r.diff > 0).reduce((a, r) => a + r.diff, 0), minus: changed.filter(r => r.diff < 0).reduce((a, r) => a - r.diff, 0),
+        ...(withValue ? { valuePiasters: rows.reduce((a, r: any) => a + (r.valuePiasters ?? 0), 0) } : {}) } };
     });
   }
   /** Stocktake: set counted quantity, records the difference. */

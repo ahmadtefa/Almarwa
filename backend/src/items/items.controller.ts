@@ -102,7 +102,7 @@ export class ItemsController {
     return { ok: true };
   }
   /** Item card: every movement in the period with a running balance, plus sales/purchase totals. */
-  @Need('stock_manage') @Get(':id/card') async card(@Param('id', ParseIntPipe) id: number, @Query('from') from?: string, @Query('to') to?: string) {
+  @Need('stock_manage') @Get(':id/card') async card(@Param('id', ParseIntPipe) id: number, @Query('from') from?: string, @Query('to') to?: string, @Req() r?: any) {
     const it = await this.db.item.findUnique({ where: { id }, include: { category: { select: { name: true } } } });
     if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
     const ok = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -120,7 +120,11 @@ export class ItemsController {
     const salesPiasters = sales.reduce((a, l) => a + (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters, 0);
     const costPiasters = sales.reduce((a, l) => a + (w ? Math.round((l.unitCostPiasters * l.qty) / 1000) : l.unitCostPiasters * l.qty), 0);
     const purchased = await this.db.purchaseLine.findMany({ where: { itemId: id, purchase: { at: { gte: start, lt: end }, status: { not: 'VOID' } } } });
-    return { item: { id: it.id, name: it.name, barcode: it.barcode, shelf: it.shelf, unit: it.unit, unitType: it.unitType, stock: it.stock, category: it.category?.name ?? null },
+    // the shelf's average cost is sent only to someone who may see cost; the screen hides it,
+    // but a user without the permission must not receive it in the answer at all
+    const seesCost = Array.isArray(r?.user?.perms) && r.user.perms.includes('cost');
+    return { item: { id: it.id, name: it.name, barcode: it.barcode, shelf: it.shelf, unit: it.unit, unitType: it.unitType, stock: it.stock,
+        ...(seesCost ? { costPiasters: it.costPiasters } : {}), category: it.category?.name ?? null },
       from: start.toISOString().slice(0, 10), to: new Date(end.getTime() - 86400000).toISOString().slice(0, 10), moves: rows,
       // every sale of this item in the period, with who sold it (empty when the row has no seller, e.g. very old data)
       salesLines: sales.map(l => ({ saleNumber: l.sale.number, at: l.sale.at, qty: l.qty * l.unitFactor,

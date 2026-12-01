@@ -4,6 +4,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
+import { PERM_LABEL, TICKABLE } from '../src/auth/permissions';
 
 describe('purchases, void, item card, stocktake, arabic auth', () => {
   let app: INestApplication, db: PrismaService, tok = '';
@@ -132,6 +133,37 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     expect(r.body.salesLines.length).toBe(1);
     expect(r.body.salesLines[0].saleNumber).toBe(2);
     expect(r.body.salesLines[0].seller).toBe('صاحب المحل');
+    expect(typeof r.body.item.costPiasters).toBe('number'); // the owner may see cost
+  });
+
+  it('cost is not sent to a user without the cost permission, in the card or in the stocktake answer', async () => {
+    // a user with stock_manage ticked and cost left off: the screen hides cost, and so must the server
+    const c = await request(h()).post('/users').set(auth())
+      .send({ username: 'امين المخزن', password: 'كلمةسر123', fullName: 'أمين', role: 'CASHIER', perms: ['stock_manage'] });
+    expect(c.status).toBe(201);
+    await db.user.update({ where: { username: 'امين المخزن' }, data: { mustChangePassword: false } });
+    const l = await request(h()).post('/auth/login').send({ username: 'امين المخزن', password: 'كلمةسر123' });
+    const storeAuth = { Authorization: `Bearer ${l.body.token}` };
+    const tea = (await db.item.findFirst({ where: { name: 'شاي' } }))!;
+    const card = await request(h()).get(`/items/${tea.id}/card`).set(storeAuth);
+    expect(card.status).toBe(200);
+    expect(card.body.item.costPiasters).toBeUndefined();
+    expect(card.body.totals.profitPiasters).toBeUndefined();
+    // counted at the shelf's own quantity, so the stocktake changes nothing for the tests after it
+    const count = await request(h()).post('/stock/count-many').set(storeAuth).send({ counts: [{ itemId: tea.id, counted: tea.stock }] });
+    expect(count.status).toBe(201);
+    expect(count.body.summary.valuePiasters).toBeUndefined();
+    expect(count.body.rows[0].valuePiasters).toBeUndefined();
+    expect(count.body.rows[0].diff).toBe(0);
+
+    // the refusal names the permission the user is missing, and that permission exists in the catalogue
+    const cashier = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
+    const refused = await request(h()).post('/stock/receive').set({ Authorization: `Bearer ${cashier.body.token}` }).send({ itemId: tea.id, qty: 1 });
+    expect(refused.status).toBe(403);
+    expect(refused.body.message).toContain(PERM_LABEL.stock_manage);
+    expect(refused.body.message).toContain('مالكش صلاحية');
+    expect(refused.body.message).not.toMatch(/undefined/);
+    for (const p of TICKABLE) expect(PERM_LABEL[p] ?? '').not.toBe('');
   });
 
   it('stocktake count-many: per-item differences and summary', async () => {
@@ -139,7 +171,8 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     const sugar = (await db.item.findFirst({ where: { name: 'سكر' } }))!;
     const r = await request(h()).post('/stock/count-many').set(auth()).send({ counts: [{ itemId: tea.id, counted: 14 }, { itemId: sugar.id, counted: 21 }] });
     expect(r.status).toBe(201);
-    expect(r.body.summary).toEqual({ counted: 2, changed: 2, plus: 1, minus: 1 });
+    expect(r.body.summary).toMatchObject({ counted: 2, changed: 2, plus: 1, minus: 1 });
+    expect(typeof r.body.summary.valuePiasters).toBe('number'); // the value of the differences, for whoever may see cost
     expect((await db.item.findUnique({ where: { id: tea.id } }))!.stock).toBe(14);
   });
 
