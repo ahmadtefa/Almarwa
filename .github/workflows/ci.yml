@@ -104,6 +104,13 @@ jobs:
           New-Item -ItemType Directory -Force "$s/backend" | Out-Null
           Copy-Item (Get-Command node).Source "$s/almarwa-node.exe"
           Copy-Item installer/server/* $s
+          # VC++ runtime bundled with the app: a clean Windows without the redistributable must still start node and PostgreSQL
+          $crt = @('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')
+          foreach ($d in $crt) {
+            if (-not (Test-Path "$env:SystemRoot\System32\$d")) { throw "VC runtime $d missing on the build machine" }
+            Copy-Item "$env:SystemRoot\System32\$d" "$s/$d"
+            Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | ForEach-Object { Copy-Item "$env:SystemRoot\System32\$d" (Join-Path $_.DirectoryName $d) -Force }
+          }
           # web app served by the server on the same port (http://SERVER-IP:3100 in any browser)
           Push-Location app
           flutter build web --release --no-web-resources-cdn
@@ -120,10 +127,18 @@ jobs:
         shell: pwsh
         run: |
           $s = "installer/stage/server"
-          $need = @("almarwa-node.exe","start-server.cmd","start-server.vbs","backend/dist/main.js","web/index.html","backend/prisma/schema.prisma","backend/package.json","backend/node_modules/.prisma/client","backend/node_modules/@embedded-postgres/windows-x64")
+          $need = @("almarwa-node.exe","start-server.cmd","start-server.vbs","backend/dist/main.js","web/index.html","backend/prisma/schema.prisma","backend/package.json","backend/node_modules/.prisma/client","backend/node_modules/@embedded-postgres/windows-x64",
+                    "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll")
           foreach ($n in $need) { if (-not (Test-Path "$s/$n")) { throw "missing in Setup server bundle: $n" } else { Write-Host "ok  $n" } }
           if (Test-Path "$s/backend/public-key.pem") { Write-Host "ok  public-key.pem (activation enabled)" } else { Write-Warning "public-key.pem missing: trial only" }
-          Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 FullName
+          $pg = Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 FullName
+          Write-Host "postgres: $pg"
+          foreach ($d in @('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')) {
+            if (-not (Test-Path (Join-Path (Split-Path $pg) $d))) { throw "VC runtime $d not bundled beside postgres.exe" }
+          }
+          # the bundled PostgreSQL must start from the stage alone
+          & $pg --version
+          if ($LASTEXITCODE -ne 0) { throw "bundled postgres.exe does not start" }
           "{0:N0} MB staged" -f ((Get-ChildItem $s -Recurse | Measure-Object Length -Sum).Sum / 1MB)
       - name: Smoke-test the staged server (as a normal local user, like a real PC)
         shell: pwsh
