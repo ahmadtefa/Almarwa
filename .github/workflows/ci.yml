@@ -133,7 +133,7 @@ jobs:
                     "vcruntime140.dll","vcruntime140_1.dll","msvcp140.dll")
           foreach ($n in $need) { if (-not (Test-Path "$s/$n")) { throw "missing in Setup server bundle: $n" } else { Write-Host "ok  $n" } }
           if (Test-Path "$s/backend/public-key.pem") { Write-Host "ok  public-key.pem (activation enabled)" } else { Write-Warning "public-key.pem missing: trial only" }
-          $pg = Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 FullName
+          $pg = Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | Select-Object -First 1 -ExpandProperty FullName
           Write-Host "postgres: $pg"
           foreach ($d in @('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')) {
             if (-not (Test-Path (Join-Path (Split-Path $pg) $d))) { throw "VC runtime $d not bundled beside postgres.exe" }
