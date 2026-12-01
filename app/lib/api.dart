@@ -64,6 +64,11 @@ class Api {
     return found.whereType<String>().firstOrNull;
   }
 
+  /// True when something answers /ping at [base] (used to notice a saved server address that went stale).
+  Future<bool> reachable(String base) async {
+    try { final r = await _c.get(Uri.parse('$base/ping')).timeout(const Duration(seconds: 3)); return r.statusCode < 500; } catch (_) { return false; }
+  }
+
   Future<dynamic> get(String p) => _send('GET', p);
   Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
   Future<dynamic> put(String p, Object b) => _send('PUT', p, b);

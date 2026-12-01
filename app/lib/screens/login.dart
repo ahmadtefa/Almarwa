@@ -1,3 +1,4 @@
+import '../lan_discovery.dart';
 import '../brand_mark.dart';
 import '../shop_brand.dart';
 import 'dart:async';
@@ -77,6 +78,23 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  bool searching = false, _lanTried = false;
+  String? lanNote;
+
+  /// Looks for the server on the shop network and fills + saves its address. Returns it, or null.
+  Future<String?> _discover() async {
+    if (mounted) setState(() { searching = true; lanNote = null; });
+    final found = await findLanServer();
+    if (!mounted) return found;
+    setState(() {
+      searching = false;
+      if (found != null) { url.text = found; lanNote = 'لقينا السيرفر على $found واتحفظ العنوان.'; }
+      else { lanNote = 'مش لاقي السيرفر في الشبكة. اتأكد إن جهاز السيرفر شغّال والبرنامج مفتوح عليه، وإن الجهازين على نفس الشبكة (واي فاي أو كابل)، وإن الفايروول مسمح بالبورت 3100. بعدها اضغط الترس فوق واكتب عنوان جهاز السيرفر بإيدك مثل http://192.168.1.10:3100.'; }
+    });
+    if (found != null) { try { (await SharedPreferences.getInstance()).setString('serverUrl', found); } catch (_) {} }
+    return found;
+  }
+
   Future<void> _server() async {
     final t = TextEditingController(text: url.text);
     String? msg;
@@ -90,6 +108,11 @@ class _LoginScreenState extends State<LoginScreen> {
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+        OutlinedButton(key: const Key('findServer'), onPressed: () async {
+          set(() => msg = 'بندوّر على السيرفر في الشبكة...');
+          final f = await findLanServer();
+          set(() { if (f != null) { t.text = f; msg = 'لقينا السيرفر: $f. اضغط حفظ.'; } else { msg = 'مش لاقي السيرفر في الشبكة. اتأكد إنه شغّال وعلى نفس الشبكة، أو اكتب عنوانه بإيدك.'; } });
+        }, child: const Text('دوّر على السيرفر')),
         OutlinedButton(key: const Key('testServer'), onPressed: () async {
           final probe = Api(t.text.trim());
           try { await probe.get('/ping'); set(() => msg = 'الاتصال شغال.'); } on ApiError catch (e) { set(() => msg = e.message); }
@@ -119,14 +142,19 @@ class _LoginScreenState extends State<LoginScreen> {
     SharedPreferences.getInstance().then((p) async {
       if (kIsWeb) return; // in a browser the server is the page's own address
       final saved = p.getString('serverUrl');
-      if (saved != null && mounted) { setState(() => url.text = saved); return; }
+      if (saved != null && mounted) {
+        setState(() => url.text = saved);
+        // a saved shop-server address that no longer answers (new IP, server moved): look for the server by itself
+        final isLocal = saved.contains('localhost') || saved.contains('127.0.0.1');
+        if (!isLocal) {
+          if (!await widget.api.reachable(saved) && mounted) await _discover();
+        }
+        return;
+      }
       // first run on the server PC: the server may be on 3101.. if 3100 was busy
       final found = await widget.api.findLocalServer();
       if (found != null && mounted) { setState(() => url.text = found); return; }
-      // not on the server PC: look for the server on the same network
-      final lan = await localLanAddresses();
-      final onLan = lan.isEmpty ? null : await findServerOnLan(lan);
-      if (onLan != null && mounted) setState(() => url.text = onLan);
+      if (mounted) await _discover(); // a cashier PC: look for the server on the shop network
     }).catchError((_) {});
   }
 
@@ -146,6 +174,13 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     } on ApiError catch (e) {
       final local = url.text.contains('localhost') || url.text.contains('127.0.0.1');
+      // cannot reach a shop-server address: look for the server on the network once, and retry if it was found elsewhere
+      if (e.status == 0 && !local && !_lanTried && mounted) {
+        _lanTried = true;
+        final before = url.text.trim();
+        final f = await _discover();
+        if (f != null && f != before && mounted) { _login(); return; }
+      }
       // first start after install takes a minute or two: wait and retry by itself instead of showing an error
       if (e.status == 0 && local && _tries < 36 && mounted) {
         _tries++;
@@ -204,6 +239,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
               ],
+              if (searching) const Padding(padding: EdgeInsets.only(top: 12), child: Column(children: [LinearProgressIndicator(key: Key('searching')), SizedBox(height: 8), Text('بندوّر على السيرفر في الشبكة...', textAlign: TextAlign.center)])),
+              if (lanNote != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(lanNote!, key: const Key('lanNote'), textAlign: TextAlign.center)),
               if (starting && error == null) const Padding(padding: EdgeInsets.only(top: 12), child: Column(children: [
                 LinearProgressIndicator(key: Key('starting')),
                 SizedBox(height: 8),
