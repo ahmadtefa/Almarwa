@@ -86,3 +86,27 @@ class LabeledField extends StatelessWidget {
     );
   }
 }
+
+/// A settings section as a card with an icon and a title, like the network card in the KAYAN Settings screen.
+class SettingsCard extends StatelessWidget {
+  const SettingsCard(this.icon, this.title, this.children, {super.key});
+  final IconData icon;
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [Icon(icon, color: th.colorScheme.primary), const SizedBox(width: 8), Expanded(child: Text(title, style: th.textTheme.titleMedium))]),
+          const SizedBox(height: 4),
+          ...children,
+        ]),
+      ),
+    );
+  }
+}
