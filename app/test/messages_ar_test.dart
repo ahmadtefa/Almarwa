@@ -19,29 +19,6 @@ void main() {
     return real.first.length >= 5;
   }
 
-  /// Every quoted string in the file, with escapes kept (a tiny scanner: no fragile regex).
-  List<String> stringLiterals(String src) {
-    final out = <String>[];
-    var i = 0;
-    while (i < src.length) {
-      final ch = src[i];
-      if (ch == "'" || ch == '"') {
-        final buf = StringBuffer();
-        i++;
-        while (i < src.length && src[i] != ch) {
-          if (src[i] == '\\' && i + 1 < src.length) { i++; }
-          buf.write(src[i]);
-          i++;
-        }
-        out.add(buf.toString());
-        i++;
-      } else {
-        i++;
-      }
-    }
-    return out;
-  }
-
   /// Only strings in a place the user reads them: Text(...), label/hint/tooltip/title/subtitle
   /// arguments and toast(...). Keys, JSON fields and enum values are not user text.
   final shownAt = RegExp(r"(?:Text|SelectableText)\(\s*(?:const\s+)?|(?:label|labelText|hintText|hint|tooltip|title|subtitle|message|reason):\s*(?:const\s+)?|toast\([^,]+,\s*(?:const\s+)?");
