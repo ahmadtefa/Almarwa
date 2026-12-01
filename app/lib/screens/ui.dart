@@ -61,3 +61,28 @@ Future<int?> askWeight(BuildContext c, String title) {
     }),
   );
 }
+
+
+/// A form field with its label written above it, in plain sight, and room around it.
+/// Use it on screens with many fields in a column (Settings), where a label sitting on the
+/// border is easy to misread.
+class LabeledField extends StatelessWidget {
+  const LabeledField(this.label, this.child, {super.key, this.hint});
+  final String label;
+  final String? hint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+        if (hint != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(hint!, style: t.bodySmall)),
+        const SizedBox(height: 6),
+        child,
+      ]),
+    );
+  }
+}

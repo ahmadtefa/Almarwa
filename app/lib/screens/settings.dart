@@ -51,6 +51,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? logo;
   PrintPrefs pp = PrintPrefs();
   List<Printer> printers = [];
+  bool loadingPrinters = false;
+  Uint8List? logoBytes;
   String? serverMsg;
 
   @override
@@ -63,18 +65,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final bi = await guard(context, () => widget.api.get('/backup/status'));
     final lg = await guard(context, () => widget.api.get('/settings/logo'));
     final ppl = await PrintPrefs.load();
-    List<Printer> pl = [];
-    try { pl = await Printing.listPrinters(); } catch (_) {}
     String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (_) {}
     if (!mounted) return;
     server.text = su ?? widget.api.baseUrl;
-    logo = lg?['data'] as String?; pp = ppl; printers = pl;
+    logo = lg?['data'] as String?; logoBytes = decodeLogo(logo); pp = ppl;
     setState(() {
       if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
     });
+  }
+
+  /// Asking Windows for the printer list can stall the whole window for many seconds when a
+  /// network or offline printer is installed, so it is done only when the owner asks for it,
+  /// never while this screen opens (opening another menu right after used to look frozen).
+  Future<void> _refreshPrinters() async {
+    setState(() => loadingPrinters = true);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    List<Printer> pl = [];
+    try { pl = await Printing.listPrinters(); } catch (_) {}
+    if (!mounted) return;
+    setState(() { printers = pl; loadingPrinters = false; });
   }
 
   Future<void> _pickLogo() async {
@@ -149,11 +161,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text('بيانات المحل', style: Theme.of(context).textTheme.titleMedium),
-      TextField(key: const Key('shopName'), controller: shop, decoration: const InputDecoration(labelText: 'اسم المحل (يظهر على الإيصال)')),
-      TextField(controller: addr, decoration: const InputDecoration(labelText: 'العنوان (يظهر على الإيصال)')),
-      TextField(controller: phone, decoration: const InputDecoration(labelText: 'التليفون (يظهر على الإيصال)')),
-      TextField(controller: footer, decoration: const InputDecoration(labelText: 'سطر آخر الإيصال')),
-      TextField(controller: disc, decoration: const InputDecoration(labelText: 'أقصى خصم للكاشير %')),
+      LabeledField('اسم المحل (يظهر على الإيصال)', TextField(key: const Key('shopName'), controller: shop, decoration: const InputDecoration())),
+      LabeledField('العنوان (يظهر على الإيصال)', TextField(controller: addr, decoration: const InputDecoration())),
+      LabeledField('التليفون (يظهر على الإيصال)', TextField(controller: phone, decoration: const InputDecoration())),
+      LabeledField('سطر آخر الإيصال', TextField(controller: footer, decoration: const InputDecoration())),
+      LabeledField('أقصى خصم للكاشير %', TextField(controller: disc, decoration: const InputDecoration())),
       const SizedBox(height: 8),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton(key: const Key('saveSettings'), onPressed: () async {
         final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text}));
@@ -162,14 +174,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 32),
       Text('لوجو المحل (على الإيصال والتقارير)', style: Theme.of(context).textTheme.titleMedium),
       Row(children: [
-        if (logo != null) Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Image.memory(base64Decode(logo!), height: 64, key: const Key('logoPreview'))),
+        if (logo != null) Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Image.memory(logoBytes ?? base64Decode(logo!), height: 64, gaplessPlayback: true, key: const Key('logoPreview'))),
         OutlinedButton.icon(key: const Key('pickLogo'), onPressed: _pickLogo, icon: const Icon(Icons.image), label: Text(logo == null ? 'اختار صورة اللوجو' : 'غيّر اللوجو')),
         if (logo != null) TextButton(key: const Key('removeLogo'), onPressed: () async { final r = await guard(context, () => widget.api.delete('/settings/logo')); if (r != null) _load(); }, child: const Text('شيل اللوجو')),
       ]),
       const Divider(height: 32),
       Text('المرتجعات', style: Theme.of(context).textTheme.titleMedium),
-      TextField(key: const Key('retMax'), controller: retMax, decoration: const InputDecoration(labelText: 'أقصى مبلغ مرتجع يعمله الكاشير لوحده (فوقه محتاج موافقة مدير)')),
-      TextField(key: const Key('retHours'), controller: retHours, decoration: const InputDecoration(labelText: 'مهلة المرتجع بالساعات (بعدها محتاج موافقة مدير)')),
+      LabeledField('أقصى مبلغ مرتجع يعمله الكاشير لوحده (فوقه محتاج موافقة مدير)', TextField(key: const Key('retMax'), controller: retMax, decoration: const InputDecoration())),
+      LabeledField('مهلة المرتجع بالساعات (بعدها محتاج موافقة مدير)', TextField(key: const Key('retHours'), controller: retHours, decoration: const InputDecoration())),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(key: const Key('saveReturns'), onPressed: () async {
         final m = parseMoney(retMax.text);
         if (m == null) { toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط.', error: true); return; }
@@ -184,13 +196,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }),
       Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
       SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. لو اخترت طابعة بتطبع من غير نافذة، ولو مفيش طابعة (أو من المتصفح) بتظهر نافذة الطباعة. أطفيه لو مش عايز طباعة تلقائي.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
-      DropdownButtonFormField<String?>(
-        key: const Key('printerPick'),
-        initialValue: printers.any((p) => p.url == pp.printerUrl) ? pp.printerUrl : null,
-        decoration: const InputDecoration(labelText: 'الطابعة'),
-        items: [const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')), for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name))],
-        onChanged: (v) async { setState(() { pp.printerUrl = v; pp.printerName = printers.where((p) => p.url == v).firstOrNull?.name; }); await pp.save(); },
-      ),
+      LabeledField('الطابعة', hint: 'القائمة مش بتتحمل لوحدها عشان البرنامج ما يتعطلش. اضغط «اعرض الطابعات» لما تحتاج تغيّر الطابعة.',
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: DropdownButtonFormField<String?>(
+            key: const Key('printerPick'),
+            isExpanded: true,
+            initialValue: pp.printerUrl,
+            decoration: const InputDecoration(),
+            items: [
+              const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')),
+              if (pp.printerUrl != null && !printers.any((p) => p.url == pp.printerUrl)) DropdownMenuItem(value: pp.printerUrl, child: Text(pp.printerName ?? pp.printerUrl!)),
+              for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name)),
+            ],
+            onChanged: (v) async { setState(() { pp.printerUrl = v; pp.printerName = printers.where((p) => p.url == v).firstOrNull?.name ?? pp.printerName; if (v == null) pp.printerName = null; }); await pp.save(); },
+          )),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(key: const Key('listPrinters'), onPressed: loadingPrinters ? null : _refreshPrinters, icon: loadingPrinters ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.print_outlined), label: Text(loadingPrinters ? 'بندوّر...' : 'اعرض الطابعات')),
+        ])),
       const SizedBox(height: 8),
       Row(children: [
         const Text('عرض الورق:'),
@@ -205,7 +227,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي'))),
       const Divider(height: 32),
       Text('الاتصال بالسيرفر', style: Theme.of(context).textTheme.titleMedium),
-      TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'عنوان السيرفر', helperText: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.')),
+      LabeledField('عنوان السيرفر', hint: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.', TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration())),
       Row(children: [
         OutlinedButton(key: const Key('testServer'), onPressed: () async { try { await Api(server.text.trim()).get('/ping'); setState(() => serverMsg = 'الاتصال شغال.'); } on ApiError catch (e) { setState(() => serverMsg = e.message); } }, child: const Text('جرّب الاتصال')),
         const SizedBox(width: 8),
@@ -235,7 +257,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Text(_licText(), key: const Key('licText')),
       SelectableText('كود الجهاز: ${lic?['machineId'] ?? ''}'),
       const Text('لطلب التفعيل أو التجديد: اضغط «تفعيل» أعلى الشاشة (أثناء التجربة) وهتلاقي كود الطلب.'),
-      TextField(controller: code, decoration: const InputDecoration(labelText: 'كود التفعيل من المورّد (ALM1...)')),
+      LabeledField('كود التفعيل من المورّد (ALM1...)', TextField(controller: code, decoration: const InputDecoration())),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(onPressed: () async {
         final r = await guard(context, () => widget.api.post('/license/activate', {'code': code.text}));
         if (r != null) { code.clear(); if (mounted) toast(context, 'تم التفعيل.'); _load(); }
