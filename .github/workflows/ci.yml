@@ -109,9 +109,6 @@ jobs:
           foreach ($d in $crt) {
             if (-not (Test-Path "$env:SystemRoot\System32\$d")) { throw "VC runtime $d missing on the build machine" }
             Copy-Item "$env:SystemRoot\System32\$d" "$s/$d"
-            # The server bundle is assembled later in this step, so the PostgreSQL tree may not be here yet.
-            # The verification step below fails the build if a DLL is missing beside a staged postgres.exe.
-            Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item "$env:SystemRoot\System32\$d" (Join-Path $_.DirectoryName $d) -Force }
           }
           # web app served by the server on the same port (http://SERVER-IP:3100 in any browser)
           Push-Location app
@@ -120,6 +117,10 @@ jobs:
           New-Item -ItemType Directory -Force "$s/web" | Out-Null
           Copy-Item -Recurse app/build/web/* "$s/web"
           Copy-Item -Recurse backend/dist, backend/prisma, backend/node_modules, backend/package.json "$s/backend"
+          # every staged postgres.exe needs the VC runtime beside it, and the tree only exists after node_modules is copied
+          Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | ForEach-Object {
+            foreach ($d in $crt) { Copy-Item "$s/$d" (Join-Path $_.DirectoryName $d) -Force }
+          }
           # the vendor's PUBLIC key (Ed25519 SPKI PEM) is installed as public-key.pem; the product has no secret
           if (Test-Path distribution/public-key.pem) {
             if ((Get-Content distribution/public-key.pem -Raw) -match 'PRIVATE KEY') { throw "distribution/public-key.pem holds a PRIVATE key: remove it from the repo and rotate the key" }
