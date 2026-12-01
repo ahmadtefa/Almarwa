@@ -193,8 +193,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 920), child: ListView(padding: const EdgeInsets.all(16), children: [
-      SettingsCard(Icons.store, 'بيانات المحل', [
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text('بيانات المحل', style: Theme.of(context).textTheme.titleMedium),
       LabeledField('اسم المحل (يظهر على الإيصال)', TextField(key: const Key('shopName'), controller: shop, decoration: const InputDecoration())),
       LabeledField('العنوان (يظهر على الإيصال)', TextField(controller: addr, decoration: const InputDecoration())),
       LabeledField('التليفون (يظهر على الإيصال)', TextField(controller: phone, decoration: const InputDecoration())),
@@ -205,15 +205,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text}));
         if (r != null && mounted) toast(context, 'اتحفظت الإعدادات.');
       }, child: const Text('حفظ'))),
-      ]),
-      SettingsCard(Icons.image_outlined, 'لوجو المحل (على الإيصال والتقارير)', [
+      const Divider(height: 32),
+      Text('لوجو المحل (على الإيصال والتقارير)', style: Theme.of(context).textTheme.titleMedium),
       Row(children: [
         if (logo != null) Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Image.memory(logoBytes ?? base64Decode(logo!), height: 64, gaplessPlayback: true, key: const Key('logoPreview'))),
         OutlinedButton.icon(key: const Key('pickLogo'), onPressed: _pickLogo, icon: const Icon(Icons.image), label: Text(logo == null ? 'اختار صورة اللوجو' : 'غيّر اللوجو')),
         if (logo != null) TextButton(key: const Key('removeLogo'), onPressed: () async { final r = await guard(context, () => widget.api.delete('/settings/logo')); if (r != null) _load(); }, child: const Text('شيل اللوجو')),
       ]),
-      ]),
-      SettingsCard(Icons.assignment_return_outlined, 'المرتجعات', [
+      const Divider(height: 32),
+      Text('المرتجعات', style: Theme.of(context).textTheme.titleMedium),
       LabeledField('أقصى مبلغ مرتجع يعمله الكاشير لوحده (فوقه محتاج موافقة مدير)', TextField(key: const Key('retMax'), controller: retMax, decoration: const InputDecoration())),
       LabeledField('مهلة المرتجع بالساعات (بعدها محتاج موافقة مدير)', TextField(key: const Key('retHours'), controller: retHours, decoration: const InputDecoration())),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton(key: const Key('saveReturns'), onPressed: () async {
@@ -222,15 +222,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.put('/settings', {'cashierReturnMaxPiasters': '$m', 'returnWindowHours': retHours.text.trim()}));
         if (r != null && mounted) toast(context, 'اتحفظت إعدادات المرتجع.');
       }, child: const Text('حفظ إعدادات المرتجع'))),
-      ]),
-      SettingsCard(Icons.tune, 'خيارات عامة', [
+      const Divider(height: 32),
       ListenableBuilder(listenable: menuPrefs, builder: (_, __) => SwitchListTile(key: const Key('menuOnTop'), title: const Text('القائمة الرئيسية فوق'), subtitle: const Text('مقفول = القائمة على اليمين (وتقدر تخفيها وتظهرها بضغطة). بيتحفظ لكل جهاز.'), value: menuPrefs.top, onChanged: (v) => menuPrefs.setTop(v))),
       SwitchListTile(key: const Key('cashierSeesDrawer'), title: const Text('الكاشير يشوف ملخص الوردية ومبلغ الدرج'), subtitle: const Text('في شاشة «الوردية» بس (مش في شاشة البيع). لو قفلته الكاشير يعدّ الدرج من غير ما يعرف المفروض.'), value: seesDrawer, onChanged: (v) async {
         final r = await guard(context, () => widget.api.put('/settings', {'cashierSeesDrawer': v ? '1' : '0'}));
         if (r != null && mounted) setState(() => seesDrawer = v);
       }),
-      ]),
-      SettingsCard(Icons.print_outlined, 'الطباعة (على الجهاز ده)', [
+      Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
       SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. لو اخترت طابعة بتطبع من غير نافذة، ولو مفيش طابعة (أو من المتصفح) بتظهر نافذة الطباعة. أطفيه لو مش عايز طباعة تلقائي.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
       LabeledField('الطابعة', hint: 'القائمة مش بتتحمل لوحدها عشان البرنامج ما يتعطلش. اضغط «اعرض الطابعات» لما تحتاج تغيّر الطابعة.',
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -261,7 +259,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         IconButton(icon: const Icon(Icons.add), onPressed: pp.copies < 5 ? () async { setState(() => pp.copies++); await pp.save(); } : null),
       ]),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي'))),
-      ]),
+      const SizedBox(height: 16),
       SettingsCard(Icons.lan_outlined, 'الاتصال بالسيرفر', [
       if (!kIsWeb) ..._lanRows(),
       LabeledField('عنوان السيرفر', hint: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.', TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration())),
@@ -274,7 +272,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       if (serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(serverMsg!)),
       ]),
-      SettingsCard(Icons.palette_outlined, 'الشكل', [
+      const SizedBox(height: 16),
+      const Divider(height: 32),
+      Text('الشكل', style: Theme.of(context).textTheme.titleMedium),
       if (widget.prefs != null) ListenableBuilder(listenable: widget.prefs!, builder: (_, __) => Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SegmentedButton<bool>(segments: const [ButtonSegment(value: false, label: Text('فاتح')), ButtonSegment(value: true, label: Text('داكن'))], selected: {widget.prefs!.dark}, onSelectionChanged: (v) => widget.prefs!.setDark(v.first)),
         const Text('حجم الخط:'),
@@ -283,16 +283,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         IconButton(onPressed: stepScale(widget.prefs!.scale, 1) == null ? null : widget.prefs!.bigger, icon: const Icon(Icons.add)),
         TextButton(onPressed: widget.prefs!.resetScale, child: const Text('الحجم الأصلي')),
       ])),
-      ]),
-      SettingsCard(Icons.info_outline, 'عن البرنامج', [
+      const Divider(height: 32),
+      Text('عن البرنامج', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
       Row(key: const Key('aboutAlmarwa'), children: [
         Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 64, errorBuilder: (_, __, ___) => const SizedBox(height: 64)),
         const SizedBox(width: 12),
         const Expanded(child: Text('المروه لايت\nبرنامج إدارة المحل: كاشير ومخزون وتقارير.')),
       ]),
-      ]),
-      SettingsCard(Icons.verified_outlined, 'الترخيص', [
+      const Divider(height: 32),
+      Text('الترخيص', style: Theme.of(context).textTheme.titleMedium),
       Text(_licText(), key: const Key('licText')),
       SelectableText('كود الجهاز: ${lic?['machineId'] ?? ''}'),
       const Text('لطلب التفعيل أو التجديد: اضغط «تفعيل» أعلى الشاشة (أثناء التجربة) وهتلاقي كود الطلب.'),
@@ -301,8 +301,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.post('/license/activate', {'code': code.text}));
         if (r != null) { code.clear(); if (mounted) toast(context, 'تم التفعيل.'); _load(); }
       }, child: const Text('تفعيل'))),
-      ]),
-      SettingsCard(Icons.backup_outlined, 'النسخ الاحتياطي', [
+      const Divider(height: 32),
+      Text('النسخ الاحتياطي', style: Theme.of(context).textTheme.titleMedium),
       const Text('بيتعمل نسخة تلقائي مرة كل يوم، وبنحتفظ بآخر 7 نسخ تلقائية وآخر 7 نسخ يدوية.'),
       if (backupInfo != null) SelectableText('مكان النسخ على الجهاز: ${backupInfo!['folder']}  (انسخ الفولدر ده على فلاشة من وقت لتاني)'),
       if (backupInfo?['lastError'] != null) Text('آخر نسخة تلقائية فشلت: ${backupInfo!['lastError']}. اتأكد من مساحة القرص وجرّب «نسخة احتياطية الآن».', style: const TextStyle(color: Colors.red)),
@@ -317,7 +317,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onPressed: () => _restore(b['file'] as String, backupTitle(b)),
             child: const Text('استرجاع'),
           ),
-        ),      ]),
-    ])));
+        ),
+    ]);
   }
 }
