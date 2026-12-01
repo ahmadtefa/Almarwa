@@ -63,7 +63,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
     final r = await guard(context, () => widget.api.post('/shift/close', {'countedPiasters': v}));
     if (r != null) {
       result = shiftResultText(r as Map<String, dynamic>, v);
-      lastClose = r as Map<String, dynamic>;
+      lastClose = r;
     }
     _load();
   }
