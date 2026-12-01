@@ -16,7 +16,7 @@ export interface ReturnInput {
 }
 
 export interface SaleInput {
-  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number }[];
+  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number }[];
   clientKey?: string;
   discountPiasters?: number;
   partyId?: number;
@@ -64,10 +64,11 @@ export class SalesService {
         return u!;
       };
       // The cashier screen sends the price it showed. If it changed since the scan, stop and tell the screen the new prices.
+      // A line with an explicit override (price_edit permission) is exempt: its price comes from the override below.
       const changed = input.lines.flatMap(l => {
         const it = byId.get(l.itemId);
         const cur = unitOf(l)?.pricePiasters ?? it?.pricePiasters;
-        return it && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
+        return it && l.overridePricePiasters === undefined && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
           ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: cur as number }] : [];
       });
       if (changed.length) {
@@ -75,22 +76,31 @@ export class SalesService {
         const fix = 'الأسعار اتحدّثت في الفاتورة. راجع الإجمالي واضغط دفع تاني.';
         throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'PRICE_CHANGED', changes: changed }, 409);
       }
+      const user = await tx.user.findUnique({ where: { id: userId } });
       let subtotal = 0, grossAll = 0, lineDiscAll = 0;
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
         if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         const ld = l.lineDiscountPiasters ?? 0;
-        const u = unitOf(l), price = u?.pricePiasters ?? it!.pricePiasters, factor = u?.factor ?? 1;
+        const u = unitOf(l), list = u?.pricePiasters ?? it!.pricePiasters, factor = u?.factor ?? 1;
+        let price = list, overridden = false;
+        if (l.overridePricePiasters !== undefined) {
+          if (!Number.isInteger(l.overridePricePiasters) || l.overridePricePiasters < 0 || l.overridePricePiasters > 1_000_000_000)
+            fail(`السعر الجديد لـ«${it!.name}» غير صحيح.`, 'اكتب السعر بالأرقام (صفر أو أكبر).');
+          price = l.overridePricePiasters as number;
+          overridden = price !== list;
+          if (overridden && !can(user!, 'price_edit')) fail('تغيير السعر مش متاح ليك.', 'اطلب من المدير أو صاحب المحل يغيّر السعر.', 403);
+        }
         const gross = lineAmount(it!.unitType, price, l.qty);
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
         subtotal += gross - ld; grossAll += gross; lineDiscAll += ld;
-        return { itemId: it!.id, qty: l.qty, unitPricePiasters: price, unitCostPiasters: it!.costPiasters * factor, unitName: u?.name ?? null, unitFactor: factor, lineDiscountPiasters: ld, unitType: it!.unitType };
+        return { itemId: it!.id, qty: l.qty, unitPricePiasters: price, unitCostPiasters: it!.costPiasters * factor, unitName: u?.name ?? null, unitFactor: factor, lineDiscountPiasters: ld, unitType: it!.unitType,
+          listPricePiasters: overridden ? list : null, priceEditedById: overridden ? userId : null };
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
       const maxPct = Number((await tx.setting.findUnique({ where: { key: 'maxDiscountPct' } }))?.value ?? 100);
-      const user = await tx.user.findUnique({ where: { id: userId } });
       // cap covers line discounts AND invoice discount together, measured on the undiscounted total
       if (!can(user!, 'discount_unlimited') && (discount + lineDiscAll) * 100 > grossAll * maxPct)
         fail(`الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
@@ -144,6 +154,7 @@ export class SalesService {
         await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} FOR UPDATE`;
         const s = await tx.sale.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
         if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
+        if (s!.status === 'VOID') fail('الفاتورة دي ملغاة.', 'الفاتورة الملغاة ميتعملهاش مرتجع.');
         if (s!.status === 'RETURNED') fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
         const doneQty = new Map<number, number>(), doneAmt = new Map<number, number>();
         for (const r of s!.returns) for (const l of r.lines) {
@@ -241,14 +252,56 @@ export class SalesService {
       lines: lines ?? d.lines.map((l: any) => ({ saleLineId: l.saleLineId, itemId: l.itemId, qty: l.qty, amountPiasters: l.amountPiasters })) };
   }
 
+  /**
+   * Void a posted receipt: the goods come back to stock, the money leaves the open shift's drawer,
+   * any unpaid customer balance is cancelled, and the receipt leaves every sales and profit report.
+   * Only a receipt with no returns can be voided; a fully returned receipt stays as it is.
+   */
+  async void(userId: number, number: number, reason?: string) {
+    const r = (reason ?? '').trim();
+    if (!r || r.length > 100) fail('سبب الإلغاء فاضي.', 'اكتب سبب الإلغاء (حتى 100 حرف).');
+    const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
+    if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان فلوس الفاتورة تطلع من الدرج.');
+    return this.db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} FOR UPDATE`;
+      const s = await tx.sale.findUnique({ where: { number }, include: { lines: true } });
+      if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
+      if (s!.status === 'VOID') fail('الفاتورة دي ملغاة قبل كده.', 'مفيش حاجة تانية تتعمل.');
+      if (s!.status !== 'POSTED') fail('الفاتورة دي ليها مرتجع، ومينفعش إلغاءها.', 'كمل بمرتجع عادي للباقي.');
+      for (const l of [...s!.lines].sort((a, b) => a.itemId - b.itemId))
+        await this.stock.move(tx, l.itemId, 'RETURN', l.qty * l.unitFactor, userId, `إلغاء فاتورة ${number}`, s!.id);
+      return tx.sale.update({ where: { id: s!.id }, data: {
+        status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId,
+        creditPiasters: 0, returnedAt: new Date(), returnShiftId: shift!.id,
+        refundCashPiasters: s!.cashPiasters - s!.changePiasters, refundCardPiasters: s!.cardPiasters } });
+    });
+  }
+
+  /** Search old receipts: by number, item, customer, amount or date range (for the invoices screen). */
+  async list(q: { from?: Date; to?: Date; number?: number; itemId?: number; customer?: string; amountPiasters?: number; limit?: number }) {
+    return this.db.sale.findMany({
+      where: {
+        ...(q.from || q.to ? { at: { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lt: q.to } : {}) } } : {}),
+        ...(q.number ? { number: q.number } : {}),
+        ...(q.itemId ? { lines: { some: { itemId: q.itemId } } } : {}),
+        ...(q.customer ? { party: { name: { contains: q.customer, mode: 'insensitive' } } } : {}),
+        ...(q.amountPiasters ? { totalPiasters: q.amountPiasters } : {}),
+      },
+      orderBy: { number: 'desc' }, take: Math.min(Math.max(q.limit ?? 50, 1), 200),
+      select: { number: true, at: true, totalPiasters: true, status: true, creditPiasters: true,
+        user: { select: { fullName: true } }, party: { select: { name: true } }, lines: { select: { item: { select: { name: true } }, qty: true } } },
+    }).then(rows => rows.map(r => ({ ...r, lineCount: r.lines.length,
+      itemNames: [...new Set(r.lines.map(l => l.item.name))].slice(0, 3).join('، ') + (r.lines.length > 3 ? '…' : '') })));
+  }
+
   /** A receipt with what is still returnable per line (for the returns screen and reprint). */
   async byNumber(number: number) {
-    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, returns: { include: { lines: true } } } });
+    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, returns: { include: { lines: true } } } });
     if (!s) return null;
     const back = new Map<number, number>();
     for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);
     const { returns, passwordHash, ...rest } = s as any;
-    return { ...rest, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, returnedQty: back.get(l.id) ?? 0 })) };
+    return { ...rest, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
   }
 
   /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */

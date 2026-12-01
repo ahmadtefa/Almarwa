@@ -11,10 +11,14 @@ const UNITS = { select: { id: true, name: true, factor: true, pricePiasters: tru
 export class ItemsController {
   constructor(private db: PrismaService) {}
 
-  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('limit') limit?: string) {
+  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('shelf') shelf?: string, @Query('limit') limit?: string) {
     const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 50, 1), 1000);
-    return this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where: { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(q ? { OR: [
+    return this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where: { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(shelf ? { shelf } : {}), ...(q ? { OR: [
       { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) }, orderBy: { name: 'asc' }, take }).then(r => r.map(withV));
+  }
+  /** Distinct shelf names, for the stocktake filter. */
+  @Get('shelves') shelves() {
+    return this.db.item.findMany({ where: { active: true, shelf: { not: null } }, select: { shelf: true }, distinct: ['shelf'], orderBy: { shelf: 'asc' } }).then(r => r.map(x => x.shelf));
   }
   @Get(':id/image') async image(@Param('id', ParseIntPipe) id: number) {
     const r = await this.db.itemImage.findUnique({ where: { itemId: id } });
@@ -75,13 +79,54 @@ export class ItemsController {
     if (b.barcode && ((await this.db.item.findUnique({ where: { barcode: b.barcode } })) || (await this.db.itemUnit.findUnique({ where: { barcode: b.barcode } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     return this.db.item.create({ data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
-      costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, minStock: b.minStock ?? 0 } });
+      costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf) } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
     return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
-      costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, minStock: b.minStock, active: b.active } });
+      costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf) } });
+  }
+  private shelf(v: any) {
+    const s = String(v ?? '').trim();
+    if (s.length > 50) fail('اسم الرف طويل.', 'اكتب اسم أقصر من 50 حرف.');
+    return s || null;
+  }
+  /** Hard delete only for an item that was never used; an item with history is deactivated instead. */
+  @Need('items_delete') @Delete(':id') async remove(@Param('id', ParseIntPipe) id: number) {
+    const it = await this.db.item.findUnique({ where: { id } });
+    if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
+    const used = (await this.db.stockMove.count({ where: { itemId: id } })) + (await this.db.saleLine.count({ where: { itemId: id } }));
+    if (used > 0) fail('الصنف ده ليه حركة (بيع أو مخزون)، ومينفعش يتمسح نهائي.', 'وقّفه من شاشة الأصناف بدل المسح: هيختفي من البيع ويبقى في التقارير القديمة.');
+    await this.db.item.delete({ where: { id } });
+    return { ok: true };
+  }
+  /** Item card: every movement in the period with a running balance, plus sales/purchase totals. */
+  @Need('stock_manage') @Get(':id/card') async card(@Param('id', ParseIntPipe) id: number, @Query('from') from?: string, @Query('to') to?: string) {
+    const it = await this.db.item.findUnique({ where: { id }, include: { category: { select: { name: true } } } });
+    if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
+    const ok = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+    if (!ok(from) || !ok(to)) fail('التاريخ غير صحيح.', 'اختار التاريخ من التقويم (سنة-شهر-يوم).');
+    const start = from ? new Date(`${from}T00:00:00`) : new Date(Date.now() - 30 * 86400000);
+    const end = to ? new Date(new Date(`${to}T00:00:00`).getTime() + 86400000) : new Date(Date.now() + 86400000);
+    const moves = await this.db.stockMove.findMany({ where: { itemId: id, at: { gte: start, lt: end } }, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 500 });
+    // running balance: walk back from the current stock
+    let bal = it.stock;
+    const rows = moves.map(m => { const r = { at: m.at, type: m.type, qty: m.qty, note: m.note, balance: bal }; bal -= m.qty; return r; });
+    const sales = await this.db.saleLine.findMany({ where: { itemId: id, sale: { at: { gte: start, lt: end }, status: { not: 'VOID' } } }, orderBy: [{ sale: { number: 'desc' } }],
+      include: { sale: { select: { number: true, at: true, discountPiasters: true, subtotalPiasters: true, user: { select: { fullName: true } } } } } });
+    const w = it.unitType === 'WEIGHT';
+    const soldQty = sales.reduce((a, l) => a + l.qty * l.unitFactor, 0);
+    const salesPiasters = sales.reduce((a, l) => a + (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters, 0);
+    const costPiasters = sales.reduce((a, l) => a + (w ? Math.round((l.unitCostPiasters * l.qty) / 1000) : l.unitCostPiasters * l.qty), 0);
+    const purchased = await this.db.purchaseLine.findMany({ where: { itemId: id, purchase: { at: { gte: start, lt: end }, status: { not: 'VOID' } } } });
+    return { item: { id: it.id, name: it.name, barcode: it.barcode, shelf: it.shelf, unit: it.unit, unitType: it.unitType, stock: it.stock, category: it.category?.name ?? null },
+      from: start.toISOString().slice(0, 10), to: new Date(end.getTime() - 86400000).toISOString().slice(0, 10), moves: rows,
+      // every sale of this item in the period, with who sold it (empty when the row has no seller, e.g. very old data)
+      salesLines: sales.map(l => ({ saleNumber: l.sale.number, at: l.sale.at, qty: l.qty * l.unitFactor,
+        amountPiasters: (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters,
+        seller: l.sale.user?.fullName ?? '' })),
+      totals: { soldQty, salesPiasters, costPiasters, profitPiasters: salesPiasters - costPiasters, purchasedQty: purchased.reduce((a, l) => a + l.qty, 0), purchasedPiasters: purchased.reduce((a, l) => a + l.amountPiasters, 0) } };
   }
   private check(b: any) {
     if (!b.name?.trim()) fail('اسم الصنف فاضي.', 'اكتب اسم الصنف.');

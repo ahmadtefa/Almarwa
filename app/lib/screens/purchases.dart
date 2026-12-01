@@ -1,0 +1,237 @@
+import 'package:flutter/material.dart';
+import '../api.dart';
+import '../money.dart';
+import 'ui.dart';
+
+/// Purchase invoices: new invoice (many items, supplier account), search old ones, return, void.
+class PurchasesScreen extends StatefulWidget {
+  const PurchasesScreen({super.key, required this.api});
+  final Api api;
+  @override
+  State<PurchasesScreen> createState() => _PurchasesScreenState();
+}
+
+class _PurchasesScreenState extends State<PurchasesScreen> {
+  List<dynamic> list = [], suppliers = [], items = [];
+  final qNumber = TextEditingController(), qFrom = TextEditingController(), qTo = TextEditingController();
+  int? qSupplier, qItem;
+  bool busy = false;
+
+  @override
+  void initState() { super.initState(); _load(); _meta(); widget.api.dataVersion.addListener(_reload); }
+  void _reload() { if (mounted) _load(); }
+  @override
+  void dispose() { widget.api.dataVersion.removeListener(_reload); super.dispose(); }
+
+  Future<void> _meta() async {
+    final s = await guard(context, () => widget.api.get('/parties?kind=SUPPLIER'));
+    final i = await guard(context, () => widget.api.get('/items?limit=1000'));
+    if (mounted) setState(() { suppliers = (s as List?) ?? []; items = (i as List?) ?? []; });
+  }
+
+  Future<void> _load() async {
+    setState(() => busy = true);
+    final q = <String>[];
+    if (qNumber.text.trim().isNotEmpty) q.add('number=${Uri.encodeComponent(qNumber.text.trim())}');
+    if (qSupplier != null) q.add('supplierId=$qSupplier');
+    if (qItem != null) q.add('itemId=$qItem');
+    if (qFrom.text.trim().isNotEmpty) q.add('from=${qFrom.text.trim()}');
+    if (qTo.text.trim().isNotEmpty) q.add('to=${qTo.text.trim()}');
+    final r = await guard(context, () => widget.api.get('/purchases${q.isEmpty ? '' : '?${q.join('&')}'}'));
+    if (mounted) setState(() { list = (r as List?) ?? []; busy = false; });
+  }
+
+  Future<String?> _date(String title) async {
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, initialDate: now, firstDate: DateTime(2020), lastDate: now.add(const Duration(days: 1)));
+    if (d == null) return null;
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  String _status(String s) => switch (s) { 'VOID' => 'ملغاة', 'RETURNED' => 'مرتجعة كلها', 'PARTIALLY_RETURNED' => 'مرتجعة جزء', _ => '' };
+
+  String _purchaseSubtitle(dynamic p) {
+    final st = _status('${p['status']}');
+    return '${p['at'].toString().substring(0, 10)}${p['supplier'] != null ? "  -  ${p['supplier']['name']}" : ''}  -  ${p['itemNames']}${st.isEmpty ? '' : '  -  $st'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        FilledButton.icon(key: const Key('newPurchase'), onPressed: _newInvoice, icon: const Icon(Icons.add), label: const Text('فاتورة شراء جديدة')),
+        SizedBox(width: 130, child: TextField(key: const Key('qNumber'), controller: qNumber, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), onSubmitted: (_) => _load())),
+        SizedBox(width: 170, child: DropdownButtonFormField<int?>(
+          key: const Key('qSupplier'), initialValue: qSupplier, decoration: const InputDecoration(labelText: 'المورد'),
+          items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final s in suppliers) DropdownMenuItem<int?>(value: s['id'] as int, child: Text(s['name']))],
+          onChanged: (v) { setState(() => qSupplier = v); _load(); },
+        )),
+        SizedBox(width: 170, child: DropdownButtonFormField<int?>(
+          key: const Key('qItem'), initialValue: qItem, decoration: const InputDecoration(labelText: 'الصنف'),
+          items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final i in items) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],
+          onChanged: (v) { setState(() => qItem = v); _load(); },
+        )),
+        OutlinedButton.icon(onPressed: () async { final d = await _date('من'); if (d != null) { qFrom.text = d; _load(); } }, icon: const Icon(Icons.event), label: Text(qFrom.text.isEmpty ? 'من تاريخ' : qFrom.text)),
+        OutlinedButton.icon(onPressed: () async { final d = await _date('إلى'); if (d != null) { qTo.text = d; _load(); } }, icon: const Icon(Icons.event), label: Text(qTo.text.isEmpty ? 'إلى تاريخ' : qTo.text)),
+        if (qFrom.text.isNotEmpty || qTo.text.isNotEmpty || qNumber.text.isNotEmpty || qSupplier != null || qItem != null)
+          TextButton(onPressed: () { setState(() { qNumber.clear(); qFrom.clear(); qTo.clear(); qSupplier = null; qItem = null; }); _load(); }, child: const Text('مسح البحث')),
+      ]),
+      const SizedBox(height: 8),
+      Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : list.isEmpty
+          ? const Center(child: Text('مفيش فواتير شراء. اضغط «فاتورة شراء جديدة» أو غيّر البحث.', key: Key('emptyPurchases')))
+          : ListView(children: [
+              for (final p in list) ListTile(
+                key: Key('purchase-${p['number']}'),
+                title: Text('${fmtInvNo(p['number'])}  -  ${fmtMoney(p['totalPiasters'])}'),
+                subtitle: Text(_purchaseSubtitle(p)),
+                trailing: (p['creditPiasters'] as int) > 0 ? Text('باقي ${fmtMoney(p['creditPiasters'])}', style: const TextStyle(color: Colors.red)) : null,
+                onTap: () => _open(p['number'] as int),
+              ),
+            ])),
+    ]));
+  }
+
+  // ---- new invoice ----
+  Future<void> _newInvoice() async {
+    if (items.isEmpty) await _meta();
+    final lines = <Map<String, dynamic>>[];
+    int? supplierId;
+    var paySource = 'CREDIT'; // the safe default: everything on the supplier's account
+    final paid = TextEditingController();
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+      final total = lines.fold<int>(0, (a, l) => a + l['amountPiasters'] as int);
+      return AlertDialog(scrollable: true,
+        title: const Text('فاتورة شراء جديدة'),
+        content: SizedBox(width: 560, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            key: const Key('pPaySource'), initialValue: paySource, decoration: const InputDecoration(labelText: 'الدفع'),
+            items: const [
+              DropdownMenuItem(value: 'CREDIT', child: Text('آجل على حساب المورد')),
+              DropdownMenuItem(value: 'DRAWER', child: Text('نقدي من درج الوردية')),
+              DropdownMenuItem(value: 'OUTSIDE', child: Text('من برّه الدرج أو بنك')),
+            ],
+            onChanged: (v) => setD(() => paySource = v ?? 'CREDIT'),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int?>(
+            key: const Key('pSupplier'), initialValue: supplierId, decoration: const InputDecoration(labelText: 'المورد (لازم لو فيه آجل)'),
+            items: [const DropdownMenuItem<int?>(value: null, child: Text('نقدي من غير مورد')), for (final s in suppliers) DropdownMenuItem<int?>(value: s['id'] as int, child: Text(s['name']))],
+            onChanged: (v) => setD(() => supplierId = v),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: DropdownButtonFormField<int?>(
+              key: const Key('pItem'), decoration: const InputDecoration(labelText: 'الصنف'),
+              items: [for (final i in items.where((x) => !lines.any((l) => l['itemId'] == x['id']))) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],
+              onChanged: (v) async {
+                if (v == null) return;
+                final it = items.firstWhere((x) => x['id'] == v);
+                final isW = it['unitType'] == 'WEIGHT';
+                final qtyT = TextEditingController(), costT = TextEditingController(text: fmtMoney((it['costPiasters'] as int?) ?? 0).replaceAll(',', ''));
+                final ok = await showDialog<bool>(context: ctx, builder: (lctx) => AlertDialog(scrollable: true,
+                  title: Text('${it['name']}'),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    TextField(key: const Key('pQty'), controller: qtyT, autofocus: true, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: isW ? 'الكمية بالكيلو' : 'الكمية')),
+                    TextField(key: const Key('pCost'), controller: costT, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: isW ? 'تكلفة الكيلو' : 'تكلفة القطعة')),
+                  ]),
+                  actions: [TextButton(onPressed: () => Navigator.pop(lctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('pAdd'), onPressed: () => Navigator.pop(lctx, true), child: const Text('إضافة'))],
+                ));
+                if (ok != true) return;
+                final qty = isW ? parseGrams(qtyT.text) : int.tryParse(qtyT.text.trim());
+                final cost = parseMoney(costT.text);
+                if (qty == null || qty <= 0 || cost == null || cost < 0) { if (mounted) toast(context, 'الكمية أو التكلفة غير صحيحة. اكتب أرقام صحيحة.', error: true); return; }
+                setD(() => lines.add({'itemId': v, 'name': it['name'], 'isWeight': isW, 'qty': qty, 'costPiasters': cost, 'amountPiasters': lineAmount(isW, cost, qty)}));
+              },
+            )),
+          ]),
+          const Divider(),
+          for (var n = 0; n < lines.length; n++)
+            ListTile(dense: true, key: Key('pLine-$n'),
+              title: Text(lines[n]['name']),
+              subtitle: Text('${fmtQty(lines[n]['isWeight'], lines[n]['qty'])} × ${fmtMoney(lines[n]['costPiasters'])}'),
+              trailing: IconButton(icon: const Icon(Icons.close), onPressed: () => setD(() => lines.removeAt(n)))),
+          if (lines.isNotEmpty) Text('الإجمالي: ${fmtMoney(total)}', key: const Key('pTotal'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          if (paySource != 'CREDIT') TextField(key: const Key('pPaid'), controller: paid, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المدفوع الآن (اتركه فاضي = كامل)', hintText: 'كامل')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(key: const Key('pSave'), onPressed: () async {
+            if (lines.isEmpty) { toast(ctx, 'الفاتورة فاضية. أضف صنف واحد على الأقل.', error: true); return; }
+            int? paidP;
+            if (paySource != 'CREDIT' && paid.text.trim().isNotEmpty) {
+              paidP = parseMoney(paid.text);
+              if (paidP == null || paidP < 0) { toast(ctx, 'المدفوع غير صحيح. اكتب أرقام فقط مثل 250 أو 250.50.', error: true); return; }
+            }
+            final r = await guard(ctx, () => widget.api.post('/purchases', {
+              'supplierId': supplierId, 'paidPiasters': paidP, 'paySource': paySource,
+              'lines': [for (final l in lines) {'itemId': l['itemId'], 'qty': l['qty'], 'costPiasters': l['costPiasters']}],
+            }));
+            if (r != null && ctx.mounted) { Navigator.pop(ctx); toast(context, 'اتحفظت فاتورة الشراء ${fmtInvNo(r['number'])}.'); _load(); }
+          }, child: const Text('حفظ الفاتورة')),
+        ],
+      );
+    }));
+  }
+
+  // ---- detail: return / void ----
+  Future<void> _open(int number) async {
+    final p = await guard(context, () => widget.api.get('/purchases/$number'));
+    if (p == null || !mounted) return;
+    await showDialog(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('فاتورة شراء ${fmtInvNo(number)}'),
+      content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('التاريخ: ${p['at'].toString().substring(0, 16).replaceAll('T', ' ')}'),
+        if (p['supplier'] != null) Text('المورد: ${p['supplier']['name']}'),
+        Text('الإجمالي: ${fmtMoney(p['totalPiasters'])}  -  المدفوع: ${fmtMoney(p['paidPiasters'])}  -  الباقي: ${fmtMoney(p['creditPiasters'])}'),
+        Text('الدفع: ${'${p['paySource']}' == 'DRAWER' ? 'نقدي من درج الوردية' : '${p['paySource']}' == 'CREDIT' ? 'آجل على حساب المورد' : 'من برّه الدرج أو بنك'}'),
+        if ('${p['status']}' != 'POSTED') Text(_status('${p['status']}'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+        if (p['voidReason'] != null) Text('سبب الإلغاء: ${p['voidReason']}'),
+        const Divider(),
+        for (final l in (p['lines'] as List)) ListTile(dense: true,
+          title: Text(l['item']['name']),
+          subtitle: Text('${fmtQty(l['item']['unitType'] == 'WEIGHT', l['qty'])} × ${fmtMoney(l['unitCostPiasters'])}${(l['returnedQty'] as int) > 0 ? '  -  اترجع ${fmtQty(l['item']['unitType'] == 'WEIGHT', l['returnedQty'])}' : ''}'),
+          trailing: Text(fmtMoney(l['amountPiasters']))),
+      ])),
+      actions: [
+        if ('${p['status']}' == 'POSTED' || '${p['status']}' == 'PARTIALLY_RETURNED')
+          OutlinedButton(key: const Key('purchaseReturn'), onPressed: () { Navigator.pop(ctx); _return(number, p); }, child: const Text('مرتجع')),
+        if ('${p['status']}' == 'POSTED' && widget.api.can('void_inv'))
+          OutlinedButton(key: const Key('purchaseVoid'), onPressed: () { Navigator.pop(ctx); _void(number); }, child: const Text('إلغاء الفاتورة')),
+        FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
+      ],
+    ));
+  }
+
+  Future<void> _return(int number, Map<String, dynamic> p) async {
+    final reason = TextEditingController();
+    final qtys = {for (final l in (p['lines'] as List)) l['id'] as int: TextEditingController(text: '${(l['qty'] as int) - (l['returnedQty'] as int)}')};
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('مرتجع شراء - فاتورة ${fmtInvNo(number)}'),
+      content: SizedBox(width: 480, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('اكتب الكمية الراجعة لكل صنف (صفر = مش راجع):'),
+        for (final l in (p['lines'] as List))
+          TextField(key: Key('retQty-${l['id']}'), controller: qtys[l['id']], keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: '${l['item']['name']}${l['item']['unitType'] == 'WEIGHT' ? ' (بالجرام)' : ''} - المتبقي ${(l['qty'] as int) - (l['returnedQty'] as int)}')),
+        TextField(key: const Key('retReason'), controller: reason, decoration: const InputDecoration(labelText: 'السبب')),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('retSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ المرتجع'))],
+    ));
+    if (ok != true || !mounted) return;
+    final lines = <Map<String, dynamic>>[];
+    for (final l in (p['lines'] as List)) {
+      final q = int.tryParse(qtys[l['id']]!.text.trim()) ?? -1;
+      if (q < 0) { toast(context, 'كمية «${l['item']['name']}» غير صحيحة. اكتب عدد صحيح من صفر للمتبقي.', error: true); return; }
+      if (q > 0) lines.add({'purchaseLineId': l['id'], 'qty': q});
+    }
+    if (lines.isEmpty) { toast(context, 'كل الكميات صفر. اكتب كمية راجعة لصنف واحد على الأقل.', error: true); return; }
+    final r = await guard(context, () => widget.api.post('/purchases/$number/return', {'reason': reason.text, 'lines': lines}));
+    if (r != null) { toast(context, 'اتسجل المرتجع ${fmtInvNo(r['returnNumber'])}.'); _load(); }
+  }
+
+  Future<void> _void(int number) async {
+    final reason = await ask(context, 'إلغاء فاتورة شراء ${fmtInvNo(number)}', label: 'سبب الإلغاء (إجباري)');
+    if (reason == null || !mounted) return;
+    final r = await guard(context, () => widget.api.post('/purchases/$number/void', {'reason': reason}));
+    if (r != null) { toast(context, 'اتلغت الفاتورة ورجعت بضاعتها.'); _load(); }
+  }
+}

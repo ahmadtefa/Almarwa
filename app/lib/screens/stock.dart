@@ -27,6 +27,83 @@ class _StockScreenState extends State<StockScreen> {
     if (mounted) setState(() { items = (a as List?) ?? []; low = (b as List?) ?? []; });
   }
 
+  /// Stocktake: filter by shelf, scan or pick items, type the counted quantities, send once, see the differences.
+  Future<void> _stocktake() async {
+    if (items.isEmpty) await _load();
+    final shelves = <String>{for (final i in items) if ('${i['shelf'] ?? ''}'.isNotEmpty) '${i['shelf']}'}.toList()..sort();
+    String? shelf;
+    final counted = <int, TextEditingController>{};
+    final chosen = <int>{};
+    final scan = TextEditingController();
+    Map<String, dynamic>? result;
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+      final visible = items.where((i) => shelf == null || '${i['shelf'] ?? ''}' == shelf).toList();
+      return AlertDialog(scrollable: true,
+        title: const Text('جرد المخزون'),
+        content: SizedBox(width: 560, height: 480, child: Column(children: [
+          if (result == null) ...[
+            Row(children: [
+              Expanded(child: TextField(key: const Key('takeScan'), controller: scan, autofocus: true,
+                decoration: const InputDecoration(labelText: 'امسح الباركود أو اكتب كود الصنف', prefixIcon: Icon(Icons.qr_code_scanner)),
+                onSubmitted: (v) {
+                  final it = items.where((x) => '${x['barcode'] ?? ''}' == v.trim() || '${x['id']}' == v.trim()).firstOrNull;
+                  if (it == null) { toast(ctx, 'الكود ده مش لصنف عندك. راجع الباركود أو اختار الصنف من القايمة.', error: true); return; }
+                  setD(() { chosen.add(it['id'] as int); counted.putIfAbsent(it['id'] as int, () => TextEditingController()); scan.clear(); });
+                })),
+              const SizedBox(width: 8),
+              DropdownButton<String?>(
+                key: const Key('takeShelf'), value: shelf, hint: const Text('كل الأماكن'),
+                items: [const DropdownMenuItem<String?>(value: null, child: Text('كل الأماكن')), for (final sh in shelves) DropdownMenuItem<String?>(value: sh, child: Text(sh))],
+                onChanged: (v) => setD(() => shelf = v),
+              ),
+            ]),
+            const Divider(),
+            Expanded(child: ListView(children: [
+              for (final i in visible.where((x) => chosen.contains(x['id'])))
+                ListTile(dense: true, key: Key('take-${i['id']}'),
+                  title: Text(i['name']),
+                  subtitle: Text('الرصيد المسجل: ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['shelf'] != null ? '  -  ${i['shelf']}' : ''}'),
+                  trailing: SizedBox(width: 120, child: TextField(key: Key('takeQty-${i['id']}'), controller: counted[i['id']], keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: i['unitType'] == 'WEIGHT' ? 'المعدود بالكيلو' : 'المعدود')))),
+              if (chosen.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('امسح الأصناف اللي هتعدّها، أو اختارها من الزر ده ↓', textAlign: TextAlign.center)),
+            ])),
+            TextButton.icon(key: const Key('takePickAll'), onPressed: () => setD(() { for (final i in visible) { chosen.add(i['id'] as int); counted.putIfAbsent(i['id'] as int, () => TextEditingController()); } }),
+              icon: const Icon(Icons.playlist_add), label: Text(shelf == null ? 'ضيف كل الأصناف' : 'ضيف أصناف «$shelf»')),
+          ] else ...[
+            Text('اتحفظ الجرد. المختلف: ${result!['summary']['changed']} من ${result!['summary']['counted']}  -  زيادة: ${result!['summary']['plus']}  -  ناقص: ${result!['summary']['minus']}',
+              key: const Key('takeSummary'), style: const TextStyle(fontWeight: FontWeight.bold)),
+            const Divider(),
+            Expanded(child: ListView(children: [
+              for (final r in (result!['rows'] as List).where((x) => x['diff'] != 0))
+                ListTile(dense: true, title: Text(r['name']), trailing: Text('${r['before']} → ${r['after']} (${(r['diff'] as int) > 0 ? '+' : ''}${r['diff']})',
+                  style: TextStyle(color: (r['diff'] as int) < 0 ? Colors.red : Colors.green, fontWeight: FontWeight.bold))),
+            ])),
+          ],
+        ])),
+        actions: [
+          if (result == null) ...[
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(key: const Key('takeSave'), onPressed: () async {
+              final counts = <Map<String, dynamic>>[];
+              for (final id in chosen) {
+                final txt = counted[id]!.text.trim();
+                if (txt.isEmpty) continue;
+                final it = items.firstWhere((x) => x['id'] == id);
+                final v = it['unitType'] == 'WEIGHT' ? parseGrams(txt) : int.tryParse(txt);
+                if (v == null || v < 0) { toast(ctx, 'المعدود لـ«${it['name']}» غير صحيح. اكتب رقم صفر أو أكبر.', error: true); return; }
+                counts.add({'itemId': id, 'counted': v});
+              }
+              if (counts.isEmpty) { toast(ctx, 'اكتب الكمية المعدودة لصنف واحد على الأقل.', error: true); return; }
+              final r = await guard(ctx, () => widget.api.post('/stock/count-many', {'counts': counts}));
+              if (r != null) { setD(() => result = r as Map<String, dynamic>); _load(); }
+            }, child: const Text('حفظ الجرد')),
+          ] else
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
+        ],
+      );
+    }));
+  }
+
   Future<void> _act(Map<String, dynamic> it, String kind) async {
     final title = {'receive': 'استلام بضاعة', 'count': 'جرد (الكمية الفعلية)', 'write-off': 'إعدام'}[kind]!;
     final n = await ask(context, '$title - ${it['name']}', label: (kind == 'count' ? 'الكمية المعدودة' : 'الكمية') + (it['unitType'] == 'WEIGHT' ? ' بالكيلو' : ''), number: it['unitType'] != 'WEIGHT');
@@ -57,6 +134,7 @@ class _StockScreenState extends State<StockScreen> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [
+        if (owner) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
         if (low.isNotEmpty) Card(color: Colors.orange.shade100, child: Padding(padding: const EdgeInsets.all(8), child: Text('أصناف تحت حد الطلب: ${low.map((l) => l['name']).join('، ')}', key: const Key('lowBanner')))),
         Expanded(child: ListView(children: [
           for (final i in items)

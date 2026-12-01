@@ -5,17 +5,19 @@ import 'package:pdf/widgets.dart' as pw;
 import 'money.dart';
 
 class ReceiptLine {
-  ReceiptLine(this.name, this.qty, this.unit, this.total);
-  final String name, qty;
+  ReceiptLine(this.name, this.qty, this.unit, this.total, {this.code = ''});
+  final String name, qty, code;
   final int unit, total;
 }
 
 class ReceiptData {
   ReceiptData({required this.shopName, required this.footer, required this.number, required this.at, required this.lines,
       required this.subtotal, required this.discount, required this.total, required this.cash, required this.card, required this.change,
-      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.reprint = false, this.isReturn = false, this.refSale, this.reason = ''});
+      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.paperKind = 'ROLL', this.reprint = false, this.isReturn = false, this.refSale, this.reason = ''});
   final String shopName, footer, address, phone, cashier, reason;
   final int number, subtotal, discount, total, cash, card, change, paperMm;
+  /// ROLL (80/58 mm thermal), A4 or A5.
+  final String paperKind;
   final DateTime at;
   final List<ReceiptLine> lines;
   final Uint8List? logo;
@@ -42,15 +44,16 @@ String _two(int v) => v.toString().padLeft(2, '0');
 /// Thermal roll receipt (80 or 58 mm), Arabic RTL. The page is as tall as the content.
 Future<Uint8List> buildReceiptPdf(ReceiptData r) async {
   final th = await _theme();
-  final narrow = r.paperMm <= 58;
+  final sheet = r.paperKind == 'A4' || r.paperKind == 'A5';
+  final narrow = !sheet && r.paperMm <= 58;
   final doc = pw.Document(theme: th);
-  final base = narrow ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
   final mm = PdfPageFormat.mm;
-  final fs = narrow ? 8.0 : 10.0;
+  final base = r.paperKind == 'A4' ? PdfPageFormat.a4 : r.paperKind == 'A5' ? PdfPageFormat.a5 : narrow ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
+  final fs = sheet ? (r.paperKind == 'A4' ? 12.0 : 10.5) : narrow ? 8.0 : 10.0;
   pw.MemoryImage? logo;
   if (r.logo != null) { try { logo = pw.MemoryImage(r.logo!); } catch (_) {} }
   doc.addPage(pw.Page(
-    pageFormat: base.copyWith(marginLeft: (narrow ? 2 : 3) * mm, marginRight: (narrow ? 2 : 3) * mm, marginTop: 3 * mm, marginBottom: 8 * mm),
+    pageFormat: base.copyWith(marginLeft: (sheet ? 12 : narrow ? 2 : 3) * mm, marginRight: (sheet ? 12 : narrow ? 2 : 3) * mm, marginTop: (sheet ? 10 : 3) * mm, marginBottom: (sheet ? 12 : 8) * mm),
     textDirection: pw.TextDirection.rtl,
     theme: th.copyWith(defaultTextStyle: th.defaultTextStyle.copyWith(fontSize: fs)),
     build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
@@ -61,14 +64,15 @@ Future<Uint8List> buildReceiptPdf(ReceiptData r) async {
       pw.SizedBox(height: 4),
       if (r.reprint) pw.Center(child: pw.Text('نسخة', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: fs + 2), textDirection: pw.TextDirection.rtl)),
       pw.Center(child: pw.Text(r.isReturn ? 'إيصال مرتجع' : 'فاتورة بيع', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: fs + 1), textDirection: pw.TextDirection.rtl)),
-      _row(r.isReturn ? 'مرتجع رقم' : 'فاتورة رقم', '${r.number}'),
-      if (r.isReturn && r.refSale != null) _row('عن فاتورة رقم', '${r.refSale}'),
+      _row(r.isReturn ? 'مرتجع رقم' : 'فاتورة رقم', fmtInvNo(r.number)),
+      if (r.isReturn && r.refSale != null) _row('عن فاتورة رقم', fmtInvNo(r.refSale!)),
       _row('التاريخ', '${r.at.year}-${_two(r.at.month)}-${_two(r.at.day)} ${_two(r.at.hour)}:${_two(r.at.minute)}'),
       if (r.cashier.isNotEmpty) pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('الكاشير', textDirection: pw.TextDirection.rtl), pw.Text(r.cashier, textDirection: pw.TextDirection.rtl)]),
       if (r.isReturn && r.reason.isNotEmpty) pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [pw.Text('السبب', textDirection: pw.TextDirection.rtl), pw.Text(r.reason, textDirection: pw.TextDirection.rtl)]),
       pw.Divider(),
       for (final l in r.lines) ...[
         pw.Text(l.name, textDirection: pw.TextDirection.rtl),
+        if (l.code.isNotEmpty) pw.Text(l.code, textDirection: pw.TextDirection.ltr, style: pw.TextStyle(fontSize: fs - 2, color: PdfColors.grey700)),
         _row('${l.qty} × ${fmtMoney(l.unit)}', fmtMoney(l.total), aLtr: true),
       ],
       pw.Divider(),
@@ -94,19 +98,21 @@ class LabelItem {
 }
 
 /// One 50x30mm label per page (Code128 so any digits/letters scan), repeated per copy.
-Future<Uint8List> buildLabelsPdf(List<LabelItem> items) async {
+Future<Uint8List> buildLabelsPdf(List<LabelItem> items, {double wmm = 50, double hmm = 30}) async {
   final doc = pw.Document(theme: await _theme());
-  const fmt = PdfPageFormat(50 * PdfPageFormat.mm, 30 * PdfPageFormat.mm, marginAll: 2 * PdfPageFormat.mm);
+  // the page is exactly the label size he chose; text scales with the label so nothing overflows
+  final fmt = PdfPageFormat(wmm * PdfPageFormat.mm, hmm * PdfPageFormat.mm, marginAll: (hmm * 0.07).clamp(1.0, 3.0) * PdfPageFormat.mm);
+  final nameFs = (hmm * 0.24).clamp(5.5, 14.0), codeFs = (hmm * 0.18).clamp(4.5, 11.0), priceFs = (hmm * 0.33).clamp(7.0, 20.0);
   for (final it in items) {
     for (var c = 0; c < it.copies; c++) {
       doc.addPage(pw.Page(
         pageFormat: fmt,
         textDirection: pw.TextDirection.rtl,
         build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-          pw.Text(it.name, maxLines: 1, textDirection: pw.TextDirection.rtl, style: const pw.TextStyle(fontSize: 8)),
+          pw.Text(it.name, maxLines: 1, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(fontSize: nameFs)),
           pw.Expanded(child: pw.BarcodeWidget(barcode: pw.Barcode.code128(), data: it.barcode, drawText: false)),
-          pw.Text(it.barcode, textAlign: pw.TextAlign.center, textDirection: pw.TextDirection.ltr, style: const pw.TextStyle(fontSize: 7)),
-          pw.Text(fmtMoney(it.pricePiasters), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.Text(it.barcode, textAlign: pw.TextAlign.center, textDirection: pw.TextDirection.ltr, style: pw.TextStyle(fontSize: codeFs)),
+          pw.Text(fmtMoney(it.pricePiasters), textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: priceFs, fontWeight: pw.FontWeight.bold)),
         ]),
       ));
     }

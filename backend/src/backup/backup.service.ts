@@ -7,9 +7,9 @@ import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'PartyEntry', 'Counter'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', Counter: 'counter' };
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt'];
+const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'PartyEntry', 'Counter'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', Counter: 'counter' };
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
 const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid'];
@@ -95,7 +95,7 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
     try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
-    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense'].includes(t)))
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (snap.version !== 1) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
@@ -113,7 +113,7 @@ export class BackupService implements OnModuleInit {
         if (keep.length) await (tx as any)[DELEGATE[t]].createMany({ data: keep });
       }
       if (local.length) await tx.setting.createMany({ data: local });
-      for (const t of ['User', 'Category', 'Party', 'PartyEntry', 'Item', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockMove', 'ExpenseCategory', 'Expense'])
+      for (const t of ['User', 'Category', 'Party', 'PartyEntry', 'Item', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert'])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
     }, { timeout: 120_000 });
     return { restored: file };

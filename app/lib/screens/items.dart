@@ -59,6 +59,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   Future<void> _edit([Map<String, dynamic>? it]) async {
     final name = TextEditingController(text: it?['name']), bc = TextEditingController(text: it?['barcode'] ?? ''),
+        shelf = TextEditingController(text: it?['shelf'] ?? ''),
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
@@ -120,6 +121,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
           ),
           TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
+          TextField(key: const Key('shelfField'), controller: shelf, decoration: const InputDecoration(labelText: 'المكان (رف / درج - اختياري)')),
         ]))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -131,7 +133,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final p = parseMoney(price.text), c = parseMoney(cost.text.isEmpty ? '0' : cost.text);
     if (p == null || c == null) { toast(context, 'السعر غير صحيح. اكتب أرقام فقط مثل 25 أو 25.50.', error: true); return; }
     final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'minStock': int.tryParse(min.text) ?? 0,
-      'categoryId': cat, if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
+      'categoryId': cat, 'shelf': shelf.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
       final id = (it?['id'] ?? (r as Map)['id']) as int;
@@ -189,12 +191,33 @@ class _ItemsScreenState extends State<ItemsScreen> {
   }
 
   Future<void> _label(Map<String, dynamic> it) async {
-    final n = await ask(context, 'عدد الملصقات - ${it['name']}', label: 'العدد', initial: '1', number: true);
+    final pp = await PrintPrefs.load();
+    if (!mounted) return;
+    final n = await showDialog<String>(context: context, builder: (ctx) {
+      final c = TextEditingController(text: '${pp.labelCopies}'); // last count used, so a shelf is not retyped
+      return AlertDialog(scrollable: true,
+        title: Text('ملصق باركود - ${it['name']}'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text('الملصق فيه: الاسم «${it['name']}» والسعر ${fmtMoney(it['pricePiasters'])} والباركود تحتهم.', key: const Key('labelPreview')),
+          const SizedBox(height: 12),
+          TextField(key: const Key('labelCopies'), controller: c, autofocus: true, keyboardType: TextInputType.number,
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold), textAlign: TextAlign.center,
+            decoration: const InputDecoration(labelText: 'عدد النسخ المطبوعة من نفس الملصق')),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [for (final q in [1, 6, 12, 24, 48]) ActionChip(key: Key('copies-$q'), label: Text('$q'), onPressed: () => c.text = '$q')]),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton.icon(key: const Key('labelPrint'), onPressed: () => Navigator.pop(ctx, c.text), icon: const Icon(Icons.print), label: const Text('اطبع')),
+        ],
+      );
+    });
     final copies = int.tryParse(n ?? '');
     if (copies == null || copies < 1 || copies > 500) {
       if (n != null && mounted) toast(context, 'العدد غير صحيح. اكتب رقم من 1 إلى 500.', error: true);
       return;
     }
+    pp.labelCopies = copies; await pp.save();
     var code = (it['barcode'] as String?) ?? '';
     if (code.isEmpty) {
       // item has no barcode: give it a valid internal one, saved on the item so scanning works at the till
@@ -204,10 +227,49 @@ class _ItemsScreenState extends State<ItemsScreen> {
       _load();
     }
     try {
-      await printLabels([LabelItem(it['name'], code, it['pricePiasters'], copies)]);
+      await printLabels([LabelItem(it['name'], code, it['pricePiasters'], copies)], prefs: pp);
     } catch (_) {
       if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
     }
+  }
+
+  /// Item card: every movement with running balance, each sale with who sold it.
+  Future<void> _card(Map<String, dynamic> it) async {
+    final c = await guard(context, () => widget.api.get('/items/${it['id']}/card'));
+    if (c == null || !mounted) return;
+    final w = '${c['item']['unitType']}' == 'WEIGHT';
+    const types = {'RECEIVE': 'استلام', 'SALE': 'بيع', 'RETURN': 'مرتجع بيع', 'ADJUST': 'جرد/تسوية', 'WRITE_OFF': 'إعدام', 'PURCHASE': 'شراء', 'PURCHASE_RETURN': 'مرتجع شراء'};
+    await showDialog(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('كارت الصنف: ${c['item']['name']}'),
+      content: SizedBox(width: 560, height: 480, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('الرصيد الحالي: ${fmtQty(w, c['item']['stock'])}${c['item']['shelf'] != null ? '  -  ${c['item']['shelf']}' : ''}  -  الفترة: ${c['from']} إلى ${c['to']}', key: const Key('cardHead')),
+        Text('اتباع: ${fmtQty(w, c['totals']['soldQty'])} بـ ${fmtMoney(c['totals']['salesPiasters'])}  -  اتشرى: ${fmtQty(w, c['totals']['purchasedQty'])}'),
+        if (widget.api.can('cost')) Text('الربح في الفترة: ${fmtMoney(c['totals']['profitPiasters'])}'),
+        const Divider(),
+        Expanded(child: ListView(children: [
+          for (final l in (c['salesLines'] as List)) ListTile(dense: true, key: Key('cardSale-${l['saleNumber']}'),
+            leading: const Icon(Icons.point_of_sale, size: 18),
+            title: Text('فاتورة ${fmtInvNo(l['saleNumber'])}  -  ${fmtQty(w, l['qty'])}  -  ${fmtMoney(l['amountPiasters'])}'),
+            subtitle: Text('${l['at'].toString().substring(0, 16).replaceAll('T', ' ')}${'${l['seller']}'.isNotEmpty ? '  -  البائع: ${l['seller']}' : ''}')),
+          for (final m in (c['moves'] as List)) ListTile(dense: true,
+            leading: const Icon(Icons.swap_vert, size: 18),
+            title: Text('${types['${m['type']}'] ?? m['type']}  -  ${fmtQty(w, m['qty'])}  -  الرصيد بعدها: ${fmtQty(w, m['balance'])}'),
+            subtitle: Text('${m['at'].toString().substring(0, 16).replaceAll('T', ' ')}${m['note'] != null ? '  -  ${m['note']}' : ''}')),
+        ])),
+      ])),
+      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
+    ));
+  }
+
+  Future<void> _delete(Map<String, dynamic> it) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('حذف «${it['name']}»؟'),
+      content: const Text('الحذف بينفع بس لصنف ملهوش أي حركة (بيع، شراء، جرد). اللي عليه حركة يتوقف بدل ما يتحذف.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('deleteConfirm'), style: FilledButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(ctx, true), child: const Text('احذف'))],
+    ));
+    if (ok != true || !mounted) return;
+    final r = await guard(context, () => widget.api.delete('/items/${it['id']}'));
+    if (r != null) { toast(context, 'اتحذف الصنف.'); _load(); }
   }
 
   @override
@@ -239,11 +301,13 @@ class _ItemsScreenState extends State<ItemsScreen> {
           for (final i in items)
             ListTile(
               title: Text(i['name']),
-              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}'),
               leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?),
+              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['shelf'] != null ? ' - ${i['shelf']}' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
+                if (widget.api.can('stock_manage')) IconButton(key: Key('card-${i['id']}'), tooltip: 'كارت الصنف', icon: const Icon(Icons.article_outlined), onPressed: () => _card(i as Map<String, dynamic>)),
                 if (edit) IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)),
+                if (owner) IconButton(key: Key('delete-${i['id']}'), tooltip: 'حذف الصنف', color: Colors.red, icon: const Icon(Icons.delete_outline), onPressed: () => _delete(i as Map<String, dynamic>)),
               ]),
               onTap: edit ? () => _edit(i as Map<String, dynamic>) : null,
             ),

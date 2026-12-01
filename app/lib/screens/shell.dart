@@ -16,6 +16,9 @@ import 'activation.dart';
 import 'users.dart';
 import 'expenses.dart';
 import 'parties.dart';
+import 'purchases.dart';
+import 'invoices.dart';
+import 'alerts.dart';
 import '../theme.dart';
 import 'ui.dart';
 
@@ -32,6 +35,7 @@ class _ShellState extends State<Shell> {
   int i = 0;
   Map<String, dynamic>? lic;
   bool showAct = false, skipped = false;
+  int alertCount = 0;
 
   @override
   void initState() {
@@ -40,11 +44,21 @@ class _ShellState extends State<Shell> {
     _loadPhoto();
     menuPrefs.addListener(_menuChanged);
     menuPrefs.load();
+    _alertCount();
+    widget.api.dataVersion.addListener(_alertCount);
   }
 
   void _menuChanged() { if (mounted) setState(() {}); }
   @override
-  void dispose() { menuPrefs.removeListener(_menuChanged); super.dispose(); }
+  void dispose() { menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+
+  Future<void> _alertCount() async {
+    if (!widget.api.can('purchase')) return;
+    try {
+      final r = await widget.api.get('/alerts');
+      if (mounted && r is Map) setState(() => alertCount = (r['count'] as num?)?.toInt() ?? 0);
+    } catch (_) {}
+  }
 
   Future<void> _lic({bool first = false}) async {
     try {
@@ -109,6 +123,9 @@ class _ShellState extends State<Shell> {
       if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
       if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api)),
       if (api.can('sell') || api.can('shifts_all')) ('الوردية', Icons.access_time, ShiftScreen(api: api)),
+      if (api.can('purchase')) ('الشراء', Icons.shopping_cart_outlined, PurchasesScreen(api: api)),
+      if (api.can('reports')) ('الفواتير', Icons.receipt_long, InvoicesScreen(api: api)),
+      if (api.can('purchase')) (alertCount > 0 ? 'التنبيهات ($alertCount)' : 'التنبيهات', Icons.notification_important_outlined, AlertsScreen(api: api)),
       if (api.can('reports')) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
       if (api.can('reports')) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
       if (api.can('reports')) ('العملاء والموردين', Icons.people_alt_outlined, PartiesScreen(api: api)),

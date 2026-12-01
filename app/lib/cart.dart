@@ -2,17 +2,21 @@ import 'dart:math';
 import 'money.dart';
 
 class CartLine {
-  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false, this.unitId, this.unitName});
+  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false, this.unitId, this.unitName, this.code = '', this.overridePricePiasters});
   final int? unitId; // extra selling unit (carton...), null = the base piece
   final String? unitName;
+  final String code; // printed on the receipt (the item's barcode, or #id when it has none)
   String get label => unitName == null ? name : '$name ($unitName)';
   final bool isWeight;
   final int itemId;
   final String name;
-  final int pricePiasters;
+  final int pricePiasters; // the list price
+  /// Price typed during the sale (price_edit permission). null = sells at the list price.
+  int? overridePricePiasters;
+  int get effectivePricePiasters => overridePricePiasters ?? pricePiasters;
   int qty;
   int lineDiscountPiasters;
-  int get total => lineAmount(isWeight, pricePiasters, qty) - lineDiscountPiasters;
+  int get total => lineAmount(isWeight, effectivePricePiasters, qty) - lineDiscountPiasters;
 }
 
 class Cart {
@@ -25,7 +29,7 @@ class Cart {
   /// connection returns the saved sale instead of making a second one. A changed cart gets a new key.
   String get clientKey {
     var h = 0x811c9dc5;
-    for (final c in '${lines.map((l) => '${l.itemId}:${l.unitId ?? 0}:${l.qty}:${l.lineDiscountPiasters}').join(';')}|$discountPiasters'.codeUnits) {
+    for (final c in '${lines.map((l) => '${l.itemId}:${l.unitId ?? 0}:${l.qty}:${l.lineDiscountPiasters}:${l.overridePricePiasters ?? ''}').join(';')}|$discountPiasters'.codeUnits) {
       h = ((h ^ c) * 0x01000193) & 0xffffffff;
     }
     return '$_id-${h.toRadixString(36)}';
@@ -34,7 +38,7 @@ class Cart {
   Map<String, dynamic> toJson() => {
         'discount': discountPiasters,
         'at': heldAt.millisecondsSinceEpoch,
-        'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'uid': l.unitId, 'un': l.unitName, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters}],
+        'lines': [for (final l in lines) {'id': l.itemId, 'name': l.name, 'uid': l.unitId, 'un': l.unitName, 'price': l.pricePiasters, 'qty': l.qty, 'w': l.isWeight, 'ld': l.lineDiscountPiasters, 'code': l.code, if (l.overridePricePiasters != null) 'ov': l.overridePricePiasters}],
       };
 
   static Cart fromJson(Map<String, dynamic> j) {
@@ -43,7 +47,7 @@ class Cart {
     final at = (j['at'] as num?)?.toInt();
     if (at != null) c.heldAt = DateTime.fromMillisecondsSinceEpoch(at);
     for (final l in (j['lines'] as List? ?? [])) {
-      c.lines.add(CartLine(itemId: l['id'], name: l['name'], unitId: l['uid'], unitName: l['un'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0));
+      c.lines.add(CartLine(itemId: l['id'], name: l['name'], unitId: l['uid'], unitName: l['un'], pricePiasters: l['price'], qty: l['qty'], isWeight: l['w'] == true, lineDiscountPiasters: l['ld'] ?? 0, code: '${l['code'] ?? ''}', overridePricePiasters: (l['ov'] as num?)?.toInt()));
     }
     return c;
   }
@@ -55,8 +59,8 @@ class Cart {
       final l = lines[i];
       final p = l.unitId != null ? unitPrices[l.unitId] : current[l.itemId];
       if (p != null && p != l.pricePiasters) {
-        lines[i] = CartLine(itemId: l.itemId, name: l.name, unitId: l.unitId, unitName: l.unitName, pricePiasters: p, qty: l.qty, lineDiscountPiasters: l.lineDiscountPiasters, isWeight: l.isWeight);
-        changed.add(l.label);
+        lines[i] = CartLine(itemId: l.itemId, name: l.name, unitId: l.unitId, unitName: l.unitName, pricePiasters: p, qty: l.qty, lineDiscountPiasters: l.lineDiscountPiasters, isWeight: l.isWeight, code: l.code, overridePricePiasters: l.overridePricePiasters);
+        if (l.overridePricePiasters == null) changed.add(l.label); // overridden lines keep the typed price silently
       }
     }
     return changed;
@@ -64,12 +68,12 @@ class Cart {
   int discountPiasters = 0;
 
   /// [qty] is pieces, or grams for weight items.
-  void add(int id, String name, int price, {bool isWeight = false, int qty = 1, int? unitId, String? unitName}) {
+  void add(int id, String name, int price, {bool isWeight = false, int qty = 1, int? unitId, String? unitName, String code = ''}) {
     final i = lines.indexWhere((l) => l.itemId == id && l.unitId == unitId);
     if (i >= 0) {
       lines[i].qty += qty;
     } else {
-      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName));
+      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName, code: code));
     }
   }
 
@@ -92,7 +96,7 @@ class Cart {
   /// Held (parked) carts are kept in memory by the cashier screen.
   Map<String, dynamic> toSaleJson({required int cash, required int card}) => {
         'clientKey': clientKey,
-        'lines': [for (final l in lines) {'itemId': l.itemId, if (l.unitId != null) 'unitId': l.unitId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters}],
+        'lines': [for (final l in lines) {'itemId': l.itemId, if (l.unitId != null) 'unitId': l.unitId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters, if (l.overridePricePiasters != null) 'overridePricePiasters': l.overridePricePiasters}],
         'discountPiasters': discountPiasters,
         'cashPiasters': cash,
         'cardPiasters': card,

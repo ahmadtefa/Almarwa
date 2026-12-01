@@ -115,6 +115,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _preview() async {
+    final pp = await PrintPrefs.load();
+    final r = ReceiptData(shopName: shop.text, footer: footer.text, address: addr.text, phone: phone.text, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm, paperKind: pp.paperKind,
+      number: 1, at: DateTime.now(), lines: [ReceiptLine('صنف تجريبي', '1', 1000, 1000, code: '123456')], subtotal: 1000, discount: 0, total: 1000, cash: 1000, card: 0, change: 0);
+    await showPdfPreview(context, 'preview', () => buildReceiptPdf(r));
+  }
+
+  Future<void> _previewLabel() async {
+    final pp = await PrintPrefs.load();
+    await showPdfPreview(context, 'label-preview', () => buildLabelsPdf([LabelItem('صنف تجريبي', '1234567890', 1000, 1)], wmm: pp.labelWmm.toDouble(), hmm: pp.labelHmm.toDouble()));
+  }
+
   Future<void> _testPrint() async {
     final now = DateTime.now();
     final r = ReceiptData(shopName: shop.text, footer: footer.text, address: addr.text, phone: phone.text, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm,
@@ -247,18 +259,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(width: 8),
           OutlinedButton.icon(key: const Key('listPrinters'), onPressed: loadingPrinters ? null : _refreshPrinters, icon: loadingPrinters ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.print_outlined), label: Text(loadingPrinters ? 'بندوّر...' : 'اعرض الطابعات')),
         ])),
+      LabeledField('طابعة الملصقات (الباركود)', hint: 'لو اخترتها، ملصقات الباركود بتتطبع عليها مباشرة من غير نافذة. سيبها «اسأل كل مرة» لو الملصقات على نفس طابعة الإيصالات.',
+        DropdownButtonFormField<String?>(
+          key: const Key('labelPrinterPick'),
+          isExpanded: true,
+          initialValue: pp.labelPrinterUrl,
+          decoration: const InputDecoration(),
+          items: [
+            const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')),
+            if (pp.labelPrinterUrl != null && !printers.any((p) => p.url == pp.labelPrinterUrl)) DropdownMenuItem(value: pp.labelPrinterUrl, child: Text(pp.labelPrinterName ?? pp.labelPrinterUrl!)),
+            for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name)),
+          ],
+          onChanged: (v) async { setState(() { pp.labelPrinterUrl = v; pp.labelPrinterName = printers.where((p) => p.url == v).firstOrNull?.name ?? pp.labelPrinterName; if (v == null) pp.labelPrinterName = null; }); await pp.save(); },
+        )),
       const SizedBox(height: 8),
       Row(children: [
         const Text('عرض الورق:'),
         const SizedBox(width: 8),
-        SegmentedButton<int>(key: const Key('paper'), segments: const [ButtonSegment(value: 80, label: Text('80 مم')), ButtonSegment(value: 58, label: Text('58 مم'))], selected: {pp.paperMm}, onSelectionChanged: (v) async { setState(() => pp.paperMm = v.first); await pp.save(); }),
+        SegmentedButton<String>(key: const Key('paper'), segments: const [ButtonSegment(value: 'ROLL80', label: Text('رول 80')), ButtonSegment(value: 'ROLL58', label: Text('رول 58')), ButtonSegment(value: 'A5', label: Text('A5')), ButtonSegment(value: 'A4', label: Text('A4'))],
+          selected: {pp.paperKind == 'ROLL' ? (pp.paperMm == 58 ? 'ROLL58' : 'ROLL80') : pp.paperKind},
+          onSelectionChanged: (v) async { setState(() { final k = v.first; if (k.startsWith('ROLL')) { pp.paperKind = 'ROLL'; pp.paperMm = k == 'ROLL58' ? 58 : 80; } else { pp.paperKind = k; } }); await pp.save(); }),
         const SizedBox(width: 24),
         const Text('عدد النسخ:'),
         IconButton(icon: const Icon(Icons.remove), onPressed: pp.copies > 1 ? () async { setState(() => pp.copies--); await pp.save(); } : null),
         Text('${pp.copies}'),
         IconButton(icon: const Icon(Icons.add), onPressed: pp.copies < 5 ? () async { setState(() => pp.copies++); await pp.save(); } : null),
       ]),
-      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي'))),
+      Row(children: [
+        OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي')),
+        const SizedBox(width: 8),
+        TextButton.icon(key: const Key('testPreview'), onPressed: _preview, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة قبل الطباعة')),
+      ]),
+      const SizedBox(height: 8),
+      LabeledField('مقاس ملصق الباركود (عرض × ارتفاع بالمليمتر)', hint: 'الملصق بيترسم على المقاس ده بالظبط: الاسم فوق، الباركود في النص، السعر تحت.',
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, children: [
+            for (final sz in const [(50, 30), (40, 25), (60, 40), (100, 50)]) ActionChip(key: Key('labelSize-${sz.$1}x${sz.$2}'), label: Text('${sz.$1}×${sz.$2}'),
+              onPressed: () async { setState(() { pp.labelWmm = sz.$1; pp.labelHmm = sz.$2; }); await pp.save(); }),
+          ]),
+          Row(children: [
+            SizedBox(width: 90, child: TextField(key: const Key('labelW'), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'العرض'), controller: TextEditingController(text: '${pp.labelWmm}'),
+              onSubmitted: (v) async { final n = int.tryParse(v); if (n != null && n >= 20 && n <= 210) { setState(() => pp.labelWmm = n); await pp.save(); } })),
+            const SizedBox(width: 8),
+            SizedBox(width: 90, child: TextField(key: const Key('labelH'), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الارتفاع'), controller: TextEditingController(text: '${pp.labelHmm}'),
+              onSubmitted: (v) async { final n = int.tryParse(v); if (n != null && n >= 15 && n <= 297) { setState(() => pp.labelHmm = n); await pp.save(); } })),
+            const SizedBox(width: 8),
+            TextButton.icon(key: const Key('labelPreview'), onPressed: _previewLabel, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة الملصق')),
+          ]),
+        ])),
       const SizedBox(height: 16),
       SettingsCard(Icons.lan_outlined, 'الاتصال بالسيرفر', [
       if (!kIsWeb) ..._lanRows(),

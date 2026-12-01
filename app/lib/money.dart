@@ -23,6 +23,10 @@ int? parseMoney(String input) {
 int lineAmount(bool isWeight, int pricePiasters, int qty) =>
     isWeight ? (pricePiasters * qty / 1000).round() : pricePiasters * qty;
 
+/// Invoice/receipt number as the customer knows it: 8 digits, zero padded (00000001).
+/// A longer stored number (old data) shows as it is, never mangled.
+String fmtInvNo(int n) => n.toString().padLeft(8, '0');
+
 /// Quantity text: pieces as is, weight in kg (250 g -> "0.25").
 String fmtQty(bool isWeight, int qty) {
   if (!isWeight) return '$qty';

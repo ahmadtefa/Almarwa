@@ -8,7 +8,7 @@ export class StockService {
   constructor(private db: PrismaService) {}
 
   /** Single place that changes stock. Never lets stock go below zero. */
-  async move(tx: Prisma.TransactionClient, itemId: number, type: 'RECEIVE'|'SALE'|'RETURN'|'ADJUST'|'WRITE_OFF',
+  async move(tx: Prisma.TransactionClient, itemId: number, type: 'RECEIVE'|'SALE'|'RETURN'|'ADJUST'|'WRITE_OFF'|'PURCHASE'|'PURCHASE_RETURN',
              qty: number, userId: number, note?: string, refSaleId?: number) {
     if (!Number.isInteger(qty) || qty === 0) fail('الكمية غير صحيحة.', 'اكتب عدد صحيح غير صفر.');
     if (qty < 0) {
@@ -21,13 +21,54 @@ export class StockService {
       await tx.item.update({ where: { id: itemId }, data: { stock: { increment: qty } } });
     }
     await tx.stockMove.create({ data: { itemId, type, qty, note, refSaleId, userId } });
+    if (qty < 0) {
+      // reorder alert: opens once when the item reaches its minimum and stays until a purchase covers it or someone dismisses it
+      const it = await tx.item.findUnique({ where: { id: itemId }, select: { stock: true, minStock: true, active: true } });
+      if (it && it.active && it.minStock > 0 && it.stock <= it.minStock) {
+        const open = await tx.stockAlert.findFirst({ where: { itemId, resolvedAt: null }, select: { id: true } });
+        if (!open) await tx.stockAlert.create({ data: { itemId } });
+      }
+    }
   }
 
+  /** Manual receive of one item. A given cost mixes with the shelf as a weighted average, never an overwrite. */
   receive(itemId: number, qty: number, userId: number, costPiasters?: number) {
     if (qty <= 0) fail('كمية الاستلام لازم تكون أكبر من صفر.', 'اكتب عدد صحيح موجب.');
     return this.db.$transaction(async tx => {
-      await this.move(tx, itemId, 'RECEIVE', qty, userId);
-      if (costPiasters !== undefined) await tx.item.update({ where: { id: itemId }, data: { costPiasters } });
+      if (costPiasters !== undefined) {
+        if (!Number.isInteger(costPiasters) || costPiasters < 0) fail('التكلفة غير صحيحة.', 'اكتب التكلفة بالأرقام (صفر أو أكبر).');
+        const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${itemId} FOR UPDATE`;
+        if (!rows.length) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
+        const cur = rows[0];
+        const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * costPiasters) / (cur.stock + qty)) : costPiasters;
+        await this.move(tx, itemId, 'RECEIVE', qty, userId);
+        await tx.item.update({ where: { id: itemId }, data: { costPiasters: newCost } });
+      } else {
+        await this.move(tx, itemId, 'RECEIVE', qty, userId);
+      }
+    });
+  }
+
+  /** Finish a stocktake in one go: every counted item is set, the answer is the per-item differences and their totals. */
+  async countMany(userId: number, counts: { itemId: number; counted: number }[], note?: string) {
+    if (!Array.isArray(counts) || !counts.length) fail('قائمة الجرد فاضية.', 'عدّ صنف واحد على الأقل.');
+    if (counts.length > 2000) fail('عدد الأصناف كبير.', 'اقسم الجرد على مرتين.');
+    const seen = new Set<number>();
+    return this.db.$transaction(async tx => {
+      const rows = [];
+      for (const c of [...counts].sort((a, b) => a.itemId - b.itemId)) {
+        if (seen.has(c.itemId)) fail('صنف مكرر في الجرد.', 'كل صنف يتعد مرة واحدة.');
+        seen.add(c.itemId);
+        if (!Number.isInteger(c.counted) || c.counted < 0) fail('الكمية المعدودة غير صحيحة.', 'اكتب عدد صفر أو أكبر.');
+        const found = await tx.$queryRaw<{ stock: number; name: string }[]>`SELECT stock, name FROM "Item" WHERE id = ${c.itemId} FOR UPDATE`;
+        if (!found.length) fail('صنف في الجرد مش موجود.', 'حدّث القايمة وجرّب تاني.', 404);
+        const before = found[0].stock, diff = c.counted - before;
+        if (diff !== 0) await this.move(tx, c.itemId, 'ADJUST', diff, userId, note ?? 'جرد');
+        rows.push({ itemId: c.itemId, name: found[0].name, before, after: c.counted, diff });
+      }
+      const changed = rows.filter(r => r.diff !== 0);
+      return { rows, summary: { counted: rows.length, changed: changed.length,
+        plus: changed.filter(r => r.diff > 0).reduce((a, r) => a + r.diff, 0), minus: changed.filter(r => r.diff < 0).reduce((a, r) => a - r.diff, 0) } };
     });
   }
   /** Stocktake: set counted quantity, records the difference. */

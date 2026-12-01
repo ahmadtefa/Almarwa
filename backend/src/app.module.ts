@@ -23,10 +23,13 @@ import { ExpensesController } from './expenses/expenses.controller';
 import { PartiesController } from './parties/parties.controller';
 import { PingController } from './common/ping.controller';
 import { ReportsController } from './reports/reports.controller';
+import { PurchasesController } from './purchases/purchases.controller';
+import { AlertsController } from './alerts/alerts.controller';
+import { PurchasesService } from './purchases/purchases.service';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController],
-  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
+  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController],
+  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

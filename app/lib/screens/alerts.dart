@@ -1,0 +1,82 @@
+import 'package:flutter/material.dart';
+import '../api.dart';
+import '../money.dart';
+import 'ui.dart';
+
+/// Reorder alerts: items that reached their minimum and still need ordering from the supplier.
+/// An alert stays until a purchase invoice covers the item or someone dismisses it with a reason.
+class AlertsScreen extends StatefulWidget {
+  const AlertsScreen({super.key, required this.api});
+  final Api api;
+  @override
+  State<AlertsScreen> createState() => _AlertsScreenState();
+}
+
+class _AlertsScreenState extends State<AlertsScreen> {
+  List<dynamic> open = [], history = [];
+  bool busy = true, showHistory = false;
+
+  @override
+  void initState() { super.initState(); _load(); widget.api.dataVersion.addListener(_reload); }
+  void _reload() { if (mounted) _load(); }
+  @override
+  void dispose() { widget.api.dataVersion.removeListener(_reload); super.dispose(); }
+
+  Future<void> _load() async {
+    final r = await guard(context, () => widget.api.get('/alerts'));
+    final hst = await guard(context, () => widget.api.get('/alerts/history'));
+    if (mounted) setState(() { open = ((r as Map?)?['rows'] as List?) ?? []; history = (hst as List?) ?? []; busy = false; });
+  }
+
+  Future<void> _dismiss(Map<String, dynamic> a) async {
+    final reason = await ask(context, 'إخفاء تنبيه «${a['item']['name']}»', label: 'السبب (إجباري) - مثال: الصنف اتوقف');
+    if (reason == null || !mounted) return;
+    final r = await guard(context, () => widget.api.post('/alerts/${a['id']}/dismiss', {'reason': reason}));
+    if (r != null) { toast(context, 'اتخفى التنبيه وسُجل السبب.'); _load(); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (busy) return const Center(child: CircularProgressIndicator());
+    return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+      Row(children: [
+        Expanded(child: Text('أصناف وصلت لحد الطلب ومحتاجة تتطلب من المورد', style: Theme.of(context).textTheme.titleMedium)),
+        TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
+          icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
+      ]),
+      const SizedBox(height: 8),
+      Expanded(child: showHistory ? _historyView() : _openView()),
+    ]));
+  }
+
+  Widget _openView() {
+    if (open.isEmpty) return const Center(child: Text('مفيش أصناف محتاجة تتطلب دلوقتي.', key: Key('emptyAlerts')));
+    return ListView(children: [
+      for (final a in open) Card(child: ListTile(
+        key: Key('alert-${a['id']}'),
+        leading: const Icon(Icons.notification_important, color: Colors.red),
+        title: Text(a['item']['name']),
+        subtitle: Text('الرصيد: ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['stock'])}  -  حد الطلب: ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['minStock'])}'
+          '${a['supplierName'] != null ? '  -  المورد: ${a['supplierName']}' : ''}'
+          '\nالكمية المقترحة: ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['suggestedQty'])}${a['item']['shelf'] != null ? '  -  ${a['item']['shelf']}' : ''}'),
+        isThreeLine: true,
+        trailing: TextButton(key: Key('dismiss-${a['id']}'), onPressed: () => _dismiss(a), child: const Text('إخفاء بسبب')),
+      )),
+    ]);
+  }
+
+  Widget _historyView() {
+    if (history.isEmpty) return const Center(child: Text('مفيش تنبيهات اتقفلت لسه.', key: Key('emptyHistory')));
+    return ListView(children: [
+      for (final h in history) ListTile(
+        key: Key('hist-${h['id']}'),
+        dense: true,
+        leading: Icon('${h['how']}' == 'PURCHASE' ? Icons.shopping_cart_outlined : Icons.visibility_off_outlined),
+        title: Text(h['item']),
+        subtitle: Text('${h['how']}' == 'PURCHASE'
+            ? 'اتطلب بفاتورة شراء ${h['purchaseNumber'] != null ? fmtInvNo(h['purchaseNumber']) : ''}  -  ${h['resolvedAt'].toString().substring(0, 10)}'
+            : 'اتخفى بواسطة ${h['dismissedBy'] ?? '-'}  -  ${h['resolvedAt'].toString().substring(0, 10)}\nالسبب: ${h['dismissReason'] ?? '-'}'),
+      ),
+    ]);
+  }
+}

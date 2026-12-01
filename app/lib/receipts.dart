@@ -19,7 +19,8 @@ ReceiptData receiptFromSale(Map<String, dynamic> d, ShopInfo shop, {bool reprint
       lines: [
         for (final l in (d['lines'] as List).cast<Map<String, dynamic>>())
           ReceiptLine('${l['item']['name']}${l['unitName'] != null ? ' (${l['unitName']})' : ''}', fmtQty(l['item']['unitType'] == 'WEIGHT', l['qty']), l['unitPricePiasters'],
-              lineAmount(l['item']['unitType'] == 'WEIGHT', l['unitPricePiasters'], l['qty']) - (l['lineDiscountPiasters'] as int)),
+              lineAmount(l['item']['unitType'] == 'WEIGHT', l['unitPricePiasters'], l['qty']) - (l['lineDiscountPiasters'] as int),
+              code: '${l['item']['barcode'] ?? '#${l['item']['id']}'}'),
       ],
       subtotal: d['subtotalPiasters'], discount: d['discountPiasters'], total: d['totalPiasters'], cash: d['cashPiasters'], card: d['cardPiasters'], change: d['changePiasters'],
       reprint: reprint);

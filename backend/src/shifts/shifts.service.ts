@@ -33,14 +33,15 @@ export class ShiftsService {
     const r2 = await this.db.saleReturn.aggregate({ where: { shiftId }, _sum: { refundCashPiasters: true } });
     const ex = await this.db.expense.aggregate({ where: { shiftId, fromDrawer: true }, _sum: { amountPiasters: true } });
     const pe = await this.db.partyEntry.aggregate({ where: { shiftId }, _sum: { drawerPiasters: true } });
+    const dp = await this.db.purchase.aggregate({ where: { shiftId, paySource: 'DRAWER', status: { not: 'VOID' } }, _sum: { paidPiasters: true } });
     const cashSales = (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0);
     const refundCash = (r._sum.refundCashPiasters ?? 0) + (r2._sum.refundCashPiasters ?? 0);
-    const expenses = ex._sum.amountPiasters ?? 0, party = pe._sum.drawerPiasters ?? 0;
+    const expenses = ex._sum.amountPiasters ?? 0, party = pe._sum.drawerPiasters ?? 0, drawerPurchases = dp._sum.paidPiasters ?? 0;
     return {
       shiftId, openedAt: s!.openedAt, floatPiasters: s!.floatPiasters, salesCount: a._count, salesTotalPiasters: a._sum.totalPiasters ?? 0,
       cashSalesPiasters: cashSales, cardSalesPiasters: a._sum.cardPiasters ?? 0, creditSalesPiasters: a._sum.creditPiasters ?? 0,
-      cashRefundsPiasters: refundCash, drawerExpensesPiasters: expenses, customerSupplierCashPiasters: party,
-      expectedPiasters: s!.floatPiasters + party - expenses + cashSales - refundCash,
+      cashRefundsPiasters: refundCash, drawerExpensesPiasters: expenses, customerSupplierCashPiasters: party, drawerPurchasesPiasters: drawerPurchases,
+      expectedPiasters: s!.floatPiasters + party - expenses - drawerPurchases + cashSales - refundCash,
     };
   }
 

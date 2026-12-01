@@ -26,16 +26,28 @@ export class PartiesController {
     const entries = await this.db.partyEntry.findMany({ where: { partyId: id }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
     const sum = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
     if (p!.kind === 'SUPPLIER') {
-      const bought = sum('PURCHASE'), paid = sum('PAYMENT');
-      return { party: p, entries, boughtPiasters: bought, paidPiasters: paid, remainingPiasters: bought - paid, sales: [] as any[] };
+      const bought = sum('PURCHASE'), returned = sum('PURCHASE_RETURN'), paid = sum('PAYMENT');
+      return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: paid, remainingPiasters: bought - returned - paid, sales: [] as any[] };
     }
-    const sales = await this.db.sale.findMany({ where: { partyId: id }, include: { returns: true }, orderBy: { number: 'desc' } });
+    const sales = await this.db.sale.findMany({ where: { partyId: id, status: { not: 'VOID' } }, include: { returns: true }, orderBy: { number: 'desc' } });
     const bought = sales.reduce((a, s) => a + s.totalPiasters, 0);
     const returned = sales.reduce((a, s) => a + s.returns.reduce((x, r) => x + r.refundTotalPiasters, 0), 0);
     const owed = sales.reduce((a, s) => a + s.creditPiasters - s.returns.reduce((x, r) => x + r.creditOffsetPiasters, 0), 0);
     const payments = sum('PAYMENT'), remaining = owed - payments;
     return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: bought - returned - remaining, remainingPiasters: remaining,
       sales: sales.map(s => ({ number: s.number, at: s.at, totalPiasters: s.totalPiasters, creditPiasters: s.creditPiasters })) };
+  }
+
+  /** Every account with what is still open: customers owe us (receivables), we owe suppliers (payables). */
+  @Need('reports') @Get('balances') async balances() {
+    const out: any[] = [];
+    for (const p of await this.db.party.findMany({ where: { active: true }, orderBy: { name: 'asc' } })) {
+      const st = await this.balanceOf(p.id);
+      out.push({ id: p.id, name: p.name, phone: p.phone, kind: p.kind, remainingPiasters: st.remainingPiasters });
+    }
+    return { rows: out.filter(r => r.remainingPiasters !== 0),
+      receivablesPiasters: out.filter(r => r.kind === 'CUSTOMER' && r.remainingPiasters > 0).reduce((a, r) => a + r.remainingPiasters, 0),
+      payablesPiasters: out.filter(r => r.kind === 'SUPPLIER' && r.remainingPiasters > 0).reduce((a, r) => a + r.remainingPiasters, 0) };
   }
 
   /** Statement: total bought (customer) / bought from supplier, paid, remaining. */

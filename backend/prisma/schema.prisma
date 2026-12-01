@@ -19,6 +19,8 @@ enum MoveType {
   RETURN
   ADJUST
   WRITE_OFF
+  PURCHASE
+  PURCHASE_RETURN
 }
 
 enum UnitType {
@@ -30,6 +32,14 @@ enum SaleStatus {
   POSTED
   PARTIALLY_RETURNED
   RETURNED
+  VOID
+}
+
+enum PurchaseStatus {
+  POSTED
+  PARTIALLY_RETURNED
+  RETURNED
+  VOID
 }
 
 enum RefundMethod {
@@ -54,6 +64,8 @@ model User {
   photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
   sales              Sale[]
   shifts             Shift[]
+  priceEditedLines   SaleLine[]         @relation("PriceEdits")
+  alertDismissals    StockAlert[]       @relation("AlertDismissals")
 }
 
 model Setting {
@@ -81,10 +93,13 @@ model Item {
   minStock      Int         @default(0)
   stock         Int         @default(0)
   active        Boolean     @default(true)
+  shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
   moves         StockMove[]
   lines         SaleLine[]
+  purchaseLines PurchaseLine[]
   image         ItemImage?
   units         ItemUnit[]
+  alerts        StockAlert[]
 
   @@index([name])
 }
@@ -123,6 +138,7 @@ model Shift {
   sales            Sale[]
   expenses         Expense[]
   partyEntries     PartyEntry[]
+  purchases        Purchase[]
 }
 
 model Sale {
@@ -151,6 +167,9 @@ model Sale {
   partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
   party              Party?       @relation(fields: [partyId], references: [id])
   creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
+  voidReason         String? // سبب الإلغاء (الفاتورة الملغاة مبتحسبش في المبيعات ولا الربح)
+  voidedAt           DateTime?
+  voidById           Int?
 
   @@index([returnShiftId])
 }
@@ -168,6 +187,9 @@ model SaleLine {
   returnLines          SaleReturnLine[]
   unitName             String?          // selling unit typed by the user (carton, roll...); qty and price are in this unit
   unitFactor           Int              @default(1) // base units inside one selling unit; stock moves qty * unitFactor
+  listPricePiasters    Int?             // the catalog price when the seller overrode it; null = sold at list price
+  priceEditedById      Int?
+  priceEditedBy        User?            @relation("PriceEdits", fields: [priceEditedById], references: [id])
 }
 
 // One document per (partial or full) return. refundCash is paid from the drawer of shiftId.
@@ -200,6 +222,83 @@ model SaleReturnLine {
   ret            SaleReturn @relation(fields: [returnId], references: [id])
   saleLineId     Int
   saleLine       SaleLine   @relation(fields: [saleLineId], references: [id])
+  itemId         Int
+  qty            Int
+  amountPiasters Int
+}
+
+// فاتورة شراء من مورد: بتزود المخزون وتحدث التكلفة (متوسط مرجح) والباقي بينزل على حساب المورد.
+model StockAlert {
+  id            Int       @id @default(autoincrement())
+  itemId        Int
+  item          Item      @relation(fields: [itemId], references: [id])
+  createdAt     DateTime  @default(now())
+  resolvedAt    DateTime?
+  how           String?   // PURCHASE (a purchase invoice covered it) | DISMISSED (a person closed it with a reason)
+  purchaseId    Int?
+  dismissedById Int?
+  dismissedBy   User?     @relation("AlertDismissals", fields: [dismissedById], references: [id])
+  dismissReason String?
+}
+
+model Purchase {
+  id             Int             @id @default(autoincrement())
+  number         Int             @unique // gapless, displayed padded to 8 digits
+  supplierId     Int?
+  supplier       Party?          @relation(fields: [supplierId], references: [id])
+  userId         Int
+  at             DateTime        @default(now())
+  totalPiasters  Int
+  paidPiasters   Int             @default(0) // المدفوع للمورد وقت الفاتورة
+  creditPiasters Int             @default(0) // الباقي على حساب المورد
+  paySource      String          @default("OUTSIDE") // DRAWER: المدفوع نزل من درج الوردية | OUTSIDE: من برّه الدرج أو بنك | CREDIT: آجل كله على المورد
+  shiftId        Int?            // الوردية اللي نزل من درجها المدفوع (DRAWER فقط)
+  shift          Shift?          @relation(fields: [shiftId], references: [id])
+  status         PurchaseStatus  @default(POSTED)
+  note           String?
+  voidReason     String?
+  voidedAt       DateTime?
+  voidById       Int?
+  lines          PurchaseLine[]
+  returns        PurchaseReturn[]
+
+  @@index([at])
+  @@index([supplierId])
+}
+
+model PurchaseLine {
+  id               Int                  @id @default(autoincrement())
+  purchaseId       Int
+  purchase         Purchase             @relation(fields: [purchaseId], references: [id])
+  itemId           Int
+  item             Item                 @relation(fields: [itemId], references: [id])
+  qty              Int // base units (grams for WEIGHT)
+  unitCostPiasters Int // per piece, or per kg for WEIGHT
+  amountPiasters   Int
+  returnLines      PurchaseReturnLine[]
+}
+
+// مرتجع شراء: بضاعة راجعة للمورد، بتنقص المخزون وحساب المورد.
+model PurchaseReturn {
+  id                  Int                  @id @default(autoincrement())
+  number              Int                  @unique
+  purchaseId          Int
+  purchase            Purchase             @relation(fields: [purchaseId], references: [id])
+  userId              Int
+  at                  DateTime             @default(now())
+  reason              String
+  refundTotalPiasters Int
+  lines               PurchaseReturnLine[]
+
+  @@index([at])
+}
+
+model PurchaseReturnLine {
+  id             Int            @id @default(autoincrement())
+  returnId       Int
+  ret            PurchaseReturn @relation(fields: [returnId], references: [id])
+  purchaseLineId Int
+  purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id])
   itemId         Int
   qty            Int
   amountPiasters Int
@@ -250,8 +349,9 @@ model Party {
   phone   String?
   kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
   active  Boolean      @default(true)
-  sales   Sale[]
-  entries PartyEntry[]
+  sales     Sale[]
+  entries   PartyEntry[]
+  purchases Purchase[]
 
   @@unique([kind, name])
 }

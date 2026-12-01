@@ -10,6 +10,14 @@ export class SalesController {
   @Need('sell') @Post('sales') create(@Body() b: any, @Req() r: any) { return this.s.create(r.user.sub, b); }
   @Need('return') @Post('sales/:number/return') ret(@Param('number', ParseIntPipe) n: number, @Body() b: any, @Req() r: any) { return this.s.returnSale(r.user.sub, r.user.perms.includes('return_unlimited'), n, b ?? {}); }
   @Need('shifts_all') @Get('sales/recent') recent(@Query('limit') l?: string) { return this.s.recent(Number(l) || 30); }
+  @Need('void_inv') @Post('sales/:number/void') void(@Param('number', ParseIntPipe) n: number, @Body() b: any, @Req() r: any) { return this.s.void(r.user.sub, n, b?.reason); }
+  @Need('reports') @Get('sales') list(@Query('from') from?: string, @Query('to') to?: string, @Query('number') number?: string, @Query('itemId') itemId?: string, @Query('customer') customer?: string, @Query('amount') amount?: string, @Query('limit') limit?: string) {
+    const ok = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);
+    if (!ok(from) || !ok(to)) fail('التاريخ غير صحيح.', 'اختار التاريخ من التقويم (سنة-شهر-يوم).');
+    return this.s.list({ from: from ? new Date(`${from}T00:00:00`) : undefined, to: to ? new Date(new Date(`${to}T00:00:00`).getTime() + 86400000) : undefined,
+      number: number ? Number(String(number).replace(/^0+(?=\d)/, '')) : undefined, itemId: itemId ? Number(itemId) : undefined,
+      customer: customer?.trim() || undefined, amountPiasters: amount ? Math.round(Number(amount) * 100) : undefined, limit: limit ? Number(limit) : undefined });
+  }
   @Get('sales/mine/last') mine(@Req() r: any) { return this.s.lastOf(r.user.sub); }
   @Get('sales/:number') get(@Param('number', ParseIntPipe) n: number) { return this.s.byNumber(n); }
   @Get('shift') cur(@Req() r: any) { return this.sh.current(r.user.sub); }

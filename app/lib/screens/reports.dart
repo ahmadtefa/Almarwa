@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../api.dart';
 import '../money.dart';
 import '../print_actions.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
 
@@ -61,6 +62,19 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
       return ReportTable('المرتجعات', ['رقم', 'الفاتورة', 'الوقت', 'الكاشير', 'وافق', 'السبب', 'تالف', 'المبلغ', 'نقدي', 'كارت'], [
         for (final r in rows) ['${r['returnNumber']}', '${r['saleNumber']}', _dt(r['at']), r['cashier'], r['approvedBy'] ?? '-', r['reason'], r['damaged'] == true ? 'نعم' : '-', _m(r['totalPiasters']), _m(r['cashPiasters']), _m(r['cardPiasters'])],
       ], totals: ['الإجمالي', '', '', '', '', '', '', _m(d['totalPiasters'] ?? 0), '', ''], notes: by);
+    case 'dead':
+      return ReportTable('الأصناف الراكدة (مابتباعش في الفترة)', ['الصنف', 'الرصيد', 'الرف'], [
+        for (final r in rows) [r['name'], _q(r['unitType'] == 'WEIGHT', r['stock']), '${r['shelf'] ?? '-'}'],
+      ]);
+    case 'pnl':
+      final t = d['totals'] as Map<String, dynamic>;
+      final cats = ((d['expensesByCategory'] ?? []) as List).cast<Map<String, dynamic>>();
+      return ReportTable('أرباح وخسائر الشهر', ['اليوم', 'الفواتير', 'المبيعات', 'المرتجع', 'الصافي', 'التكلفة', 'مجمل الربح', 'المصروفات', 'صافي الربح'], [
+        for (final r in ((d['days'] ?? []) as List).cast<Map<String, dynamic>>()) [
+          r['day'], '${r['count']}', _m(r['grossPiasters']), _m(r['returnsPiasters']), _m(r['netPiasters']),
+          _m((r['netPiasters'] as num).toInt() - (r['profitPiasters'] as num).toInt()), _m(r['profitPiasters']), _m(r['expensesPiasters'] ?? 0), _m(r['profitAfterExpensesPiasters'])],
+      ], totals: ['الإجمالي', '${t['invoices']}', _m(t['grossPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['cogsPiasters']), _m(t['grossProfitPiasters']), _m(t['expensesPiasters']), _m(t['netProfitPiasters'])],
+        notes: ['${d['basis'] ?? ''}', if (cats.isNotEmpty) 'المصروفات بالبند: ${[for (final c in cats) '${c['category']}: ${_m(c['totalPiasters'])}'].join('  |  ')}' else 'مفيش مصروفات في الشهر ده.']);
     case 'stock':
       return ReportTable('المخزون والنواقص', ['الصنف', 'الرصيد', 'الحد الأدنى'], [
         for (final r in ((d['low'] ?? []) as List).cast<Map<String, dynamic>>()) ['${r['name']}', _q(r['unitType'] == 'WEIGHT', r['stock']), _q(r['unitType'] == 'WEIGHT', r['minStock'])],
@@ -69,7 +83,7 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
   return ReportTable('', [], []);
 }
 
-const _tabs = [('day', 'حسب اليوم'), ('item', 'حسب الصنف'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('returns', 'المرتجعات'), ('stock', 'المخزون والنواقص')];
+const _tabs = [('day', 'حسب اليوم'), ('pnl', 'الشهر'), ('item', 'حسب الصنف'), ('dead', 'الراكد'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('returns', 'المرتجعات'), ('balances', 'الأرصدة'), ('stock', 'المخزون والنواقص')];
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, required this.api});
@@ -81,6 +95,7 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   DateTime from = DateTime.now(), to = DateTime.now();
   String tab = 'day';
+  String month = dayText(DateTime.now()).substring(0, 7);
   Map<String, dynamic>? data;
   bool busy = false;
   String shopName = '';
@@ -96,12 +111,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _load() async {
     setState(() => busy = true);
-    final path = tab == 'stock' ? '/reports/stock' : '/reports/${tab == 'day' ? 'by-day' : tab == 'item' ? 'by-item' : tab == 'cashier' ? 'by-cashier' : tab}?from=${dayText(from)}&to=${dayText(to)}';
+    final path = tab == 'stock' ? '/reports/stock'
+      : tab == 'pnl' ? '/reports/pnl?month=$month'
+      : tab == 'balances' ? '/parties/balances'
+      : tab == 'dead' ? '/reports/dead-stock?from=${dayText(from)}&to=${dayText(to)}'
+      : '/reports/${tab == 'day' ? 'by-day' : tab == 'item' ? 'by-item' : tab == 'cashier' ? 'by-cashier' : tab}?from=${dayText(from)}&to=${dayText(to)}';
     final r = await guard(context, () => widget.api.get(path));
     if (mounted) setState(() { data = r as Map<String, dynamic>?; busy = false; });
   }
 
   void _preset(DateTime a, DateTime b) { setState(() { from = a; to = b; }); _load(); }
+
+  void _shiftMonth(int d) {
+    final y = int.parse(month.substring(0, 4)), m = int.parse(month.substring(5, 7)) + d;
+    final dt = DateTime(y, m, 1);
+    setState(() => month = '${dt.year}-${dt.month.toString().padLeft(2, '0')}');
+    _load();
+  }
 
   Future<void> _pick(bool isFrom) async {
     final d = await showDatePicker(context: context, initialDate: isFrom ? from : to, firstDate: DateTime(2020), lastDate: DateTime.now().add(const Duration(days: 1)));
@@ -110,7 +136,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     _load();
   }
 
-  String get period => tab == 'stock' ? 'الآن' : 'من ${dayText(from)} إلى ${dayText(to)}';
+  String get period => tab == 'stock' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
 
   Future<void> _csv(ReportTable t) async {
     try {
@@ -138,13 +164,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final now = DateTime.now(), today = DateTime(now.year, now.month, now.day);
     return Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        OutlinedButton.icon(key: const Key('fromBtn'), onPressed: () => _pick(true), icon: const Icon(Icons.event), label: Text('من ${dayText(from)}')),
-        OutlinedButton.icon(key: const Key('toBtn'), onPressed: () => _pick(false), icon: const Icon(Icons.event), label: Text('إلى ${dayText(to)}')),
-        ActionChip(key: const Key('pToday'), label: const Text('النهارده'), onPressed: () => _preset(today, today)),
-        ActionChip(label: const Text('إمبارح'), onPressed: () => _preset(today.subtract(const Duration(days: 1)), today.subtract(const Duration(days: 1)))),
-        ActionChip(label: const Text('آخر 7 أيام'), onPressed: () => _preset(today.subtract(const Duration(days: 6)), today)),
-        ActionChip(label: const Text('الشهر ده'), onPressed: () => _preset(DateTime(now.year, now.month, 1), today)),
-        ActionChip(label: const Text('الشهر اللي فات'), onPressed: () => _preset(DateTime(now.year, now.month - 1, 1), DateTime(now.year, now.month, 0))),
+        if (tab == 'pnl') ...[
+          IconButton(key: const Key('monthPrev'), icon: const Icon(Icons.chevron_right), onPressed: () => _shiftMonth(-1)),
+          Text(month, key: const Key('monthLabel'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          IconButton(key: const Key('monthNext'), icon: const Icon(Icons.chevron_left), onPressed: () => _shiftMonth(1)),
+        ] else if (tab != 'stock' && tab != 'balances') ...[
+          OutlinedButton.icon(key: const Key('fromBtn'), onPressed: () => _pick(true), icon: const Icon(Icons.event), label: Text('من ${dayText(from)}')),
+          OutlinedButton.icon(key: const Key('toBtn'), onPressed: () => _pick(false), icon: const Icon(Icons.event), label: Text('إلى ${dayText(to)}')),
+        ],
+        if (tab != 'pnl' && tab != 'stock' && tab != 'balances') ...[
+          ActionChip(key: const Key('pToday'), label: const Text('النهارده'), onPressed: () => _preset(today, today)),
+          ActionChip(label: const Text('إمبارح'), onPressed: () => _preset(today.subtract(const Duration(days: 1)), today.subtract(const Duration(days: 1)))),
+          ActionChip(label: const Text('آخر 7 أيام'), onPressed: () => _preset(today.subtract(const Duration(days: 6)), today)),
+          ActionChip(label: const Text('الشهر ده'), onPressed: () => _preset(DateTime(now.year, now.month, 1), today)),
+          ActionChip(label: const Text('الشهر اللي فات'), onPressed: () => _preset(DateTime(now.year, now.month - 1, 1), DateTime(now.year, now.month, 0))),
+        ],
         if (t != null) ...[
           OutlinedButton.icon(key: const Key('exportCsv'), onPressed: () => _csv(t), icon: const Icon(Icons.table_view), label: const Text('تصدير إكسل')),
           OutlinedButton.icon(key: const Key('printReport'), onPressed: () => _print(t), icon: const Icon(Icons.print), label: const Text('طباعة')),
@@ -158,8 +192,43 @@ class _ReportsScreenState extends State<ReportsScreen> {
         selected: {tab}, onSelectionChanged: (v) { setState(() { tab = v.first; data = null; }); _load(); },
       )),
       const SizedBox(height: 8),
-      Expanded(child: busy || t == null ? const Center(child: CircularProgressIndicator()) : _view(t)),
+      Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : tab == 'balances' ? _balancesView() : (t == null ? const Center(child: CircularProgressIndicator()) : _view(t))),
     ]));
+  }
+
+  Widget _balancesView() {
+    final rows = ((data?['rows'] ?? []) as List).cast<Map<String, dynamic>>();
+    final rec = (data?['receivablesPiasters'] as num?)?.toInt() ?? 0, pay = (data?['payablesPiasters'] as num?)?.toInt() ?? 0;
+    if (rows.isEmpty) return const Center(child: Text('مفيش أرصدة مفتوحة. كل الحسابات صفر.', key: Key('emptyBalances')));
+    return ListView(children: [
+      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('ليّنا على العملاء: ${fmtMoney(rec)}   |   علينا للموردين: ${fmtMoney(pay)}',
+        key: const Key('balancesTotals'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+      for (final r in rows) ListTile(
+        key: Key('balance-${r['id']}'),
+        title: Text(r['name']),
+        subtitle: Text('${r['kind']}' == 'SUPPLIER' ? 'مورد' : 'عميل'),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(fmtMoney(r['remainingPiasters']), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+          if ((r['phone'] as String?)?.isNotEmpty == true)
+            IconButton(key: Key('wa-${r['id']}'), tooltip: 'تذكير واتساب', icon: const Icon(Icons.chat, color: Colors.green), onPressed: () => _whatsapp(r)),
+        ]),
+      ),
+    ]);
+  }
+
+  Future<void> _whatsapp(Map<String, dynamic> r) async {
+    final supplier = '${r['kind']}' == 'SUPPLIER';
+    final phone = '${r['phone']}'.replaceAll(RegExp(r'[^0-9]'), '');
+    final intl = phone.startsWith('0') ? '2${phone}' : phone;
+    final msg = supplier
+        ? 'أهلاً ${r['name']}، ده تذكير من $shopName: علينا لحضرتك ${fmtMoney(r['remainingPiasters'])} جنيه. هنسوّيها قريب إن شاء الله.'
+        : 'أهلاً ${r['name']}، ده تذكير من $shopName: عليك ${fmtMoney(r['remainingPiasters'])} جنيه. نتمنى السداد في أقرب وقت. شكراً.';
+    final uri = Uri.parse('https://wa.me/$intl?text=${Uri.encodeComponent(msg)}');
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر فتح واتساب. تأكد إن التليفون عليه واتساب والرقم صحيح.', error: true);
+    }
   }
 
   Widget _view(ReportTable t) {

@@ -25,7 +25,7 @@ export class ReportsController {
   constructor(private db: PrismaService) {}
 
   private async load(q: { start: Date; end: Date }) {
-    const sales = await this.db.sale.findMany({ where: { at: { gte: q.start, lt: q.end } }, orderBy: { number: 'asc' },
+    const sales = await this.db.sale.findMany({ where: { at: { gte: q.start, lt: q.end }, status: { not: 'VOID' } }, orderBy: { number: 'asc' },
       include: { lines: { include: { item: { select: { name: true, unitType: true } } } }, user: { select: { fullName: true } } } });
     const returns = await this.db.saleReturn.findMany({ where: { at: { gte: q.start, lt: q.end } }, orderBy: { number: 'asc' },
       include: { lines: { include: { saleLine: { include: { item: { select: { name: true, unitType: true } } } } } }, sale: { select: { number: true } }, },
@@ -37,7 +37,13 @@ export class ReportsController {
 
   /** Sales per day: count, sales, cash/card kept, discounts, returns, net and profit. */
   @Need('reports') @Get('by-day') async byDay(@Query('from') from?: string, @Query('to') to?: string) {
-    const q = range(from, to), { sales, returns } = await this.load(q);
+    const q = range(from, to);
+    return { from: q.from, to: q.to, ...(await this.dayRows(q)) };
+  }
+
+  /** The single per-day calculation every screen shares, so numbers never disagree. */
+  private async dayRows(q: { from: string; to: string; start: Date; end: Date }) {
+    const { sales, returns } = await this.load(q);
     const days = new Map<string, any>();
     const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0 }); return days.get(k); };
     for (const s of sales) {
@@ -50,21 +56,58 @@ export class ReportsController {
     for (const e of exps) row(dayKey(e.at)).expensesPiasters += e.amountPiasters;
     const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters, profitAfterExpensesPiasters: r.profitPiasters - r.expensesPiasters }));
     const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
-    return { from: q.from, to: q.to, rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
+    return { rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
       discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters') } };
   }
 
+  /**
+   * Monthly profit and loss, day by day, on the exact by-day calculation.
+   * Net sales (after returns) - cost of goods sold = gross profit; minus expenses (by category) = net profit.
+   */
+  @Need('reports') @Get('pnl') async pnl(@Query('month') month?: string) {
+    const m = month ?? dayKey(new Date()).slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) fail('الشهر غير صحيح.', 'اختار الشهر من القائمة (سنة-شهر).');
+    const [y, mo] = m.split('-').map(Number);
+    if (mo < 1 || mo > 12) fail('الشهر غير صحيح.', 'اختار الشهر من القائمة.');
+    const last = new Date(y, mo, 0);
+    const q = range(`${m}-01`, dayKey(last));
+    const { rows, totals } = await this.dayRows(q);
+    const exps = await this.db.expense.findMany({ where: { at: { gte: q.start, lt: q.end } }, include: { category: { select: { name: true } } } });
+    const byCat = new Map<string, number>();
+    for (const e of exps) byCat.set(e.category.name, (byCat.get(e.category.name) ?? 0) + e.amountPiasters);
+    const cogs = totals.netPiasters - totals.profitPiasters;
+    return { month: m, basis: 'الفترة على أساس تاريخ كل عملية زي ما اتسجلت، من غير تسوية استحقاق.', days: rows,
+      expensesByCategory: [...byCat.entries()].map(([category, totalPiasters]) => ({ category, totalPiasters })).sort((a, b) => b.totalPiasters - a.totalPiasters),
+      totals: { invoices: totals.count, grossPiasters: totals.grossPiasters, returnsPiasters: totals.returnsPiasters, netPiasters: totals.netPiasters,
+        cogsPiasters: cogs, grossProfitPiasters: totals.profitPiasters, expensesPiasters: totals.expensesPiasters, netProfitPiasters: totals.profitAfterExpensesPiasters } };
+  }
+
   /** Per product: quantity and value sold (before invoice-level discount), profit, and what came back. */
-  @Need('reports') @Get('by-item') async byItem(@Query('from') from?: string, @Query('to') to?: string) {
+  @Need('reports') @Get('by-item') async byItem(@Query('from') from?: string, @Query('to') to?: string, @Query('itemId') itemId?: string) {
     const q = range(from, to), { sales, returns } = await this.load(q);
+    const only = itemId ? Number(itemId) : undefined;
     const m = new Map<number, any>();
     const row = (id: number, name: string, weight: boolean) => { if (!m.has(id)) m.set(id, { itemId: id, name, isWeight: weight, qty: 0, totalPiasters: 0, profitPiasters: 0, returnedQty: 0, returnedPiasters: 0 }); return m.get(id); };
     for (const s of sales) for (const l of s.lines) {
+      if (only && l.itemId !== only) continue;
       const w = l.item.unitType === 'WEIGHT', net = lineAmount(l.item.unitType, l.unitPricePiasters, l.qty) - l.lineDiscountPiasters;
       const r = row(l.itemId, l.item.name, w); r.qty += l.qty * l.unitFactor; r.totalPiasters += net; r.profitPiasters += net - costOf(w, l.unitCostPiasters, l.qty);
     }
-    for (const x of returns) for (const l of x.lines) { const r = row(l.itemId, l.saleLine.item.name, l.saleLine.item.unitType === 'WEIGHT'); r.returnedQty += l.qty * l.saleLine.unitFactor; r.returnedPiasters += l.amountPiasters; }
+    for (const x of returns) for (const l of x.lines) {
+      if (only && l.itemId !== only) continue;
+      const r = row(l.itemId, l.saleLine.item.name, l.saleLine.item.unitType === 'WEIGHT'); r.returnedQty += l.qty * l.saleLine.unitFactor; r.returnedPiasters += l.amountPiasters;
+    }
     return { from: q.from, to: q.to, rows: [...m.values()].sort((a, b) => b.totalPiasters - a.totalPiasters) };
+  }
+
+  /** Dead stock: active items with no sale in the period (best-selling is by-item, sorted by value). */
+  @Need('reports') @Get('dead-stock') async deadStock(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to);
+    const sold = await this.db.saleLine.findMany({ where: { sale: { at: { gte: q.start, lt: q.end }, status: { not: 'VOID' } } }, select: { itemId: true } });
+    const ids = [...new Set(sold.map(l => l.itemId))];
+    const rows = await this.db.item.findMany({ where: { active: true, id: { notIn: ids.length ? ids : [0] } }, orderBy: { name: 'asc' },
+      select: { id: true, name: true, stock: true, shelf: true, costPiasters: true } });
+    return { from: q.from, to: q.to, rows };
   }
 
   @Need('reports') @Get('by-cashier') async byCashier(@Query('from') from?: string, @Query('to') to?: string) {

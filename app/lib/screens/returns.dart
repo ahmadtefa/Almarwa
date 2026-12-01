@@ -182,7 +182,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       const SizedBox(height: 8),
       Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ListTile(
-          title: Text('فاتورة رقم ${sale!['number']} - ${fmtMoney(sale!['totalPiasters'])}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Text('فاتورة رقم ${fmtInvNo(sale!['number'])} - ${fmtMoney(sale!['totalPiasters'])}', style: const TextStyle(fontWeight: FontWeight.bold)),
           subtitle: Text('${sale!['status'] == 'POSTED' ? '' : (sale!['status'] == 'RETURNED' ? 'اترجعت بالكامل. ' : 'اترجع جزء منها. ')}الكاشير: ${(sale!['user'] as Map?)?['fullName'] ?? ''}'),
           trailing: TextButton.icon(key: const Key('reprintSale'), onPressed: _reprintSale, icon: const Icon(Icons.print), label: const Text('نسخة من الفاتورة')),
         ),
@@ -221,7 +221,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   List<Widget> _doneView(ColorScheme cs) => [
         const SizedBox(height: 8),
         Card(color: cs.primaryContainer, child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('اتسجل المرتجع رقم ${done!['returnNumber']} عن الفاتورة ${done!['number']}', key: const Key('returnDone'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text('اتسجل المرتجع رقم ${fmtInvNo(done!['returnNumber'])} عن الفاتورة ${fmtInvNo(done!['number'])}', key: const Key('returnDone'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
           Text('رجّع للعميل: ${fmtMoney(done!['refundPiasters'])}', style: const TextStyle(fontSize: 20)),
           if ((done!['refundCashPiasters'] as int) > 0) Text('نقدي من الدرج: ${fmtMoney(done!['refundCashPiasters'])}', key: const Key('refundCash')),

@@ -84,6 +84,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
         row('الفكة اللي فتحت بيها', m['floatPiasters']),
         if ((m['cashRefundsPiasters'] as int) > 0) row('مرتجعات نقدي (خارجة من الدرج)', -(m['cashRefundsPiasters'] as int)),
         if ((m['drawerExpensesPiasters'] as int) > 0) row('مصروفات من الدرج', -(m['drawerExpensesPiasters'] as int)),
+        if (((m['drawerPurchasesPiasters'] ?? 0) as num) > 0) row('مشتريات من الدرج', -((m['drawerPurchasesPiasters'] as num).toInt())),
         if ((m['customerSupplierCashPiasters'] as int) != 0) row('دفعات عملاء وموردين نقدي', m['customerSupplierCashPiasters']),
         const Divider(),
         row('المفروض يكون في الدرج', m['expectedPiasters'], bold: true, key: 'sumExpected'),

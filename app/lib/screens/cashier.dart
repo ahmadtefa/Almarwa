@@ -30,6 +30,8 @@ class _CashierScreenState extends State<CashierScreen> {
   List<dynamic> cats = [];
   int? catId;
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
+  /// Item cost per selling unit, remembered as items are added. Only present for users with the cost permission; the server strips it for everyone else.
+  final Map<String, int> _costs = {};
   String? logoB64;
   PrintPrefs pp = PrintPrefs();
   ShopInfo get shopInfo => ShopInfo.fromSettings(shop, logoB64);
@@ -68,8 +70,11 @@ class _CashierScreenState extends State<CashierScreen> {
       if (pick == null) return;
       if (pick.isNotEmpty) unit = pick;
     }
+    final baseCost = i['costPiasters'] as int?;
+    if (baseCost != null) _costs['${i['id']}'] = baseCost;
     if (unit != null) {
-      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name']));
+      if (baseCost != null) _costs['${i['id']}:${unit['id']}'] = baseCost * (unit['factor'] as int? ?? 1);
+      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}'));
       return;
     }
     if (isW) {
@@ -78,7 +83,7 @@ class _CashierScreenState extends State<CashierScreen> {
       if (g == null) return;
       qty = g;
     }
-    setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty));
+    setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}'));
   }
 
   Future<void> _loadCats() async {
@@ -160,11 +165,14 @@ class _CashierScreenState extends State<CashierScreen> {
     await showDialog(
       context: context,
       builder: (_) => AlertDialog(scrollable: true, 
-        title: Text('فاتورة رقم ${sale['number']}'),
+        title: Text('فاتورة رقم ${fmtInvNo(sale['number'])}'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('الإجمالي: ${fmtMoney(sale['totalPiasters'])}', style: const TextStyle(fontSize: 18)),
           Text('نقدي: ${fmtMoney(sale['cashPiasters'])}   كارت: ${fmtMoney(sale['cardPiasters'])}'),
           const SizedBox(height: 12),
+          Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(key: const Key('salePreview'), onPressed: () async {
+            await showPdfPreview(context, 'preview', () => buildReceiptPdf(receiptFromSale(sale as Map<String, dynamic>, shopInfo, reprint: true)));
+          }, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة'))),
           const Text('الباقي للعميل', style: TextStyle(fontSize: 16)),
           Text(fmtMoney(sale['changePiasters']), key: const Key('change'), style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Brand.money)),
         ]),
@@ -207,7 +215,7 @@ class _CashierScreenState extends State<CashierScreen> {
       final data = ReceiptData(
         shopName: shopInfo.name, footer: shopInfo.footer, address: shopInfo.address, phone: shopInfo.phone, logo: decodeLogo(logoB64), cashier: widget.api.name,
         number: sale['number'], at: DateTime.now(), reprint: reprint,
-        lines: [for (final l in c.lines) ReceiptLine(l.label, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total)],
+        lines: [for (final l in c.lines) ReceiptLine(l.label, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total, code: l.code)],
         subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
         cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']);
       await printReceipt(data, prefs: pp, silent: silent);
@@ -231,6 +239,18 @@ class _CashierScreenState extends State<CashierScreen> {
       final u = {for (final i in all) for (final x in (i['units'] as List? ?? [])) x['id'] as int: x['pricePiasters'] as int};
       if (mounted) setState(() => cart.refreshPrices(m, unitPrices: u));
     } catch (_) {/* the message above already told the cashier to check the prices */}
+  }
+
+  /// F1: start a fresh invoice. A filled cart asks first, so a tap never loses a sale by accident.
+  Future<void> _newInvoice() async {
+    if (cart.isEmpty) { _refocus(); return; }
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('فاتورة جديدة؟'),
+      content: const Text('الفاتورة الحالية هتتمسح. لو عايز تحتفظ بيها اضغط F6 (تعليق) الأول.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('newInvoiceConfirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('امسح وابدأ جديدة'))],
+    ));
+    if (ok == true) setState(() => cart.clear());
+    _refocus();
   }
 
   Future<void> _return() async {
@@ -285,10 +305,13 @@ class _CashierScreenState extends State<CashierScreen> {
     final cs = Theme.of(context).colorScheme;
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.f1): _newInvoice,
         const SingleActivator(LogicalKeyboardKey.f2): () { if (!cart.isEmpty) _pay(); },
         const SingleActivator(LogicalKeyboardKey.f4): () { if (!cart.isEmpty) _discount(); },
+        const SingleActivator(LogicalKeyboardKey.f5): _return,
         const SingleActivator(LogicalKeyboardKey.f6): _hold,
         const SingleActivator(LogicalKeyboardKey.f7): _resume,
+        const SingleActivator(LogicalKeyboardKey.f8): () { if (!cart.isEmpty) _pay(); },
       },
       child: LayoutBuilder(builder: (context, box) {
         const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
@@ -416,6 +439,10 @@ class _CashierScreenState extends State<CashierScreen> {
             IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
             SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
             IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
+            if (l.overridePricePiasters != null)
+              Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+            InkWell(onTap: widget.api.can('price_edit') ? () => _editPrice(l) : null,
+              child: Text(fmtMoney(l.effectivePricePiasters), style: TextStyle(fontSize: 14, decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null))),
             const Spacer(),
             Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
@@ -476,7 +503,16 @@ class _CashierScreenState extends State<CashierScreen> {
                     IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
                   ]),
                 ),
-                SizedBox(width: _wPrice, child: Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center)),
+                SizedBox(width: _wPrice, child: InkWell(
+                  onTap: widget.api.can('price_edit') ? () => _editPrice(l) : null,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (l.overridePricePiasters != null)
+                      Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+                    Text('${fmtMoney(l.effectivePricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center,
+                      style: TextStyle(decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null)),
+                  ]),
+                )),
                 SizedBox(width: _wTotal, child: Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
                 SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); })),
               ]),
@@ -485,6 +521,42 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
       ),
     ]);
+  }
+
+  /// The small icon-only toggle: this invoice's cost, for a permitted user pricing a discount.
+  bool _costVisible = false;
+  int? get _cartCost {
+    if (cart.isEmpty) return null;
+    var sum = 0;
+    for (final l in cart.lines) {
+      final c = _costs[l.unitId != null ? '${l.itemId}:${l.unitId}' : '${l.itemId}'];
+      if (c == null) return null; // an item was added before its cost was known
+      sum += lineAmount(l.isWeight, c, l.qty);
+    }
+    return sum;
+  }
+
+
+  /// Type a new price for one line (price_edit permission). The list price stays struck through next to it.
+  Future<void> _editPrice(CartLine l) async {
+    final t = TextEditingController(text: fmtMoney(l.effectivePricePiasters).replaceAll(',', ''));
+    var cleared = false;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('سعر «${l.label}»'),
+      content: TextField(key: const Key('priceEditField'), controller: t, autofocus: true, keyboardType: TextInputType.number,
+        decoration: InputDecoration(labelText: l.isWeight ? 'سعر الكيلو الجديد' : 'السعر الجديد', hintText: fmtMoney(l.pricePiasters))),
+      actions: [
+        if (l.overridePricePiasters != null) TextButton(key: const Key('priceEditClear'), onPressed: () { cleared = true; Navigator.pop(ctx, true); }, child: const Text('رجوع لسعر القايمة')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('priceEditSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
+      ],
+    ));
+    if (ok != true) { _refocus(); return; }
+    if (cleared) { setState(() => l.overridePricePiasters = null); _refocus(); return; }
+    final p = parseMoney(t.text);
+    if (p == null || p < 0) { if (mounted) toast(context, 'السعر غير صحيح. اكتب أرقام فقط مثل 12 أو 12.50.', error: true); _refocus(); return; }
+    setState(() => l.overridePricePiasters = p == l.pricePiasters ? null : p);
+    _refocus();
   }
 
   Widget _summary(ColorScheme cs) {
@@ -516,9 +588,19 @@ class _CashierScreenState extends State<CashierScreen> {
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(children: [
-            row('عدد الأصناف', '${cart.lines.length}'),
+            Row(children: [
+              Expanded(child: row('عدد الأصناف', '${cart.lines.length}')),
+              if (widget.api.can('cost') && has)
+                IconButton(key: const Key('cartCostBtn'), tooltip: 'تكلفة الفاتورة', visualDensity: VisualDensity.compact,
+                  icon: Icon(_costVisible ? Icons.privacy_tip : Icons.privacy_tip_outlined, size: 18),
+                  onPressed: () { setState(() => _costVisible = !_costVisible); _refocus(); }),
+            ]),
             row('المجموع', fmtMoney(cart.subtotal)),
             if (cart.discountPiasters > 0) row('الخصم', '- ${fmtMoney(cart.discountPiasters)}'),
+            if (_costVisible && widget.api.can('cost') && has) ...[
+              row('التكلفة', _cartCost == null ? 'غير معروفة لصنف في الفاتورة' : fmtMoney(_cartCost!)),
+              if (_cartCost != null) row('الربح', fmtMoney(cart.total - _cartCost!)),
+            ],
           ]),
         ),
       ),
