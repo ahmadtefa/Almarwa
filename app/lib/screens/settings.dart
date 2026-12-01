@@ -1,6 +1,8 @@
 import '../menu_prefs.dart';
 import 'dart:convert';
 import 'dart:io' show File;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import '../lan.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -54,9 +56,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool loadingPrinters = false;
   Uint8List? logoBytes;
   String? serverMsg;
+  List<LanAddress>? lan; LanAddress? lanPick; bool scanning = false;
+  int get _port => Uri.tryParse(widget.api.baseUrl)?.port ?? 3100;
+  Future<void> _loadLan() async { final l = await localLanAddresses(); if (!mounted) return; setState(() { lan = l; lanPick = l.isEmpty ? null : l.first; }); }
+  Future<void> _scan() async {
+    setState(() { scanning = true; serverMsg = 'بدوّر على السيرفر في الشبكة...'; });
+    final mine = lan ?? await localLanAddresses();
+    final f = mine.isEmpty ? null : await findServerOnLan(mine);
+    if (!mounted) return;
+    setState(() { scanning = false; if (f != null) { server.text = f; serverMsg = 'لقيت السيرفر: $f. اضغط «حفظ العنوان».'; } else { serverMsg = mine.isEmpty ? 'الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش السيرفر. اتأكد إن جهاز السيرفر شغال ومتوصل بنفس الشبكة، أو اكتب عنوانه بإيدك.'; } });
+  }
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() { super.initState(); _load(); _loadLan(); }
 
   Future<void> _load() async {
     final s = await guard(context, () => widget.api.get('/settings'));
@@ -227,9 +239,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي'))),
       const Divider(height: 32),
       Text('الاتصال بالسيرفر', style: Theme.of(context).textTheme.titleMedium),
+      if (!kIsWeb) Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('عنوان هذا الجهاز على الشبكة', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        if (lan == null) const Text('بنقرا عنوان الجهاز...')
+        else if (lan!.isEmpty) const Text('الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وبعدين اضغط «حدّث».', key: Key('lanNone'))
+        else ...[
+          if (lan!.length > 1) Padding(padding: const EdgeInsets.only(bottom: 6), child: DropdownButton<LanAddress>(key: const Key('lanChoose'), value: lanPick, isExpanded: true, items: [for (final a in lan!) DropdownMenuItem(value: a, child: Text('${a.ip}  (${a.name})', textDirection: TextDirection.ltr))], onChanged: (v) => setState(() => lanPick = v))),
+          Row(children: [
+            Expanded(child: SelectableText('http://${lanPick!.ip}:$_port', key: const Key('lanAddress'), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            IconButton(key: const Key('lanCopy'), tooltip: 'انسخ', icon: const Icon(Icons.copy), onPressed: () async { await Clipboard.setData(ClipboardData(text: 'http://${lanPick!.ip}:$_port')); if (mounted) toast(context, 'اتنسخ العنوان.'); }),
+          ]),
+          const Text('لو دا جهاز السيرفر: اكتب العنوان دا على باقي الأجهزة في خانة «عنوان السيرفر».', style: TextStyle(fontSize: 12)),
+        ],
+        Align(alignment: AlignmentDirectional.centerStart, child: TextButton(key: const Key('lanRefresh'), onPressed: _loadLan, child: const Text('حدّث'))),
+      ]))),
       LabeledField('عنوان السيرفر', hint: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.', TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration())),
       Row(children: [
         OutlinedButton(key: const Key('testServer'), onPressed: () async { try { await Api(server.text.trim()).get('/ping'); setState(() => serverMsg = 'الاتصال شغال.'); } on ApiError catch (e) { setState(() => serverMsg = e.message); } }, child: const Text('جرّب الاتصال')),
+        const SizedBox(width: 8),
+        if (!kIsWeb) OutlinedButton(key: const Key('findServer'), onPressed: scanning ? null : _scan, child: const Text('دوّر على السيرفر')),
         const SizedBox(width: 8),
         FilledButton(key: const Key('saveServer'), onPressed: () async { widget.api.baseUrl = server.text.trim(); try { await (await SharedPreferences.getInstance()).setString('serverUrl', widget.api.baseUrl); } catch (_) {} if (mounted) toast(context, 'اتحفظ عنوان السيرفر.'); }, child: const Text('حفظ العنوان')),
       ]),

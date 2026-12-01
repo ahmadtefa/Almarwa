@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io' show File, Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../lan.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import '../api.dart';
@@ -121,7 +122,11 @@ class _LoginScreenState extends State<LoginScreen> {
       if (saved != null && mounted) { setState(() => url.text = saved); return; }
       // first run on the server PC: the server may be on 3101.. if 3100 was busy
       final found = await widget.api.findLocalServer();
-      if (found != null && mounted) setState(() => url.text = found);
+      if (found != null && mounted) { setState(() => url.text = found); return; }
+      // not on the server PC: look for the server on the same network
+      final lan = await localLanAddresses();
+      final onLan = lan.isEmpty ? null : await findServerOnLan(lan);
+      if (onLan != null && mounted) setState(() => url.text = onLan);
     }).catchError((_) {});
   }
 
