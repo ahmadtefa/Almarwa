@@ -109,7 +109,9 @@ jobs:
           foreach ($d in $crt) {
             if (-not (Test-Path "$env:SystemRoot\System32\$d")) { throw "VC runtime $d missing on the build machine" }
             Copy-Item "$env:SystemRoot\System32\$d" "$s/$d"
-            Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | ForEach-Object { Copy-Item "$env:SystemRoot\System32\$d" (Join-Path $_.DirectoryName $d) -Force }
+            # The server bundle is assembled later in this step, so the PostgreSQL tree may not be here yet.
+            # The verification step below fails the build if a DLL is missing beside a staged postgres.exe.
+            Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item "$env:SystemRoot\System32\$d" (Join-Path $_.DirectoryName $d) -Force }
           }
           # web app served by the server on the same port (http://SERVER-IP:3100 in any browser)
           Push-Location app
