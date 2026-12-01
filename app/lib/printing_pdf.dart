@@ -149,12 +149,12 @@ Future<Uint8List> buildCardPdf(String shop, String name, String code) async {
 }
 
 /// A report table on A4 (logo, shop name, title, period, table). Wide columns share the width equally.
-Future<Uint8List> buildTablePdf({required String shop, Uint8List? logo, required String title, required String period, required List<String> headers, required List<List<String>> rows, List<String>? totals}) async {
+Future<Uint8List> buildTablePdf({required String shop, Uint8List? logo, required String title, required String period, required List<String> headers, required List<List<String>> rows, List<String>? totals, String paperKind = 'A4'}) async {
   final doc = pw.Document(theme: await _theme());
   pw.MemoryImage? img;
   if (logo != null) { try { img = pw.MemoryImage(logo); } catch (_) {} }
   doc.addPage(pw.MultiPage(
-    pageFormat: PdfPageFormat.a4,
+    pageFormat: paperKind == 'A5' ? PdfPageFormat.a5 : PdfPageFormat.a4,
     textDirection: pw.TextDirection.rtl,
     margin: const pw.EdgeInsets.all(28),
     header: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
@@ -174,3 +174,49 @@ Future<Uint8List> buildTablePdf({required String shop, Uint8List? logo, required
   ));
   return doc.save();
 }
+
+/// One line of a blind count sheet: the item, its code and its shelf. There is no field for a
+/// quantity here, so a stock figure cannot reach the paper by construction, not by care.
+class ShelfCountLine {
+  const ShelfCountLine({required this.name, this.barcode = '', this.shelf = ''});
+  final String name, barcode, shelf;
+  /// Takes an item row and keeps exactly these three fields; nothing else is carried over.
+  factory ShelfCountLine.of(Map<String, dynamic> i) =>
+      ShelfCountLine(name: '${i['name'] ?? ''}', barcode: '${i['barcode'] ?? ''}', shelf: '${i['shelf'] ?? ''}');
+}
+
+/// A count sheet must be blind: the paper carries the item, its code, its shelf and an empty
+/// counted cell, and no figure the system already knows. The rows are built here so the rule is
+/// one function, not a habit on a screen.
+List<List<String>> shelfCountRows(List<ShelfCountLine> items) => [
+      for (final i in items) [i.name, i.barcode, i.shelf, ''],
+    ];
+
+/// The printed shelf count sheet: one row per item, the counted column empty, A4 or A5.
+Future<Uint8List> buildShelfCountPdf({required String shop, Uint8List? logo, required String shelfLabel, required List<ShelfCountLine> items, String paperKind = 'A4'}) =>
+    buildTablePdf(shop: shop, logo: logo, title: 'ورقة جرد', period: shelfLabel,
+      headers: const ['الصنف', 'الكود', 'الرف', 'المعدود'], rows: shelfCountRows(items), paperKind: paperKind);
+
+/// The shift figures on paper: the same numbers the shift screen shows, nothing recalculated.
+List<List<String>> shiftRows(Map<String, dynamic> m, {int? countedPiasters, int? differencePiasters}) {
+  String money(dynamic v) => fmtMoney((v as num?)?.toInt() ?? 0);
+  final rows = <List<String>>[
+    ['إجمالي المبيعات (${m['salesCount'] ?? 0} فاتورة)', money(m['salesTotalPiasters'])],
+    ['مبيعات نقدي (بعد الباقي للعميل)', money(m['cashSalesPiasters'])],
+    ['مبيعات كارت', money(m['cardSalesPiasters'])],
+    if (((m['creditSalesPiasters'] as num?) ?? 0) > 0) ['مبيعات آجل', money(m['creditSalesPiasters'])],
+    ['الفكة اللي فتحت بيها', money(m['floatPiasters'])],
+    if (((m['cashRefundsPiasters'] as num?) ?? 0) > 0) ['مرتجعات نقدي (خارجة من الدرج)', money(-(m['cashRefundsPiasters'] as num).toInt())],
+    if (((m['drawerExpensesPiasters'] as num?) ?? 0) > 0) ['مصروفات من الدرج', money(-(m['drawerExpensesPiasters'] as num).toInt())],
+    if (((m['drawerPurchasesPiasters'] as num?) ?? 0) > 0) ['مشتريات من الدرج', money(-(m['drawerPurchasesPiasters'] as num).toInt())],
+    if (((m['customerSupplierCashPiasters'] as num?) ?? 0) != 0) ['دفعات عملاء وموردين نقدي', money(m['customerSupplierCashPiasters'])],
+    ['المفروض يكون في الدرج', money(m['expectedPiasters'])],
+    if (countedPiasters != null) ['المعدود', money(countedPiasters)],
+    if (differencePiasters != null) [differencePiasters == 0 ? 'الفرق (مظبوط)' : differencePiasters > 0 ? 'الفرق (زيادة)' : 'الفرق (عجز)', money(differencePiasters)],
+  ];
+  return rows;
+}
+
+Future<Uint8List> buildShiftPdf({required String shop, Uint8List? logo, required String period, required Map<String, dynamic> summary, int? countedPiasters, int? differencePiasters, String paperKind = 'A4'}) =>
+    buildTablePdf(shop: shop, logo: logo, title: 'ملخص الوردية', period: period,
+      headers: const ['البند', 'المبلغ'], rows: shiftRows(summary, countedPiasters: countedPiasters, differencePiasters: differencePiasters), paperKind: paperKind);

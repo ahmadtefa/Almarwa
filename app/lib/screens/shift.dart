@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 import 'ui.dart';
 
 /// Close result: amounts shown unless the owner hid the drawer from cashiers (then only MATCH/SHORT/OVER).
@@ -24,6 +26,7 @@ class ShiftScreen extends StatefulWidget {
 }
 
 class _ShiftScreenState extends State<ShiftScreen> {
+  Map<String, dynamic>? lastClose; // the close answer, so the printed sheet carries the counted and the difference
   Map<String, dynamic>? shift;
   List<dynamic> others = [];
   bool loaded = false;
@@ -60,8 +63,25 @@ class _ShiftScreenState extends State<ShiftScreen> {
     final r = await guard(context, () => widget.api.post('/shift/close', {'countedPiasters': v}));
     if (r != null) {
       result = shiftResultText(r as Map<String, dynamic>, v);
+      lastClose = r as Map<String, dynamic>;
     }
     _load();
+  }
+
+  /// The shift figures on paper, from this screen, A4 or A5 as chosen in Settings.
+  Future<void> _printShift() async {
+    final m = sum;
+    if (m == null) return;
+    try {
+      final pp = await PrintPrefs.load();
+      final shop = await widget.api.get('/settings');
+      final lg = await widget.api.get('/settings/logo').catchError((_) => <String, dynamic>{});
+      await printSheet('shift-close', () => buildShiftPdf(shop: '${(shop as Map)['shopName']}', logo: decodeLogo('${(lg as Map)['data'] ?? ''}'),
+        period: shift == null ? '' : 'من ${shift!['openedAt'].toString().substring(0, 16).replaceAll('T', ' ')}',
+        summary: m, countedPiasters: lastClose?['countedPiasters'] as int?, differencePiasters: lastClose?['differencePiasters'] as int?, paperKind: pp.paperKind));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد من الطابعة وجرّب تاني.', error: true);
+    }
   }
 
   Widget _summaryCard(Map<String, dynamic> m) {
@@ -74,7 +94,10 @@ class _ShiftScreenState extends State<ShiftScreen> {
     return Card(
       key: const Key('shiftSummary'),
       child: SizedBox(width: 380, child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('ملخص الوردية (${m['salesCount']} فاتورة)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        Row(children: [
+          Expanded(child: Text('ملخص الوردية (${m['salesCount']} فاتورة)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+          IconButton(key: const Key('printShift'), tooltip: 'اطبع ملخص الوردية', icon: const Icon(Icons.print_outlined, size: 20), onPressed: _printShift),
+        ]),
         const Divider(),
         row('إجمالي المبيعات', m['salesTotalPiasters'], key: 'sumTotal'),
         row('مبيعات نقدي (بعد الباقي للعميل)', m['cashSalesPiasters']),
@@ -100,6 +123,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
         Text(shift == null ? 'مفيش وردية مفتوحة' : 'وردية مفتوحة من ${shift!['openedAt']}', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 16),
         if (shift != null && sum != null) _summaryCard(sum!),
+
         if (shift == null) FilledButton(key: const Key('openShift'), onPressed: _open, child: const Text('فتح وردية')) else FilledButton(onPressed: _close, child: const Text('قفل الوردية')),
         if (result != null) Padding(padding: const EdgeInsets.all(16), child: Text(result!, key: const Key('shiftResult'))),
         for (final o in others)

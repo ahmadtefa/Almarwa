@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 import 'ui.dart';
 
 class StockScreen extends StatefulWidget {
@@ -56,6 +58,18 @@ class _StockScreenState extends State<StockScreen> {
                 items: [const DropdownMenuItem<String?>(value: null, child: Text('كل الأماكن')), for (final sh in shelves) DropdownMenuItem<String?>(value: sh, child: Text(sh))],
                 onChanged: (v) => setD(() => shelf = v),
               ),
+            ]),
+            Row(children: [
+              TextButton.icon(key: const Key('printCountSheet'),
+                onPressed: () async {
+                  final pp = await PrintPrefs.load();
+                  final shop = await widget.api.get('/settings');
+                  final lg = await widget.api.get('/settings/logo').catchError((_) => <String, dynamic>{});
+                  await printSheet('count-sheet', () => buildShelfCountPdf(shop: '${(shop as Map)['shopName']}',
+                    logo: decodeLogo('${(lg as Map)['data'] ?? ''}'), shelfLabel: shelf == null ? 'كل الرفوف' : shelf!,
+                    items: [for (final i in visible) ShelfCountLine.of(i as Map<String, dynamic>)], paperKind: pp.paperKind));
+                },
+                icon: const Icon(Icons.print_outlined), label: const Text('اطبع ورقة الجرد (بلا أرقام النظام)')),
             ]),
             const Divider(),
             Expanded(child: ListView(children: [

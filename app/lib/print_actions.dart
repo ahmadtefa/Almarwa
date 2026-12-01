@@ -83,6 +83,9 @@ Future<void> printLabels(List<LabelItem> items, {PrintPrefs? prefs}) async {
 Future<void> printCard(String shop, String name, String code) async =>
     Printing.layoutPdf(name: 'card-$name', onLayout: (_) => buildCardPdf(shop, name, code));
 
+/// A plain paper sheet (count sheet, shift close): the system print dialog, A4 or A5 as chosen.
+Future<void> printSheet(String name, Future<Uint8List> Function() build) => Printing.layoutPdf(name: name, onLayout: (_) => build());
+
 Uint8List? decodeLogo(String? b64) {
   if (b64 == null || b64.isEmpty) return null;
   try { return base64Decode(b64); } catch (_) { return null; }
