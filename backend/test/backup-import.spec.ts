@@ -31,4 +31,31 @@ describe('restore from a file chosen on disk', () => {
     expect(() => bk.importFile(gzipSync(Buffer.from('{"version":2}')).toString('base64'))).toThrow();
     await app.close();
   });
+
+  it('restores a copy from another machine when audit ids collide with rows that stay', async () => {
+    process.env.BACKUP_DIR = mkdtempSync(join(tmpdir(), 'almarwa-bk-'));
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const app = m.createNestApplication(); await app.init();
+    const db = app.get(PrismaService), bk = app.get(BackupService);
+    await db.$executeRawUnsafe('TRUNCATE "SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","PartyEntry","Expense","Shift","ItemUnit","ItemImage","Item","Category","Counter","Setting","User","Party","ExpenseCategory","AuditLog" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    // the target PC already used its audit sequence: activity 2 holds rows with the same ids the file carries
+    await db.activity.create({ data: { name: 'نشاط تاني' } });
+    // raw insert: the scoped prisma writes always land on the current activity, and this row must sit on the other one
+    await db.$executeRawUnsafe(`INSERT INTO "AuditLog" (id, "activityId", "userName", action, detail) VALUES (1, 2, 'admin', 'user_edit', 'سطر قديم على الجهاز')`);
+    const empty: Record<string, any[]> = {};
+    for (const t of ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset']) empty[t] = [];
+    empty.AuditLog = [
+      { id: 1, activityId: 1, userId: null, userName: 'admin', action: 'item_price', ref: '5', detail: 'سطر من نسخة جهاز تاني', amountPiasters: null, at: new Date().toISOString() },
+      { id: 2, activityId: 1, userId: null, userName: 'admin', action: 'sale', ref: '3', detail: 'بيع من نسخة جهاز تاني', amountPiasters: 500, at: new Date().toISOString() },
+    ];
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(join(process.env.BACKUP_DIR!, 'almarwa-a1-other-machine.json.gz'), gzipSync(Buffer.from(JSON.stringify({ version: 2, activityId: 1, activityName: 'الأساسي', createdAt: new Date().toISOString(), data: empty }))));
+    await bk.restore('almarwa-a1-other-machine.json.gz');
+    // raw read: the scoped prisma client only sees the current activity, and the kept local row sits on the other one
+    const audit = await db.$queryRawUnsafe('SELECT id, detail FROM "AuditLog" ORDER BY id') as any[];
+    expect(audit.find(a => a.id === 1)?.detail).toBe('سطر قديم على الجهاز'); // the colliding file line is skipped, the local row stays
+    expect(audit.some(a => a.detail === 'بيع من نسخة جهاز تاني')).toBe(true); // non-colliding lines are kept
+    await app.close();
+  });
 });

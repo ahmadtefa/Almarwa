@@ -134,8 +134,11 @@ export class BackupService implements OnModuleInit {
         });
         const keep = t === 'Setting' ? rows.filter(r => !KEEP_LOCAL.includes(r.key)) : rows;
         if (!keep.length) continue;
-        // users and settings are shared by every activity: a restore adds what is missing and never overwrites
-        await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) ? { data: keep, skipDuplicates: true } : { data: keep });
+        // users and settings are shared by every activity: a restore adds what is missing and never overwrites.
+        // audit ids come from the source machine's single sequence, so a copy from another machine (or from an
+        // activity that no longer holds those ids here) can collide with rows this restore keeps; colliding audit
+        // lines are informational only, so they are skipped instead of failing the whole restore with a 500.
+        await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) || t === 'AuditLog' ? { data: keep, skipDuplicates: true } : { data: keep });
       }
       for (const t of ['User', ...SCOPED_TABLES.filter(x => x !== 'ItemImage')])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
