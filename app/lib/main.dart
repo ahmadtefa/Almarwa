@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api.dart';
 import 'screens/login.dart';
+import 'screens/setup.dart';
 import 'screens/shell.dart';
 import 'theme.dart';
 
@@ -24,6 +25,18 @@ class _AlmarwaAppState extends State<AlmarwaApp> {
   late Api api = widget.api ?? Api(kIsWeb ? Uri.base.origin : const String.fromEnvironment('API_URL', defaultValue: 'http://localhost:3100'));
   late final Prefs prefs = widget.prefs ?? Prefs();
   bool loggedIn = false;
+  bool needSetup = false;
+
+  /// After sign-in: a shop that has not finished its three setup steps goes there first.
+  Future<void> _afterLogin() async {
+    setState(() => loggedIn = true);
+    if (api.role != 'OWNER') return;
+    try {
+      final s = await api.get('/setup/status') as Map<String, dynamic>;
+      if (!mounted) return;
+      setState(() => needSetup = (s['setupDone'] as bool? ?? true) == false);
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,8 +57,10 @@ class _AlmarwaAppState extends State<AlmarwaApp> {
           child: child!,
         ),
         home: loggedIn
-            ? Shell(api: api, prefs: prefs, onLogout: () { api.logout(); setState(() => loggedIn = false); })
-            : LoginScreen(api: api, prefs: prefs, onDone: () => setState(() => loggedIn = true)),
+            ? (needSetup
+                ? SetupScreen(api: api, onDone: () => setState(() => needSetup = false))
+                : Shell(api: api, prefs: prefs, onLogout: () { api.logout(); setState(() { loggedIn = false; needSetup = false; }); }))
+            : LoginScreen(api: api, prefs: prefs, onDone: _afterLogin),
       ),
     );
   }

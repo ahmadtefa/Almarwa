@@ -58,9 +58,11 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
 
   String _status(String s) => switch (s) { 'VOID' => 'ملغاة', 'RETURNED' => 'مرتجعة كلها', 'PARTIALLY_RETURNED' => 'مرتجعة جزء', _ => '' };
 
+  /// The list stays light: when and how it was paid. A customer name only appears when the sale is on
+  /// his account (the server stores one only then); a plain till sale reads «نقدي».
   String _saleSubtitle(dynamic s) {
-    final st = _status('${s['status']}');
-    return '${s['at'].toString().substring(0, 16).replaceAll('T', ' ')}${s['customer'] != null ? "  -  ${s['customer']['name']}" : ''}${st.isEmpty ? '' : '  -  $st'}';
+    final who = s['customer'] != null ? '${s['customer']['name']}' : 'نقدي';
+    return '${fmtWhen(s['at'])}  -  $who';
   }
 
   @override
@@ -92,6 +94,11 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                 key: Key('sale-${s['number']}'),
                 title: Text('${fmtInvNo(s['number'])}  -  ${fmtMoney(s['totalPiasters'])}'),
                 subtitle: Text(_saleSubtitle(s)),
+                trailing: ((s['creditPiasters'] as num?) ?? 0) > 0
+                    ? Text('باقي ${fmtMoney(s['creditPiasters'])}', key: Key('saleDue-${s['number']}'), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold))
+                    : ('${s['status']}' == 'VOID' || '${s['status']}'.contains('RETURN'))
+                        ? Text(_status('${s['status']}'), style: const TextStyle(color: Colors.red))
+                        : const Text('مدفوعة', style: TextStyle(color: Colors.green)),
                 onTap: () => _open(s['number'] as int),
               ),
             ])),
@@ -104,7 +111,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     await showDialog(context: context, builder: (ctx) => AlertDialog(scrollable: true,
       title: Text('فاتورة بيع ${fmtInvNo(number)}'),
       content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('التاريخ: ${s['at'].toString().substring(0, 16).replaceAll('T', ' ')}'),
+        Text('التاريخ: ${fmtWhen(s['at'])}'),
         if (s['customer'] != null) Text('العميل: ${s['customer']['name']}'),
         Text('الإجمالي: ${fmtMoney(s['totalPiasters'])}  -  المدفوع: ${fmtMoney(s['paidPiasters'])}'),
         if ('${s['status']}' != 'POSTED') Text(_status('${s['status']}'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),

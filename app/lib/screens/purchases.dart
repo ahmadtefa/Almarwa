@@ -211,7 +211,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     await showDialog(context: context, builder: (ctx) => AlertDialog(scrollable: true,
       title: Text('فاتورة شراء ${fmtInvNo(number)}'),
       content: SizedBox(width: 520, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('التاريخ: ${p['at'].toString().substring(0, 16).replaceAll('T', ' ')}'),
+        Text('التاريخ: ${fmtWhen(p['at'])}'),
         if (p['supplier'] != null) Text('المورد: ${p['supplier']['name']}'),
         if (p['supplierInvoiceNo'] != null && '${p['supplierInvoiceNo']}'.isNotEmpty) Text('رقم فاتورة المورد: ${p['supplierInvoiceNo']}'),
         if (p['dueDate'] != null) Text('تاريخ الاستحقاق: ${'${p['dueDate']}'.substring(0, 10)}'),

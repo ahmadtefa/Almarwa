@@ -77,7 +77,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
       final shop = await widget.api.get('/settings');
       final lg = await widget.api.get('/settings/logo').catchError((_) => <String, dynamic>{});
       await printSheet('shift-close', () => buildShiftPdf(shop: '${(shop as Map)['shopName']}', logo: decodeLogo('${(lg as Map)['data'] ?? ''}'),
-        period: shift == null ? '' : 'من ${shift!['openedAt'].toString().substring(0, 16).replaceAll('T', ' ')}',
+        period: shift == null ? '' : 'من ${fmtWhen(shift!['openedAt'])}',
         summary: m, countedPiasters: lastClose?['countedPiasters'] as int?, differencePiasters: lastClose?['differencePiasters'] as int?, paperKind: pp.paperKind));
     } catch (_) {
       if (mounted) toast(context, 'تعذرت الطباعة. تأكد من الطابعة وجرّب تاني.', error: true);
@@ -120,7 +120,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(shift == null ? 'مفيش وردية مفتوحة' : 'وردية مفتوحة من ${shift!['openedAt']}', style: Theme.of(context).textTheme.titleLarge),
+        Text(shift == null ? 'مفيش وردية مفتوحة' : 'وردية مفتوحة من ${fmtWhen(shift!['openedAt'])}', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 16),
         if (shift != null && sum != null) _summaryCard(sum!),
 

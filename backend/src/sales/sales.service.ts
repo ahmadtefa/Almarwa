@@ -290,18 +290,18 @@ export class SalesService {
       orderBy: { number: 'desc' }, take: Math.min(Math.max(q.limit ?? 50, 1), 200),
       select: { number: true, at: true, totalPiasters: true, status: true, creditPiasters: true,
         user: { select: { fullName: true } }, party: { select: { name: true } }, lines: { select: { item: { select: { name: true } }, qty: true } } },
-    }).then(rows => rows.map(r => ({ ...r, lineCount: r.lines.length,
+    }).then(rows => rows.map(r => ({ ...r, lineCount: r.lines.length, customer: r.party, // the screen reads `customer`
       itemNames: [...new Set(r.lines.map(l => l.item.name))].slice(0, 3).join('، ') + (r.lines.length > 3 ? '…' : '') })));
   }
 
   /** A receipt with what is still returnable per line (for the returns screen and reprint). */
   async byNumber(number: number) {
-    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, returns: { include: { lines: true } } } });
+    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, party: { select: { name: true } }, returns: { include: { lines: true } } } });
     if (!s) return null;
     const back = new Map<number, number>();
     for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);
     const { returns, passwordHash, ...rest } = s as any;
-    return { ...rest, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
+    return { ...rest, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
   }
 
   /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */

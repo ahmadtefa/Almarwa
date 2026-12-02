@@ -124,12 +124,13 @@ class _ShellState extends State<Shell> {
       if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api)),
       if (api.can('sell') || api.can('shifts_all')) ('الوردية', Icons.access_time, ShiftScreen(api: api)),
       if (api.can('purchase')) ('الشراء', Icons.shopping_cart_outlined, PurchasesScreen(api: api)),
-      if (api.can('reports')) ('الفواتير', Icons.receipt_long, InvoicesScreen(api: api)),
+      if (api.can('reports')) ('فواتير البيع', Icons.receipt_long, InvoicesScreen(api: api)),
       if (api.can('purchase')) (alertCount > 0 ? 'التنبيهات ($alertCount)' : 'التنبيهات', Icons.notification_important_outlined, AlertsScreen(api: api)),
       if (api.can('reports')) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
       if (api.can('reports')) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
-      if (api.can('reports')) ('العملاء', Icons.people_alt_outlined, PartiesScreen(api: api, kind: 'CUSTOMER')),
-      if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(api: api, kind: 'SUPPLIER')),
+      // a key per kind: without it Flutter reuses the customers screen's state and the suppliers list shows customers
+      if (api.can('reports')) ('العملاء', Icons.people_alt_outlined, PartiesScreen(key: const ValueKey('parties-CUSTOMER'), api: api, kind: 'CUSTOMER')),
+      if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(key: const ValueKey('parties-SUPPLIER'), api: api, kind: 'SUPPLIER')),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];

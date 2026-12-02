@@ -86,6 +86,85 @@ class _CashierScreenState extends State<CashierScreen> {
     setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}'));
   }
 
+  /// An unknown barcode at the till: the cashier registers the item in one step and it lands in the cart.
+  Future<void> _quickAdd(String code) async {
+    if (!widget.api.can('items_edit')) {
+      toast(context, 'الباركود $code مش مسجل، وتسجيل الأصناف مش من صلاحياتك. اطلب من المدير يسجّله من شاشة الأصناف بنفس الباركود، أو اضغط الصنف بالاسم.',
+          error: true);
+      _refocus();
+      return;
+    }
+    final name = TextEditingController();
+    final price = TextEditingController();
+    final cost = TextEditingController();
+    final qty = TextEditingController();
+    final withCost = widget.api.can('cost');
+    final withQty = widget.api.can('stock_manage');
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('الباركود ده مش مسجل'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('الباركود: $code', style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        const Text('سجّله هنا وهيتضاف للفاتورة على طول.'),
+        const SizedBox(height: 12),
+        TextField(key: const Key('quickName'), controller: name, autofocus: true,
+          decoration: const InputDecoration(labelText: 'اسم الصنف', hintText: 'مثال: شيبسي كبير')),
+        const SizedBox(height: 8),
+        TextField(key: const Key('quickPrice'), controller: price, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'سعر البيع', hintText: '10.00')),
+        if (withCost) ...[
+          const SizedBox(height: 8),
+          TextField(key: const Key('quickCost'), controller: cost, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'سعر التكلفة (اختياري)', hintText: '7.00')),
+        ],
+        if (withQty) ...[
+          const SizedBox(height: 8),
+          TextField(key: const Key('quickQty'), controller: qty, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'الكمية الموجودة في المخزن (اختياري)', hintText: '0')),
+        ],
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('quickSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('احفظ وضيف للفاتورة')),
+      ]));
+    final itemName = name.text.trim();
+    final p = parseMoney(price.text);
+    if (ok != true) { _refocus(); return; }
+    if (itemName.isEmpty) {
+      toast(context, 'اسم الصنف مطلوب.', error: true);
+      _refocus();
+      return;
+    }
+    if (p == null || p <= 0) {
+      toast(context, 'سعر البيع غير صحيح. اكتب أرقام فقط مثل 10 أو 10.50، وأكبر من صفر.', error: true);
+      _refocus();
+      return;
+    }
+    final c = withCost && cost.text.trim().isNotEmpty ? parseMoney(cost.text) : null;
+    final q = withQty && qty.text.trim().isNotEmpty ? int.tryParse(qty.text.trim()) : null;
+    Map<String, dynamic>? created;
+    try {
+      final res = await widget.api.post('/items', {
+        'name': itemName,
+        'barcode': code,
+        'pricePiasters': p,
+        if (c != null) 'costPiasters': c,
+      });
+      created = (res as Map).cast<String, dynamic>();
+      if (q != null && q > 0 && created['id'] != null) {
+        await widget.api.post('/stock/receive', {'itemId': created['id'], 'qty': q});
+      }
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+      _refocus();
+      return;
+    }
+    if (!mounted || created == null) { _refocus(); return; }
+    setState(() => results = []);
+    await _addItem(created);
+    _refocus();
+  }
+
   Future<void> _loadCats() async {
     try {
       final c = await widget.api.get('/categories');
@@ -122,8 +201,8 @@ class _CashierScreenState extends State<CashierScreen> {
       if (e.status != 404) {
         if (mounted) toast(context, e.message, error: true);
       } else if (RegExp(r'^\d{4,}$').hasMatch(q)) {
-        // looks like a barcode but is not registered: say so instead of searching names
-        if (mounted) toast(context, 'الباركود $q مش مسجل. ضيفه على صنف من شاشة الأصناف (أو اضغط الصنف بالاسم) وجرّب تاني.', error: true);
+        // looks like a barcode but is not registered: register it here in one step, without leaving the till
+        await _quickAdd(q);
       } else {
         final r = await guard(context, () => widget.api.get('/items?limit=100&q=${Uri.encodeComponent(q)}${catId != null ? '&categoryId=$catId' : ''}'));
         if (r != null) {

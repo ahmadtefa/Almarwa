@@ -104,6 +104,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
         SizedBox(width: 280, child: Column(children: [
           Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(isSupplier ? 'الموردون' : 'العملاء', style: Theme.of(context).textTheme.titleLarge)),
           FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
+          const SizedBox(height: 10), // the search field's floating label needs its own room under the button
           TextField(key: const Key('partySearch'), controller: search, decoration: InputDecoration(labelText: 'دوّر بالاسم أو التليفون', prefixIcon: const Icon(Icons.search, size: 18)),
             onChanged: (_) => setState(() {})),
           Expanded(child: ListView(children: [
@@ -130,14 +131,14 @@ class _PartiesScreenState extends State<PartiesScreen> {
           ]),
           const Divider(),
           Expanded(child: ListView(children: [
-            for (final e in (s['entries'] as List)) ListTile(dense: true, title: Text('${e['kind'] == 'PURCHASE' ? 'بضاعة' : 'دفعة'}  ${fmtMoney(e['amountPiasters'])}'), subtitle: Text('${DateTime.parse(e['at']).toLocal().toString().substring(0, 16)}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}')),
+            for (final e in (s['entries'] as List)) ListTile(dense: true, title: Text('${e['kind'] == 'PURCHASE' ? 'بضاعة' : 'دفعة'}  ${fmtMoney(e['amountPiasters'])}'), subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}')),
             for (final x in (s['sales'] as List)) ListTile(dense: true, title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'), subtitle: Text('آجل ${fmtMoney(x['creditPiasters'])}')),
             if (isSupplier) ...[
               const Divider(),
               Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('فواتير الشراء (${purchases.length})', style: const TextStyle(fontWeight: FontWeight.bold))),
               for (final p in purchases) ListTile(dense: true, key: Key('supPurchase-${p['number']}'),
                 title: Text('فاتورة شراء ${fmtInvNo(p['number'])}  ${fmtMoney(p['totalPiasters'])}'),
-                subtitle: Text('${p['status'] == 'VOID' ? 'ملغاة' : (p['status'] == 'RETURNED' ? 'مرتجعة' : 'نافذة')}  -  ${DateTime.parse(p['at']).toLocal().toString().substring(0, 16)}')),
+                subtitle: Text('${p['status'] == 'VOID' ? 'ملغاة' : (p['status'] == 'RETURNED' ? 'مرتجعة' : 'نافذة')}  -  ${fmtWhen(p['at'])}')),
             ],
           ])),
         ])),

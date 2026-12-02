@@ -47,3 +47,12 @@ int? parseGrams(String input) {
   final g = int.parse(m.group(1)!) * 1000 + int.parse((m.group(2) ?? '').padRight(3, '0'));
   return g > 0 ? g : null;
 }
+
+/// A server timestamp on the shop's own clock: the API sends UTC, the screen shows local time.
+String fmtWhen(dynamic at) {
+  final d = DateTime.tryParse('${at ?? ''}');
+  if (d == null) return '${at ?? ''}';
+  final l = d.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
+}

@@ -186,11 +186,14 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ]),
       const SizedBox(height: 8),
       Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: AlignmentDirectional.centerStart, child: ShopBrand(api: widget.api, logoHeight: 36))),
-      SingleChildScrollView(scrollDirection: Axis.horizontal, child: SegmentedButton<String>(
-        showSelectedIcon: false,
-        segments: [for (final x in _tabs) ButtonSegment(value: x.$1, label: Text(x.$2))],
-        selected: {tab}, onSelectionChanged: (v) { setState(() { tab = v.first; data = null; }); _load(); },
-      )),
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final x in _tabs) ChoiceChip(
+          key: Key('tab-${x.$1}'),
+          label: Text(x.$2),
+          selected: tab == x.$1,
+          onSelected: (_) { setState(() { tab = x.$1; data = null; }); _load(); },
+        ),
+      ]),
       const SizedBox(height: 8),
       Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : tab == 'balances' ? _balancesView() : (t == null ? const Center(child: CircularProgressIndicator()) : _view(t))),
     ]));

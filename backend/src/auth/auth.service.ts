@@ -159,6 +159,8 @@ export class AuthService implements OnModuleInit {
     if (!u || !(await bcrypt.compare(oldPassword ?? '', u.passwordHash)))
       fail('كلمة المرور الحالية غير صحيحة.', 'اكتب كلمة المرور الحالية كما هي.');
     if (!newPassword || newPassword.length < 8) fail('كلمة المرور الجديدة قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
+    // the shipped default is known to anyone: it must never survive as the shop's own password
+    if (newPassword === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
     if (newPassword === oldPassword) fail('كلمة المرور الجديدة نفس القديمة.', 'اختار كلمة مرور مختلفة.');
     await this.db.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(newPassword, 10), mustChangePassword: false } });
     return { ok: true };

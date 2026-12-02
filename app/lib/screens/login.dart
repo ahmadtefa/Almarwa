@@ -166,6 +166,13 @@ class _LoginScreenState extends State<LoginScreen> {
       await widget.api.login(u.text.trim(), p.text);
       if (!kIsWeb) { try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (_) {} }
       if (widget.api.mustChangePassword) {
+        // a brand-new shop: the setup wizard takes the new password as its first step, so it is not asked twice here
+        var fresh = false;
+        try {
+          final s = await widget.api.get('/setup/status') as Map<String, dynamic>;
+          fresh = (s['setupDone'] as bool? ?? true) == false;
+        } catch (_) {}
+        if (fresh) { widget.onDone(); return; }
         oldP.text = p.text;
         setState(() => changing = true);
       } else {

@@ -149,7 +149,18 @@ class _StockScreenState extends State<StockScreen> {
       padding: const EdgeInsets.all(12),
       child: Column(children: [
         if (owner) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
-        if (low.isNotEmpty) Card(color: Colors.orange.shade100, child: Padding(padding: const EdgeInsets.all(8), child: Text('أصناف تحت حد الطلب: ${low.map((l) => l['name']).join('، ')}', key: const Key('lowBanner')))),
+        if (low.isNotEmpty) Container(
+          key: const Key('lowBanner'),
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 8, bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(color: Colors.orange.shade100, borderRadius: BorderRadius.circular(8)),
+          child: Row(children: [
+            const Icon(Icons.warning_amber_rounded, size: 18, color: Colors.black54),
+            const SizedBox(width: 8),
+            Expanded(child: Text('أصناف تحت حد الطلب: ${low.map((l) => l['name']).join('، ')}')),
+          ]),
+        ),
         Expanded(child: ListView(children: [
           for (final i in items)
             ListTile(
