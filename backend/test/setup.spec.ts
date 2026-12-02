@@ -37,12 +37,17 @@ describe('first-run setup', () => {
 
   it('a fresh install reports itself not set up, with no items and the default owner password still in place', async () => {
     await db.user.updateMany({ where: { username: 'admin' }, data: { mustChangePassword: true } });
-    const s = await request(h()).get('/setup/status');
+    const s = await request(h()).get('/setup/status').set(auth());
     expect(s.status).toBe(200);
     expect(s.body.setupDone).toBe(false);
     expect(s.body.itemsCount).toBe(0);
     expect(s.body.ownerMustChangePassword).toBe(true);
     await db.user.updateMany({ where: { username: 'admin' }, data: { mustChangePassword: false } });
+  });
+
+  it('the setup status is not readable without signing in', async () => {
+    const r = await request(h()).get('/setup/status');
+    expect(r.status).toBe(401);
   });
 
   it('the default password cannot be set again, and a real one clears the flag', async () => {
@@ -51,7 +56,7 @@ describe('first-run setup', () => {
     expect(bad.body.message).toContain('الافتراضية');
     const ok = await request(h()).post('/auth/change-password').set(auth()).send({ oldPassword: 'admin1234', newPassword: 'كلمةسر1234' });
     expect(ok.status).toBe(201);
-    const s = await request(h()).get('/setup/status');
+    const s = await request(h()).get('/setup/status').set(auth());
     expect(s.body.ownerMustChangePassword).toBe(false);
     // put the known password back for the rest of the suite
     const again = await request(h()).post('/auth/change-password').set(auth()).send({ oldPassword: 'كلمةسر1234', newPassword: 'admin1234' });
@@ -72,7 +77,7 @@ describe('first-run setup', () => {
     expect(r.status).toBe(400);
     expect(r.body.message).toContain('مفيش أصناف');
     expect(r.body.fix).toContain('أول صنف');
-    expect((await request(h()).get('/setup/status')).body.setupDone).toBe(false);
+    expect((await request(h()).get('/setup/status').set(auth())).body.setupDone).toBe(false);
   });
 
   it('with one item in the program, setup closes and stays closed', async () => {
@@ -80,6 +85,6 @@ describe('first-run setup', () => {
     const r = await request(h()).post('/setup/finish').set(auth()).send({});
     expect(r.status).toBe(201);
     expect(r.body.itemsCount).toBe(1);
-    expect((await request(h()).get('/setup/status')).body.setupDone).toBe(true);
+    expect((await request(h()).get('/setup/status').set(auth())).body.setupDone).toBe(true);
   });
 });

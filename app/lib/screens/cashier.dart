@@ -142,7 +142,7 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     final c = withCost && cost.text.trim().isNotEmpty ? parseMoney(cost.text) : null;
     final q = withQty && qty.text.trim().isNotEmpty ? int.tryParse(qty.text.trim()) : null;
-    Map<String, dynamic>? created;
+    late Map<String, dynamic> created;
     try {
       final res = await widget.api.post('/items', {
         'name': itemName,
@@ -159,7 +159,7 @@ class _CashierScreenState extends State<CashierScreen> {
       _refocus();
       return;
     }
-    if (!mounted || created == null) { _refocus(); return; }
+    if (!mounted) { _refocus(); return; }
     setState(() => results = []);
     await _addItem(created);
     _refocus();

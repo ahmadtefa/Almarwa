@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { OwnerOnly } from '../auth/guard';
+import { AllowMustChange, OwnerOnly } from '../auth/guard';
 import { fail } from '../common/errors';
 
 /**
@@ -18,7 +18,7 @@ export class SetupController {
 
   /** The owner's own reading of the wizard's three steps. Not public: whether a shop still has the
    *  shipped password is not something an unauthenticated caller should be able to learn. */
-  @OwnerOnly() @Get('status') async status() {
+  @OwnerOnly() @AllowMustChange() @Get('status') async status() {
     const [done, items, owner] = await Promise.all([
       this.flag('setupDone'),
       this.db.item.count({ where: { active: true } }),
