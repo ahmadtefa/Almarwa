@@ -203,6 +203,8 @@ class _ShellState extends State<Shell> {
           items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
           leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
           trailing: [
+            // settings is always one obvious click for the owner, even when the menu strip scrolls it out of view
+            if (owner) railBtn(Icons.settings, 'الإعدادات', () => setState(() => i = pages.length - 1), key: const Key('settingsBtn')),
             if (api.multipleActivities) _switcher(light: true),
             InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
               width: 40, height: 40,
