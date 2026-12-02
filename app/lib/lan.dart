@@ -75,3 +75,12 @@ Future<String?> findServerOnLan(List<LanAddress> mine, {int port = 3100, http.Cl
   }
   return null;
 }
+
+/// Short label for the server the app talks to, shown in the cashier header:
+/// «هذا الجهاز» when the server runs on this PC, otherwise its network address.
+String serverLabel(String baseUrl) {
+  final u = Uri.tryParse(baseUrl);
+  if (u == null || u.host.isEmpty) return baseUrl;
+  if (u.host == 'localhost' || u.host == '127.0.0.1') return 'هذا الجهاز';
+  return u.hasPort && u.port != 80 ? '${u.host}:${u.port}' : u.host;
+}

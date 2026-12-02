@@ -13,6 +13,10 @@ class ApiError implements Exception {
   String toString() => message;
 }
 
+/// A connection or timeout failure (status 0), not an answer from the server: the request may never
+/// have arrived, so a retry with the same idempotency key is the safe next step.
+bool isOfflineError(Object e) => e is ApiError && e.status == 0;
+
 class Api {
   Api(this.baseUrl, {http.Client? client}) : _c = client ?? http.Client();
   String baseUrl;
