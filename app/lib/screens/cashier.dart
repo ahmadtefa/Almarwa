@@ -84,10 +84,14 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     if (isW) {
-      final g = await askWeight(context, 'الوزن - ${i['name']}');
-      _refocus();
-      if (g == null) return;
-      qty = g;
+      final scaled = i['scaleWeightGrams'] as int?; // a scale label already carries the weight
+      if (scaled != null) { qty = scaled; }
+      else {
+        final g = await askWeight(context, 'الوزن - ${i['name']}');
+        _refocus();
+        if (g == null) return;
+        qty = g;
+      }
     }
     setState(() => cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName));
   }

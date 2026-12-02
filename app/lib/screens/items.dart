@@ -75,7 +75,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   Future<void> _edit([Map<String, dynamic>? it]) async {
     final name = TextEditingController(text: it?['name']), bc = TextEditingController(text: it?['barcode'] ?? ''),
-        shelf = TextEditingController(text: it?['shelf'] ?? ''),
+        shelf = TextEditingController(text: it?['shelf'] ?? ''), scaleCode = TextEditingController(text: it?['scaleCode'] ?? ''),
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
         ws = TextEditingController(text: it == null || (it['wholesalePricePiasters'] ?? 0) == 0 ? '' : fmtMoney(it['wholesalePricePiasters']).replaceAll(',', '')),
@@ -142,6 +142,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
           TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
           TextField(key: const Key('shelfField'), controller: shelf, decoration: const InputDecoration(labelText: 'المكان (رف / درج - اختياري)')),
+          if (weight) ...[const SizedBox(height: 8), TextField(key: const Key('scaleCodeField'), controller: scaleCode, keyboardType: TextInputType.number, textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'كود الميزان (اختياري)', hintText: 'الأرقام اللي الميزان بيطبعها للصنف ده'))],
         ]))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -155,7 +157,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
     if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
     final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
-      'categoryId': cat, 'shelf': shelf.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
+      'categoryId': cat, 'shelf': shelf.text.trim(), if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
       final id = (it?['id'] ?? (r as Map)['id']) as int;

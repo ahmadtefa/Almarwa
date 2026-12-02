@@ -2,8 +2,9 @@ import { Body, Controller, Delete, Get, Put } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
+import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
 
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1' };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', ...SCALE_DEFAULTS };
 
 @Controller('settings')
 export class SettingsController {
@@ -22,6 +23,7 @@ export class SettingsController {
       if (b[k] !== undefined && !(Number.isInteger(Number(b[k])) && Number(b[k]) >= lo && Number(b[k]) <= hi))
         fail(`${what} غير صحيح.`, `اكتب رقم صحيح من ${lo} إلى ${hi}.`);
     if (b.cashierSeesDrawer !== undefined && !['0', '1'].includes(String(b.cashierSeesDrawer))) fail('اختيار «الكاشير يشوف الدرج» غير صحيح.', 'اقفل الخيار أو افتحه من شاشة الإعدادات.');
+    checkScaleSettings(b, await this.get());
     for (const k of Object.keys(DEFAULTS))
       if (b[k] !== undefined) await this.db.setting.upsert({ where: { key: k }, create: { key: k, value: String(b[k]) }, update: { value: String(b[k]) } });
     return this.get();

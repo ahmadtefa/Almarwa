@@ -128,6 +128,7 @@ model Item {
   stock         Int         @default(0)
   active        Boolean     @default(true)
   shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
+  scaleCode     String? // كود الميزان: الأرقام اللي الميزان بيطبعها في ملصق الصنف الموزون
   moves         StockMove[]
   lines         SaleLine[]
   purchaseLines PurchaseLine[]
@@ -138,6 +139,7 @@ model Item {
   @@index([name])
   @@unique([activityId, id])
   @@unique([activityId, barcode])
+  @@index([activityId, scaleCode]) // مش unique: الفحص في الكود، عشان ترقية قاعدة قديمة تعدي من غير data-loss
 }
 
 // Product picture: a small PNG/JPG made by the app (max 160 px). Kept apart so lists and receipts never carry it.

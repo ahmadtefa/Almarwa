@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query, R
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { Need, NeedAny } from '../auth/guard';
+import { parseScale, scaleCfg } from '../common/scale';
 import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
 import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
@@ -138,7 +139,27 @@ export class ItemsController {
     await this.db.$transaction([this.db.itemUnit.deleteMany({ where: { itemId: id } }), this.db.itemUnit.createMany({ data: clean.map(u => ({ ...u, itemId: id, activityId: act() })) })]);
     return this.db.itemUnit.findMany({ where: { itemId: id }, ...UNITS });
   }
+  /** The scale's settings as the owner saved them. */
+  private async scaleSettings() {
+    const rows = await this.db.setting.findMany({ where: { key: { in: ['scalePrefix', 'scaleCodeLen', 'scaleWeightLen', 'scaleDecimals'] } } });
+    return scaleCfg(Object.fromEntries(rows.map(r => [r.key, r.value])));
+  }
+  /** Settings screen: type a label's digits and see which item and weight the till would read. */
+  @Get('scale/test') async scaleTest(@Query('code') code?: string) {
+    const c = (code ?? '').trim();
+    const p = parseScale(c, await this.scaleSettings());
+    if (!p) return { ok: false, why: 'الرقم ده مش على شكل ملصق الميزان. لازم 13 رقم وبيبدأ بالبداية اللي في الإعدادات.' };
+    const item = await this.db.item.findFirst({ where: { scaleCode: p.scaleCode, unitType: 'WEIGHT' }, select: { id: true, name: true, active: true } });
+    return { ok: true, scaleCode: p.scaleCode, weightGrams: p.weightGrams, item: item && item.active ? { id: item.id, name: item.name } : null };
+  }
   @Get('barcode/:code') async byBarcode(@Param('code') code: string) {
+    const scanned = parseScale(code, await this.scaleSettings());
+    if (scanned && !(await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } } }))) {
+      const w = await this.db.item.findFirst({ where: { scaleCode: scanned.scaleCode, unitType: 'WEIGHT', active: true }, include: { image: IMG, units: UNITS } });
+      if (!w) fail(`كود الميزان ${scanned.scaleCode} مش متسجل لأي صنف.`, 'افتح الصنف الموزون في شاشة الأصناف واكتب الكود ده في خانة «كود الميزان».', 409);
+      if (scanned.weightGrams <= 0) fail('الملصق ده وزنه صفر.', 'وزّن الصنف على الميزان واطبع ملصق جديد.', 409);
+      return { ...withV(w), scaleWeightGrams: scanned.weightGrams };
+    }
     let i = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { image: IMG, units: UNITS } });
     if (!i) {
       // a carton/roll barcode: the same item, already set to sell in that unit
@@ -150,18 +171,20 @@ export class ItemsController {
   }
   @Need('items_edit') @Post() async create(@Body() b: any) {
     this.check(b);
+    const scaleCode = await this.scaleCodeOf(b);
     if (b.barcode && ((await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } })) || (await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     return this.db.item.create({ data: { activityId: act(),  name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf) } });
+      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf), scaleCode } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
+    const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
     return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf) } });
+      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode } });
   }
   private shelf(v: any) {
     const s = String(v ?? '').trim();
@@ -216,6 +239,17 @@ export class ItemsController {
     const n = Number(v);
     if (!Number.isInteger(n) || n < 0 || n > 1_000_000_000) fail('سعر الجملة غير صحيح.', 'اكتب سعر الجملة بالأرقام (صفر أو أكبر)، أو سيبه فاضي لو الصنف مالوش سعر جملة.');
     return n;
+  }
+  /** «كود الميزان»: digits only, as many as the settings say, for a weighed item, and never shared by two items. */
+  private async scaleCodeOf(b: any, id?: number): Promise<string | null> {
+    const v = String(b.scaleCode ?? '').trim();
+    if (!v) return null;
+    const c = await this.scaleSettings();
+    if (b.unitType !== 'WEIGHT') fail('كود الميزان للأصناف الموزونة بس.', 'اختار نوع الصنف «بالوزن» أو سيب كود الميزان فاضي.');
+    if (!/^\d+$/.test(v) || v.length !== c.codeLen) fail(`كود الميزان لازم ${c.codeLen} أرقام.`, `اكتب ${c.codeLen} أرقام بالظبط زي ما الميزان بيطبعها، أو غيّر العدد من الإعدادات.`);
+    const other = await this.db.item.findFirst({ where: { scaleCode: v, ...(id ? { id: { not: id } } : {}) }, select: { name: true } });
+    if (other) fail(`كود الميزان ده مستخدم لصنف «${other.name}».`, 'كل صنف موزون له كود ميزان مختلف.');
+    return v;
   }
   private check(b: any) {
     if (!b.name?.trim()) fail('اسم الصنف فاضي.', 'اكتب اسم الصنف.');
