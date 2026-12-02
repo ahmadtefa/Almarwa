@@ -193,7 +193,7 @@ describe('customer and supplier accounts', () => {
   it('credit sale, return offsets debt first, payments, statement, supplier, drawer, cashier limits', async () => {
     const it = (await request(h).post('/items').set(A(tok)).send({ name: 'صنف', pricePiasters: 10000, costPiasters: 6000 }).expect(201)).body;
     await request(h).post('/stock/receive').set(A(tok)).send({ itemId: it.id, qty: 50 }).expect(201);
-    const cust = (await request(h).post('/parties').set(A(tok)).send({ name: 'أحمد', phone: '010' }).expect(201)).body;
+    const cust = (await request(h).post('/parties').set(A(tok)).send({ name: 'أحمد', phone: '01012345678' }).expect(201)).body;
     const sup = (await request(h).post('/parties').set(A(tok)).send({ name: 'مورد', kind: 'SUPPLIER' }).expect(201)).body;
     expect((await request(h).post('/parties').set(A(tok)).send({ name: 'أحمد' })).status).toBe(409);
     await request(h).post('/shift/open').set(A(tok)).send({ floatPiasters: 10000 }).expect(201);
@@ -221,7 +221,7 @@ describe('customer and supplier accounts', () => {
     const close = (await request(h).post('/shift/close').set(A(tok)).send({ countedPiasters: 5000 }).expect(201)).body;
     expect(close.expectedPiasters).toBe(5000);
     // cashier: can list customers (names only), cannot see statements, create accounts or sell on credit
-    expect((await request(h).get('/parties?kind=CUSTOMER').set(A(cash)).expect(200)).body[0]).toEqual({ id: cust.id, name: 'أحمد', phone: '010', kind: 'CUSTOMER', purchasesPiasters: expect.any(Number) });
+    expect((await request(h).get('/parties?kind=CUSTOMER').set(A(cash)).expect(200)).body[0]).toEqual({ id: cust.id, name: 'أحمد', phone: '01012345678', kind: 'CUSTOMER', purchasesPiasters: expect.any(Number) });
     expect((await request(h).get(`/parties/${cust.id}`).set(A(cash))).status).toBe(403);
     expect((await request(h).post('/parties').set(A(cash)).send({ name: 'x' })).status).toBe(403);
     await request(h).post('/shift/open').set(A(cash)).send({ floatPiasters: 0 }).expect(201);

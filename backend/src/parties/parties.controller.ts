@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { Need, NeedAny } from '../auth/guard';
+import { normalisePhone } from '../common/phone';
 import { fail } from '../common/errors';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 
@@ -37,7 +38,16 @@ export class PartiesController {
     const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
     if (await this.db.party.findUnique({ where: { kind_name: { kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
-    return this.db.party.create({ data: { name, kind, phone: (b.phone ?? '').trim() || null } });
+    // a customer's phone is stored in ONE shape (the loyalty count is keyed by it), refused when it is junk, and never shared by two customers
+    let phone: string | null = null;
+    if ((b.phone ?? '').trim() && kind === 'SUPPLIER') phone = b.phone!.trim(); // a supplier may have a landline: kept as typed
+    else if ((b.phone ?? '').trim()) {
+      phone = normalisePhone(b.phone);
+      if (!phone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
+      const other = await this.db.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone }, select: { name: true } });
+      if (other) fail(`الرقم ده مسجل للعميل «${other.name}».`, 'افتح العميل ده بدل ما تعمل واحد جديد، أو اكتب رقم تاني.', 409);
+    }
+    return this.db.party.create({ data: { name, kind, phone } });
   }
 
   private async balanceOf(id: number) {
