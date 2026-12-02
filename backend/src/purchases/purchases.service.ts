@@ -114,7 +114,19 @@ export class PurchasesService {
       await tx.stockAlert.updateMany({ where: { itemId: { in: ids }, resolvedAt: null }, data: { resolvedAt: new Date(), how: 'PURCHASE', purchaseId: purchase.id } });
       if (credit > 0)
         await tx.partyEntry.create({ data: { activityId: act(),  partyId: supplierId!, at: new Date(), kind: 'PURCHASE', amountPiasters: credit, note: `فاتورة شراء ${pad8(number)}`, userId } });
-      return purchase;
+      // تنبيه الهامش: لو التكلفة الجديدة خلّت هامش سعر البيع الحالي أقل من الحد اللي صاحب المحل حطه (المفتاح فيه margin فبيتشال عن اللي ملوش صلاحية التكلفة)
+      const minRow = await tx.setting.findUnique({ where: { key: 'minMarginPct' } });
+      const minPct = Number(minRow?.value ?? '10');
+      const marginHints: { itemId: number; name: string; pricePiasters: number; costPiasters: number; marginPct: number; suggestedPricePiasters: number }[] = [];
+      if (minPct > 0) {
+        const now = await tx.item.findMany({ where: { id: { in: ids } } });
+        for (const it of now) {
+          if (it.pricePiasters <= 0) continue;
+          const m = ((it.pricePiasters - it.costPiasters) / it.pricePiasters) * 100;
+          if (m < minPct) marginHints.push({ itemId: it.id, name: it.name, pricePiasters: it.pricePiasters, costPiasters: it.costPiasters, marginPct: Math.round(m * 10) / 10, suggestedPricePiasters: Math.ceil(it.costPiasters / (1 - minPct / 100) / 50) * 50 });
+        }
+      }
+      return { ...purchase, marginHints };
     });
   }
 

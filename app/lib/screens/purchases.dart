@@ -55,6 +55,26 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     return '${p['at'].toString().substring(0, 10)}${p['supplier'] != null ? "  -  ${p['supplier']['name']}" : ''}  -  ${p['itemNames']}${st.isEmpty ? '' : '  -  $st'}';
   }
 
+  /// بعد حفظ فاتورة الشراء: أصناف التكلفة الجديدة خلّت هامشها أقل من الحد. بيظهر للي يشوف التكلفة بس (السيرفر مابيبعتش المفتاح لغيره).
+  Future<void> _marginHints(List hints) async {
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
+      scrollable: true,
+      title: const Text('سعر البيع محتاج مراجعة'),
+      content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final h in hints)
+          ListTile(key: Key('marginHint-${h['itemId']}'), dense: true, title: Text('${h['name']}'),
+            subtitle: Text('سعر البيع الحالي ${fmtMoney(h['pricePiasters'])} يعمل هامش ${h['marginPct']}% بس. عدّله؟'),
+            trailing: h['done'] == true ? const Icon(Icons.check, color: Colors.green) : TextButton(
+              key: Key('marginFix-${h['itemId']}'),
+              onPressed: () async {
+                final r = await guard(ctx, () => widget.api.post('/items/bulk-price', {'ids': [h['itemId']], 'mode': 'ADD', 'value': (h['suggestedPricePiasters'] as int) - (h['pricePiasters'] as int), 'roundTo': 1, 'preview': false}));
+                if (r != null) setS(() => h['done'] = true);
+              }, child: Text('خليه ${fmtMoney(h['suggestedPricePiasters'])}'))),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام'))],
+    )));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
@@ -197,7 +217,11 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               if (dueDate != null) 'dueDate': '${dueDate!.year}-${dueDate!.month.toString().padLeft(2, '0')}-${dueDate!.day.toString().padLeft(2, '0')}',
               'lines': [for (final l in lines) {'itemId': l['itemId'], 'qty': l['qty'], 'costPiasters': l['costPiasters'], 'lineDiscountPiasters': l['lineDiscountPiasters'] ?? 0}],
             }));
-            if (r != null && ctx.mounted) { Navigator.pop(ctx); toast(context, 'اتحفظت فاتورة الشراء ${fmtInvNo(r['number'])}.'); _load(); }
+            if (r != null && ctx.mounted) {
+              Navigator.pop(ctx); toast(context, 'اتحفظت فاتورة الشراء ${fmtInvNo(r['number'])}.'); _load();
+              final hints = (r['marginHints'] as List?) ?? const [];
+              if (hints.isNotEmpty && mounted) await _marginHints(hints);
+            }
           }, child: const Text('حفظ الفاتورة')),
         ],
       );

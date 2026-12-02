@@ -8,14 +8,14 @@ import { fail } from '../common/errors';
 import { activityId as act, runInActivity } from '../common/activity-context';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'PartyEntry', 'Counter'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', Counter: 'counter' };
+const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset' };
 const SHARED = ['User', 'Setting'];
 const COUNTERS = ['sale', 'return', 'purchase', 'purchase_return'];
 const counterNames = (a: number) => COUNTERS.map(n => `${n}:${a}`);
 /** A backup file belongs to one activity: almarwa-a<id>-... (files from before activities are activity 1's). */
 const fileActivity = (f: string) => Number(/^almarwa-a(\d+)-/.exec(f)?.[1] ?? 1);
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt'];
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
 const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid'];
@@ -110,7 +110,7 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
     try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
-    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert'].includes(t)))
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))

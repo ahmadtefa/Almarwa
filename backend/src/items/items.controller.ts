@@ -182,10 +182,59 @@ export class ItemsController {
     this.check(b);
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
-    return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
+    const before = b.pricePiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { pricePiasters: true } });
+    const priceMoved = before !== null && before !== undefined && before.pricePiasters !== b.pricePiasters;
+    if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
+    return this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode } });
   }
+  /** سجل تغيير السعر لصنف واحد (الأحدث الأول). */
+  @Need('items_edit') @Get(':id/price-log') priceLog(@Param('id', ParseIntPipe) id: number) {
+    return this.db.itemPriceLog.findMany({ where: { itemId: id }, orderBy: { id: 'desc' }, take: 50 });
+  }
+
+  /**
+   * تعديل سعر البيع لمجموعة أصناف: نسبة، مبلغ ثابت، أو سعر بالهامش. preview=true بيرجّع القديم والجديد من غير ما يغيّر حاجة.
+   * الهامش محتاج صلاحية «يشوف التكلفة». كل تغيير بيتسجل (مين، إمتى، من كام لكام).
+   */
+  @Need('items_edit') @Post('bulk-price') async bulkPrice(@Body() b: any, @Req() r: any) {
+    const ids: number[] = Array.isArray(b?.ids) ? [...new Set<number>(b.ids.map(Number))] : [];
+    if (!ids.length || ids.some(x => !Number.isInteger(x))) fail('مفيش أصناف متحددة.', 'علّم صنف واحد على الأقل وجرّب تاني.');
+    if (ids.length > 2000) fail('عدد الأصناف كبير.', 'اختار أقل من 2000 صنف في المرة.');
+    const mode = String(b.mode), value = Number(b.value), roundTo = [1, 25, 50, 100].includes(Number(b.roundTo)) ? Number(b.roundTo) : 1;
+    if (!['PCT', 'ADD', 'MARGIN'].includes(mode)) fail('طريقة التعديل غير صحيحة.', 'اختار نسبة أو مبلغ أو هامش.');
+    if (!Number.isFinite(value)) fail('القيمة غير صحيحة.', 'اكتب رقم.');
+    const canCost = (r.user.perms ?? []).includes('cost');
+    if (mode === 'MARGIN') {
+      if (!canCost) fail('السعر بالهامش محتاج صلاحية «يشوف التكلفة».', 'اطلب من صاحب المحل الصلاحية، أو استخدم نسبة أو مبلغ.', 403);
+      if (!(value > 0 && value < 90)) fail('الهامش غير صحيح.', 'اكتب هامش أكبر من 0 وأقل من 90.');
+    }
+    if (mode === 'PCT' && !(value > -90 && value <= 1000)) fail('النسبة غير صحيحة.', 'اكتب نسبة بين -90 و1000 (سالب = تخفيض).');
+    if (mode === 'ADD' && !Number.isInteger(value)) fail('المبلغ غير صحيح.', 'اكتب المبلغ بالقروش كرقم صحيح (سالب = تخفيض).');
+    const items = await this.db.item.findMany({ where: { id: { in: ids }, active: true }, include: { units: { select: { id: true } } } });
+    if (items.length !== ids.length) fail('في أصناف مش موجودة أو متوقفة.', 'حدّث القايمة وجرّب تاني.', 409);
+    const rows = items.sort((x, y) => x.name.localeCompare(y.name, 'ar')).map(i => {
+      let n = mode === 'PCT' ? i.pricePiasters * (1 + value / 100) : mode === 'ADD' ? i.pricePiasters + value : i.costPiasters / (1 - value / 100);
+      n = roundTo > 1 ? Math.round(n / roundTo) * roundTo : Math.round(n);
+      return { id: i.id, name: i.name, oldPiasters: i.pricePiasters, newPiasters: n, hasUnits: i.units.length > 0, cost: i.costPiasters };
+    });
+    const bad = rows.find(x => x.newPiasters <= 0);
+    if (bad) fail(`السعر الجديد لـ«${bad.name}» بيطلع صفر أو أقل.`, 'قلّل التخفيض أو شيل الصنف ده من التحديد.');
+    const changed = rows.filter(x => x.newPiasters !== x.oldPiasters);
+    const view = rows.map(x => ({ id: x.id, name: x.name, oldPiasters: x.oldPiasters, newPiasters: x.newPiasters, changed: x.newPiasters !== x.oldPiasters,
+      ...(canCost ? { marginPct: x.newPiasters > 0 ? Math.round(((x.newPiasters - x.cost) / x.newPiasters) * 1000) / 10 : null } : {}) }));
+    const unitsNote = changed.filter(x => x.hasUnits).length;
+    if (b.preview !== false) return { preview: true, count: changed.length, unitsNotChanged: unitsNote, rows: view };
+    await this.db.$transaction(async tx => {
+      for (const x of changed) {
+        await tx.item.update({ where: { id: x.id }, data: { pricePiasters: x.newPiasters, priceChangedAt: new Date() } });
+        await tx.itemPriceLog.create({ data: { activityId: act(), itemId: x.id, userId: r.user.sub, oldPiasters: x.oldPiasters, newPiasters: x.newPiasters, source: 'BULK' } });
+      }
+    });
+    return { preview: false, count: changed.length, unitsNotChanged: unitsNote, rows: view };
+  }
+
   private shelf(v: any) {
     const s = String(v ?? '').trim();
     if (s.length > 50) fail('اسم الرف طويل.', 'اكتب اسم أقصر من 50 حرف.');

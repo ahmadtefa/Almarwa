@@ -10,6 +10,7 @@ import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
+import 'price_bulk.dart';
 
 final _noApi = Api('http://unused');
 
@@ -398,6 +399,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
             if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
             if (edit) TextButton.icon(key: const Key('importItems'), onPressed: _import, icon: const Icon(Icons.upload_file), label: const Text('استيراد الأصناف')),
             if (edit) TextButton.icon(key: const Key('exportItems'), onPressed: _export, icon: const Icon(Icons.download), label: const Text('تصدير الأصناف')),
+            if (edit) TextButton.icon(key: const Key('bulkPrice'), onPressed: items.isEmpty ? null : () async { if (await showBulkPrice(context, widget.api, [for (final i in items) i['id'] as int])) _load(); }, icon: const Icon(Icons.price_change_outlined), label: const Text('الأسعار')),
             if (edit) TextButton(key: const Key('templateItems'), onPressed: _template, child: const Text('قالب فاضي')),
             if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
           ];
@@ -412,7 +414,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
             ListTile(
               title: Text(i['name']),
               leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?),
-              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['shelf'] != null ? ' - ${i['shelf']}' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}'),
+              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['shelf'] != null ? ' - ${i['shelf']}' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}${i['priceChangedAt'] != null ? ' - آخر تغيير للسعر ${fmtWhen(i['priceChangedAt'])}' : ''}'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
                 if (widget.api.can('stock_manage')) IconButton(key: Key('card-${i['id']}'), tooltip: 'كارت الصنف', icon: const Icon(Icons.article_outlined), onPressed: () => _card(i as Map<String, dynamic>)),

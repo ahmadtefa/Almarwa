@@ -61,6 +61,7 @@ model Activity {
   loyaltyEvents LoyaltyEvent[]
   loyaltyResets LoyaltyReset[]
   drawerMoves DrawerMove[]
+  itemPriceLogs ItemPriceLog[]
   saleLines SaleLine[]
   saleReturns SaleReturn[]
   saleReturnLines SaleReturnLine[]
@@ -129,6 +130,8 @@ model Item {
   stock         Int         @default(0)
   active        Boolean     @default(true)
   shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
+  priceChangedAt DateTime? // آخر مرة اتغير فيها سعر البيع
+  priceLogs     ItemPriceLog[]
   scaleCode     String? // كود الميزان: الأرقام اللي الميزان بيطبعها في ملصق الصنف الموزون
   moves         StockMove[]
   lines         SaleLine[]
@@ -191,6 +194,22 @@ model Shift {
 }
 
 // فلوس بتدخل الدرج أو بتطلع منه من غير ما تكون بيع أو مصروف: بتتحسب في المتوقع في الدرج
+// سجل تغيير سعر البيع: مين غيّر، إمتى، من كام لكام
+model ItemPriceLog {
+  id          Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  itemId      Int
+  item        Item     @relation(fields: [activityId, itemId], references: [activityId, id])
+  userId      Int
+  oldPiasters Int
+  newPiasters Int
+  source      String   // EDIT | BULK
+  at          DateTime @default(now())
+  @@index([itemId, at])
+  @@unique([activityId, id])
+}
+
 model DrawerMove {
   id             Int      @id @default(autoincrement())
   activityId Int
