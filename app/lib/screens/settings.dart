@@ -55,6 +55,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } on ApiError { /* no settings permission: leave the card empty */ }
   }
 
+  Future<void> _renameActivity(Map<String, dynamic> a) async {
+    final name = TextEditingController(text: '${a['name']}');
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('اسم النشاط'),
+      content: TextField(key: const Key('activityNameField'), controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'الاسم')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('activitySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('احفظ'))],
+    ));
+    if (ok != true) return;
+    final r = await guard(context, () => widget.api.post('/activities/rename', {'id': a['id'], 'name': name.text}));
+    if (r != null) { await widget.api.loadActivities(); widget.api.activityEpoch.value++; if (mounted) setState(() {}); }
+  }
+
+  Future<void> _addActivity() async {
+    final name = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('نشاط جديد'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(key: const Key('activityNameField'), controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'اسم النشاط', hintText: 'فرع المهندسين')),
+        const SizedBox(height: 8),
+        const Text('النشاط الجديد بيبدأ فاضي: أصناف وعملاء وفواتير وورديات ونسخ احتياطية لوحده. مفيش حاجة من النشاط الحالي بتتنقل.', style: TextStyle(fontSize: 12)),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('activitySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('أضف'))],
+    ));
+    if (ok != true) return;
+    final r = await guard(context, () => widget.api.post('/activities', {'name': name.text}));
+    if (r != null) { await widget.api.loadActivities(); widget.api.activityEpoch.value++; if (mounted) setState(() {}); }
+  }
+
   Future<void> _saveTiers() async {
     final r = await guard(context, () => widget.api.put('/loyalty/tiers', {'tiers': _tiers}));
     if (r != null) toast(context, 'اتحفظت الشرائح.');
@@ -341,6 +371,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TextButton.icon(key: const Key('labelPreview'), onPressed: _previewLabel, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة الملصق')),
           ]),
         ])),
+      const SizedBox(height: 16),
+      SettingsCard(Icons.storefront_outlined, 'الأنشطة', [
+        const Text('كل نشاط محل لوحده: أصنافه وفواتيره وعملاؤه ووردياته ونسخه الاحتياطية. لو عندك نشاط واحد بس مش هتشوف قائمة تبديل.', style: TextStyle(fontSize: 12)),
+        const SizedBox(height: 8),
+        for (final a in widget.api.activities)
+          Row(key: Key('activityRow-${a['id']}'), children: [
+            Expanded(child: Text('${a['name']}${a['id'] == widget.api.activityId ? '  (المفتوح)' : ''}', style: const TextStyle(fontWeight: FontWeight.bold))),
+            IconButton(key: Key('activityRename-${a['id']}'), tooltip: 'غيّر الاسم', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _renameActivity(a)),
+          ]),
+        const SizedBox(height: 6),
+        Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('activityAdd'), onPressed: _addActivity,
+          icon: const Icon(Icons.add, size: 18), label: const Text('نشاط جديد'))),
+      ]),
       const SizedBox(height: 16),
       SettingsCard(Icons.workspace_premium_outlined, 'شرائح العملاء (المشتريات المتراكمة)', [
         const Text('كل شريحة اسم ومبلغ. لما مشتريات عميل توصل المبلغ، بيظهر تنبيه في «التنبيهات» باسمه وباسم الشريحة. '

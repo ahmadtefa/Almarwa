@@ -16,6 +16,10 @@ describe('schema push', () => {
   it('classifies SQL: additive is safe, drops and required columns are not', () => {
     expect(isSafeSchemaSql('CREATE UNIQUE INDEX "x" ON "User"("a");\nALTER TABLE "User" ADD COLUMN "j" TEXT;').safe).toBe(true);
     expect(isSafeSchemaSql('ALTER TABLE "User" DROP COLUMN "x";').safe).toBe(false);
+    // the temporary activity default is dropped in the same ALTER TABLE as new columns (an upgrade from an older version)
+    expect(isSafeSchemaSql('ALTER TABLE "Sale" ADD COLUMN "voidReason" TEXT,\nALTER COLUMN "activityId" DROP DEFAULT;').safe).toBe(true);
+    expect(isSafeSchemaSql('ALTER TABLE "Sale" ADD COLUMN "n" INTEGER NOT NULL,\nALTER COLUMN "activityId" DROP DEFAULT;').safe).toBe(false);
+    expect(isSafeSchemaSql('ALTER TABLE "Sale" DROP COLUMN "x",\nALTER COLUMN "activityId" DROP DEFAULT;').safe).toBe(false);
     expect(isSafeSchemaSql('ALTER TABLE "User" ADD COLUMN "j" TEXT NOT NULL;').safe).toBe(false);
     expect(isSafeSchemaSql('ALTER TABLE "User" ADD COLUMN "j" TEXT NOT NULL DEFAULT \'a\';').safe).toBe(true);
     expect(isSafeSchemaSql('DROP TABLE "Item";').safe).toBe(false);

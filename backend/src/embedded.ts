@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePort } from './common/ports';
 import { applySchema } from './schema-push';
+import { finishActivities, prepareActivities } from './common/activities-migration';
 
 /**
  * The PostgreSQL library tries to chmod postgres.exe at start. On Windows that is meaningless (no exec bit),
@@ -118,6 +119,10 @@ export async function ensureDatabase(): Promise<void> {
   }
   // apply schema (never accepts data loss: a destructive change fails loudly instead)
   stamp('تجهيز جداول البرنامج...');
+  // activities: the column that carries the activity is filled for the rows already there, and its
+  // temporary default is removed right after the schema is pushed (see activities-migration.ts)
+  await prepareActivities(process.env.DATABASE_URL!);
   applySchema(process.env);
+  await finishActivities(process.env.DATABASE_URL!);
   stamp('الجداول جاهزة.');
 }

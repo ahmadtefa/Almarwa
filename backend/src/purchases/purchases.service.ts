@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
@@ -32,7 +33,7 @@ export class PurchasesService {
 
   /** Weighted average cost: the new lot mixes with what is on the shelf. */
   private async receiveWithCost(tx: any, item: { id: number; name: string; stock: number; costPiasters: number }, qty: number, costPiasters: number, userId: number, note: string) {
-    const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${item.id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${item.id} AND "activityId" = ${act()} FOR UPDATE`;
     const cur = rows[0];
     const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * costPiasters) / (cur.stock + qty)) : costPiasters;
     await this.stock.move(tx, item.id, 'PURCHASE', qty, userId, note);
@@ -41,7 +42,7 @@ export class PurchasesService {
 
   /** A purchase return (or void) takes the units out at the cost they came in with, and the average is recalculated from what remains. */
   private async returnWithCost(tx: any, item: { id: number; name: string }, qty: number, lineCost: number, userId: number, note: string) {
-    const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${item.id} FOR UPDATE`;
+    const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${item.id} AND "activityId" = ${act()} FOR UPDATE`;
     const cur = rows[0];
     if (cur.stock < qty) fail(`مخزون «${item.name}» (${cur.stock}) أقل من كمية المرتجع (${qty}).`, 'البضاعة اتباعت. سجّل المرتجع بالكمية اللي لسه موجودة بس.');
     const after = cur.stock - qty, value = cur.stock * cur.costPiasters - qty * lineCost;
@@ -103,8 +104,8 @@ export class PurchasesService {
       }
       if (credit > 0 && !supplierId) fail(`فيه باقي ${credit / 100} من غير مورد.`, 'اختار المورد علشان الباقي ينزل على حسابه، أو اكتب المدفوع كامل.');
       const note = (input.note ?? '').trim().slice(0, 200) || null;
-      const number = await this.nextNumber(tx, 'purchase');
-      const purchase = await tx.purchase.create({ data: {
+      const number = await this.nextNumber(tx, `purchase:${act()}`);
+      const purchase = await tx.purchase.create({ data: { activityId: act(), 
         number, supplierId: supplierId ?? null, userId, totalPiasters: total, paidPiasters: paid, creditPiasters: credit, paySource: src, shiftId: shiftId ?? null, note,
         supplierInvoiceNo, dueDate, chargesPiasters: charges, chargesLabel,
         lines: { create: lines.map(({ item, ...rest }) => rest) } }, include: { lines: { include: { item: { select: { name: true, unitType: true } } } } } });
@@ -112,7 +113,7 @@ export class PurchasesService {
         await this.receiveWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `فاتورة شراء ${pad8(number)}`);
       await tx.stockAlert.updateMany({ where: { itemId: { in: ids }, resolvedAt: null }, data: { resolvedAt: new Date(), how: 'PURCHASE', purchaseId: purchase.id } });
       if (credit > 0)
-        await tx.partyEntry.create({ data: { partyId: supplierId!, at: new Date(), kind: 'PURCHASE', amountPiasters: credit, note: `فاتورة شراء ${pad8(number)}`, userId } });
+        await tx.partyEntry.create({ data: { activityId: act(),  partyId: supplierId!, at: new Date(), kind: 'PURCHASE', amountPiasters: credit, note: `فاتورة شراء ${pad8(number)}`, userId } });
       return purchase;
     });
   }
@@ -122,8 +123,8 @@ export class PurchasesService {
     const reason = (input.reason ?? '').trim() || 'أخرى';
     if (reason.length > 100) fail('سبب المرتجع طويل.', 'اكتب سبب أقصر من 100 حرف.');
     return this.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "Purchase" WHERE number = ${number} FOR UPDATE`;
-      const p = await tx.purchase.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
+      await tx.$queryRaw`SELECT id FROM "Purchase" WHERE number = ${number} AND "activityId" = ${act()} FOR UPDATE`;
+      const p = await tx.purchase.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
       if (!p) fail('رقم فاتورة الشراء مش موجود.', 'راجع الرقم من شاشة فواتير الشراء.', 404);
       if (p!.status === 'VOID') fail('الفاتورة دي ملغاة.', 'الفاتورة الملغاة ميتعملهاش مرتجع.');
       if (p!.status === 'RETURNED') fail('الفاتورة دي اترجعت كلها قبل كده.', 'مفيش حاجة تانية تتعمل.');
@@ -148,14 +149,14 @@ export class PurchasesService {
         return { line: l!, qty: w.qty, amount: Math.max(0, amount) };
       });
       const total = rows.reduce((a, r) => a + r.amount, 0);
-      const retNumber = await this.nextNumber(tx, 'purchase_return');
-      const doc = await tx.purchaseReturn.create({ data: {
+      const retNumber = await this.nextNumber(tx, `purchase_return:${act()}`);
+      const doc = await tx.purchaseReturn.create({ data: { activityId: act(), 
         number: retNumber, purchaseId: p!.id, userId, reason, refundTotalPiasters: total,
         lines: { create: rows.map(r => ({ purchaseLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
       for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))
         await this.returnWithCost(tx, r.line.item, r.qty, r.line.unitCostPiasters, userId, `مرتجع شراء فاتورة ${pad8(number)}`);
       if (p!.supplierId)
-        await tx.partyEntry.create({ data: { partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: total, note: `مرتجع شراء فاتورة ${pad8(number)}`, userId } });
+        await tx.partyEntry.create({ data: { activityId: act(),  partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: total, note: `مرتجع شراء فاتورة ${pad8(number)}`, userId } });
       const allBack = p!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
       await tx.purchase.update({ where: { id: p!.id }, data: { status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED' } });
       return { id: doc.id, returnNumber: doc.number, number, at: doc.at, reason: doc.reason, status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED',
@@ -169,8 +170,8 @@ export class PurchasesService {
     const r = (reason ?? '').trim();
     if (!r || r.length > 100) fail('سبب الإلغاء فاضي.', 'اكتب سبب الإلغاء (حتى 100 حرف).');
     return this.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "Purchase" WHERE number = ${number} FOR UPDATE`;
-      const p = await tx.purchase.findUnique({ where: { number }, include: { lines: { include: { item: true } } } });
+      await tx.$queryRaw`SELECT id FROM "Purchase" WHERE number = ${number} AND "activityId" = ${act()} FOR UPDATE`;
+      const p = await tx.purchase.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true } } } });
       if (!p) fail('رقم فاتورة الشراء مش موجود.', 'راجع الرقم من شاشة فواتير الشراء.', 404);
       if (p!.status === 'VOID') fail('الفاتورة دي ملغاة قبل كده.', 'مفيش حاجة تانية تتعمل.');
       if (p!.status !== 'POSTED') fail('الفاتورة دي ليها مرتجع، ومينفعش إلغاءها.', 'كمل بمرتجع شراء عادي للباقي.');
@@ -183,14 +184,14 @@ export class PurchasesService {
       for (const l of [...p!.lines].sort((a, b) => a.itemId - b.itemId))
         await this.returnWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `إلغاء فاتورة شراء ${pad8(number)}`);
       if (p!.supplierId && p!.creditPiasters > 0)
-        await tx.partyEntry.create({ data: { partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: p!.creditPiasters, note: `إلغاء فاتورة شراء ${pad8(number)}`, userId } });
+        await tx.partyEntry.create({ data: { activityId: act(),  partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: p!.creditPiasters, note: `إلغاء فاتورة شراء ${pad8(number)}`, userId } });
       return tx.purchase.update({ where: { id: p!.id }, data: { status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId } });
     });
   }
 
   /** A purchase invoice with what is still returnable per line. */
   async byNumber(number: number) {
-    const p = await this.db.purchase.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, supplier: { select: { name: true } }, returns: { include: { lines: true } } } });
+    const p = await this.db.purchase.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, supplier: { select: { name: true } }, returns: { include: { lines: true } } } });
     if (!p) return null;
     const back = new Map<number, number>();
     for (const r of p.returns) for (const l of r.lines) back.set(l.purchaseLineId, (back.get(l.purchaseLineId) ?? 0) + l.qty);

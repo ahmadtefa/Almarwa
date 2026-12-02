@@ -1,4 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { activityId as act } from '../common/activity-context';
 import { PrismaService } from '../prisma.service';
 import { Need } from '../auth/guard';
 import { fail } from '../common/errors';
@@ -151,7 +152,7 @@ export class ReportsController {
 
   @Need('reports') @Get('stock') async stock() {
     const v = await this.stockValue();
-    const low = await this.db.$queryRaw`SELECT id, name, stock, "minStock", "unitType" FROM "Item" WHERE active AND stock <= "minStock" ORDER BY name`;
+    const low = await this.db.$queryRaw`SELECT id, name, stock, "minStock", "unitType" FROM "Item" WHERE "activityId" = ${act()} AND active AND stock <= "minStock" ORDER BY name`;
     const n = await this.db.item.count({ where: { active: true } });
     return { ...v, itemCount: n, low };
   }
@@ -170,7 +171,7 @@ export class ReportsController {
       cardPiasters: s._sum.cardPiasters ?? 0, profitEstimatePiasters: Number(p[0]?.profit ?? 0) };
   }
   @Need('reports') @Get('stock-value') async stockValue() {
-    const r = await this.db.$queryRaw<{ v: bigint | null }[]>`SELECT SUM(CASE WHEN "unitType" = 'WEIGHT' THEN ROUND(stock::numeric * "costPiasters" / 1000) ELSE stock::numeric * "costPiasters" END) AS v FROM "Item" WHERE active`;
+    const r = await this.db.$queryRaw<{ v: bigint | null }[]>`SELECT SUM(CASE WHEN "unitType" = 'WEIGHT' THEN ROUND(stock::numeric * "costPiasters" / 1000) ELSE stock::numeric * "costPiasters" END) AS v FROM "Item" WHERE "activityId" = ${act()} AND active`;
     return { stockValueAtCostPiasters: Number(r[0]?.v ?? 0) };
   }
 }

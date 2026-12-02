@@ -1,6 +1,9 @@
+import { DbErrorsFilter } from './common/db-errors.filter';
 import { Module } from '@nestjs/common';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { HideCostInterceptor } from './auth/hide-cost.interceptor';
+import { ActivityInterceptor } from './common/activity.interceptor';
+import { ActivitiesController } from './activities/activities.controller';
 import { JwtModule } from '@nestjs/jwt';
 import { PrismaService } from './prisma.service';
 import { AuthController, UsersController } from './auth/auth.controller';
@@ -32,7 +35,7 @@ import { LoyaltyService } from './loyalty/loyalty.service';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController, LoyaltyController],
-  providers: [LoyaltyService, PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
+  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController, LoyaltyController, ActivitiesController],
+  providers: [LoyaltyService, PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, { provide: APP_FILTER, useClass: DbErrorsFilter }, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

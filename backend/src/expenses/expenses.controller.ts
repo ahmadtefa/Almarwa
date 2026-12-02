@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { Need } from '../auth/guard';
 import { fail } from '../common/errors';
 
@@ -15,7 +16,7 @@ export class ExpensesController {
 
   private async categories() {
     if ((await this.db.expenseCategory.count()) === 0)
-      await this.db.expenseCategory.createMany({ data: DEFAULTS.map(name => ({ name })), skipDuplicates: true });
+      await this.db.expenseCategory.createMany({ data: DEFAULTS.map(name => ({ name, activityId: act() })), skipDuplicates: true });
     return this.db.expenseCategory.findMany({ orderBy: { id: 'asc' } });
   }
 
@@ -25,8 +26,8 @@ export class ExpensesController {
     const name = (b.name ?? '').trim();
     if (!name || name.length > 40) fail('اسم البند غير صحيح.', 'اكتب اسم قصير (حتى 40 حرف).');
     await this.categories();
-    if (await this.db.expenseCategory.findUnique({ where: { name } })) fail('البند ده موجود قبل كده.', 'اختاره من القايمة.', 409);
-    return this.db.expenseCategory.create({ data: { name } });
+    if (await this.db.expenseCategory.findUnique({ where: { activityId_name: { activityId: act(), name } } })) fail('البند ده موجود قبل كده.', 'اختاره من القايمة.', 409);
+    return this.db.expenseCategory.create({ data: { activityId: act(),  name } });
   }
 
   @Get() async list(@Query('from') from?: string, @Query('to') to?: string) {
@@ -58,7 +59,7 @@ export class ExpensesController {
       if (!s) fail('مفيش وردية مفتوحة عشان نخصم من الدرج.', 'افتح وردية الأول، أو اختار «مدفوع من برّه الدرج».');
       shiftId = s!.id;
     }
-    return this.db.expense.create({ data: { at, categoryId: cat!.id, amountPiasters: b.amountPiasters as number, note: (b.note ?? '').trim().slice(0, 200) || null, fromDrawer: !!b.fromDrawer, shiftId, userId: r.user.sub } });
+    return this.db.expense.create({ data: { activityId: act(),  at, categoryId: cat!.id, amountPiasters: b.amountPiasters as number, note: (b.note ?? '').trim().slice(0, 200) || null, fromDrawer: !!b.fromDrawer, shiftId, userId: r.user.sub } });
   }
 
   @Delete(':id') async remove(@Param('id', ParseIntPipe) id: number) {

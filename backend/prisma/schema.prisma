@@ -48,6 +48,33 @@ enum RefundMethod {
   CARD
 }
 
+model Activity {
+  id        Int      @id @default(autoincrement())
+  name      String
+  createdAt DateTime @default(now())
+  categorys Category[]
+  items Item[]
+  itemImages ItemImage[]
+  stockMoves StockMove[]
+  shifts Shift[]
+  sales Sale[]
+  loyaltyEvents LoyaltyEvent[]
+  loyaltyResets LoyaltyReset[]
+  saleLines SaleLine[]
+  saleReturns SaleReturn[]
+  saleReturnLines SaleReturnLine[]
+  stockAlerts StockAlert[]
+  purchases Purchase[]
+  purchaseLines PurchaseLine[]
+  purchaseReturns PurchaseReturn[]
+  purchaseReturnLines PurchaseReturnLine[]
+  expenseCategorys ExpenseCategory[]
+  expenses Expense[]
+  itemUnits ItemUnit[]
+  partys Party[]
+  partyEntrys PartyEntry[]
+}
+
 // Money is integer piasters. Quantities are integers (units) in v1.
 model User {
   id                 Int       @id @default(autoincrement())
@@ -75,18 +102,24 @@ model Setting {
 
 model Category {
   id    Int    @id @default(autoincrement())
-  name  String @unique
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  name  String 
   items Item[]
+  @@unique([activityId, id])
+  @@unique([activityId, name])
 }
 
 // WEIGHT items: stock and sale quantities are integer grams, price/cost are per kg.
 model Item {
   id            Int         @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   name          String
   categoryId    Int?
-  category      Category?   @relation(fields: [categoryId], references: [id])
+  category      Category?   @relation(fields: [activityId, categoryId], references: [activityId, id])
   unitType      UnitType    @default(PIECE)
-  barcode       String?     @unique
+  barcode       String?     
   unit          String      @default("قطعة")
   costPiasters  Int         @default(0)
   pricePiasters Int
@@ -103,20 +136,27 @@ model Item {
   alerts        StockAlert[]
 
   @@index([name])
+  @@unique([activityId, id])
+  @@unique([activityId, barcode])
 }
 
 // Product picture: a small PNG/JPG made by the app (max 160 px). Kept apart so lists and receipts never carry it.
 model ItemImage {
   itemId    Int      @id
-  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  item      Item     @relation(fields: [activityId, itemId], references: [activityId, id], onDelete: Cascade)
   data      String
   updatedAt DateTime @updatedAt
+  @@unique([activityId, itemId])
 }
 
 model StockMove {
   id        Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   itemId    Int
-  item      Item     @relation(fields: [itemId], references: [id])
+  item      Item     @relation(fields: [activityId, itemId], references: [activityId, id])
   type      MoveType
   qty       Int // signed: + in, - out
   note      String?
@@ -125,10 +165,13 @@ model StockMove {
   at        DateTime @default(now())
 
   @@index([itemId, at])
+  @@unique([activityId, id])
 }
 
 model Shift {
   id               Int       @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   userId           Int
   user             User      @relation(fields: [userId], references: [id])
   openedAt         DateTime  @default(now())
@@ -140,13 +183,16 @@ model Shift {
   expenses         Expense[]
   partyEntries     PartyEntry[]
   purchases        Purchase[]
+  @@unique([activityId, id])
 }
 
 model Sale {
   id                 Int          @id @default(autoincrement())
-  number             Int          @unique // gapless receipt number
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  number             Int           // gapless receipt number
   shiftId            Int
-  shift              Shift        @relation(fields: [shiftId], references: [id])
+  shift              Shift        @relation(fields: [activityId, shiftId], references: [activityId, id])
   userId             Int
   user               User         @relation(fields: [userId], references: [id])
   at                 DateTime     @default(now())
@@ -158,7 +204,7 @@ model Sale {
   changePiasters     Int          @default(0)
   status             SaleStatus   @default(POSTED)
   returnOfId         Int?
-  clientKey          String?      @unique // idempotency: a retried POST with the same key returns this sale
+  clientKey          String?       // idempotency: a retried POST with the same key returns this sale
   returnedAt         DateTime?
   returnShiftId      Int? // shift whose drawer paid the refund
   refundCashPiasters Int          @default(0)
@@ -166,7 +212,7 @@ model Sale {
   lines              SaleLine[]
   returns            SaleReturn[]
   partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
-  party              Party?       @relation(fields: [partyId], references: [id])
+  party              Party?       @relation(fields: [activityId, partyId], references: [activityId, id])
   creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
   loyaltyPhone       String? // رقم العميل للتراكم، مخزّن بشكل موحّد؛ مش لازم يكون عميل مسجل
   voidReason         String? // سبب الإلغاء (الفاتورة الملغاة مبتحسبش في المبيعات ولا الربح)
@@ -175,11 +221,16 @@ model Sale {
 
   @@index([returnShiftId])
   @@index([loyaltyPhone])
+  @@unique([activityId, id])
+  @@unique([activityId, number])
+  @@unique([activityId, clientKey])
 }
 
 /// A customer crossing a tier: one row per crossing, shown in التنبيهات and closed when someone reads it.
 model LoyaltyEvent {
   id            Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   phone         String
   tierName      String
   totalPiasters Int
@@ -188,26 +239,32 @@ model LoyaltyEvent {
 
   @@index([phone, at])
   @@index([seenAt])
+  @@unique([activityId, id])
 }
 
 /// Zeroing a customer's loyalty accumulation: the sales stay exactly as they are, this only marks
 /// where the count starts again, so a reset can never lose a sale.
 model LoyaltyReset {
   id     Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   phone  String
   at     DateTime @default(now())
   userId Int
   note   String?
 
   @@index([phone, at])
+  @@unique([activityId, id])
 }
 
 model SaleLine {
   id                   Int              @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   saleId               Int
-  sale                 Sale             @relation(fields: [saleId], references: [id])
+  sale                 Sale             @relation(fields: [activityId, saleId], references: [activityId, id])
   itemId               Int
-  item                 Item             @relation(fields: [itemId], references: [id])
+  item                 Item             @relation(fields: [activityId, itemId], references: [activityId, id])
   qty                  Int
   unitPricePiasters    Int
   unitCostPiasters     Int
@@ -219,14 +276,17 @@ model SaleLine {
   priceEditedById      Int?
   priceEditedBy        User?            @relation("PriceEdits", fields: [priceEditedById], references: [id])
   priceList            String           @default("RETAIL") // RETAIL | WHOLESALE: which price list this line was sold on
+  @@unique([activityId, id])
 }
 
 // One document per (partial or full) return. refundCash is paid from the drawer of shiftId.
 model SaleReturn {
   id                  Int              @id @default(autoincrement())
-  number              Int              @unique // gapless return receipt number
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  number              Int               // gapless return receipt number
   saleId              Int
-  sale                Sale             @relation(fields: [saleId], references: [id])
+  sale                Sale             @relation(fields: [activityId, saleId], references: [activityId, id])
   userId              Int
   approvedById        Int?
   shiftId             Int
@@ -238,29 +298,37 @@ model SaleReturn {
   refundCashPiasters  Int              @default(0)
   refundCardPiasters  Int              @default(0)
   creditOffsetPiasters Int             @default(0) // part of the refund that cancelled unpaid account balance instead of paying money back
-  clientKey           String?          @unique
+  clientKey           String?          
   lines               SaleReturnLine[]
 
   @@index([shiftId])
   @@index([at])
+  @@unique([activityId, id])
+  @@unique([activityId, number])
+  @@unique([activityId, clientKey])
 }
 
 model SaleReturnLine {
   id             Int        @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   returnId       Int
-  ret            SaleReturn @relation(fields: [returnId], references: [id])
+  ret            SaleReturn @relation(fields: [activityId, returnId], references: [activityId, id])
   saleLineId     Int
-  saleLine       SaleLine   @relation(fields: [saleLineId], references: [id])
+  saleLine       SaleLine   @relation(fields: [activityId, saleLineId], references: [activityId, id])
   itemId         Int
   qty            Int
   amountPiasters Int
+  @@unique([activityId, id])
 }
 
 // فاتورة شراء من مورد: بتزود المخزون وتحدث التكلفة (متوسط مرجح) والباقي بينزل على حساب المورد.
 model StockAlert {
   id            Int       @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   itemId        Int
-  item          Item      @relation(fields: [itemId], references: [id])
+  item          Item      @relation(fields: [activityId, itemId], references: [activityId, id])
   createdAt     DateTime  @default(now())
   resolvedAt    DateTime?
   how           String?   // PURCHASE (a purchase invoice covered it) | DISMISSED (a person closed it with a reason)
@@ -268,13 +336,16 @@ model StockAlert {
   dismissedById Int?
   dismissedBy   User?     @relation("AlertDismissals", fields: [dismissedById], references: [id])
   dismissReason String?
+  @@unique([activityId, id])
 }
 
 model Purchase {
   id             Int             @id @default(autoincrement())
-  number         Int             @unique // gapless, displayed padded to 8 digits
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  number         Int              // gapless, displayed padded to 8 digits
   supplierId     Int?
-  supplier       Party?          @relation(fields: [supplierId], references: [id])
+  supplier       Party?          @relation(fields: [activityId, supplierId], references: [activityId, id])
   userId         Int
   at             DateTime        @default(now())
   totalPiasters  Int
@@ -282,7 +353,7 @@ model Purchase {
   creditPiasters Int             @default(0) // الباقي على حساب المورد
   paySource      String          @default("OUTSIDE") // DRAWER: المدفوع نزل من درج الوردية | OUTSIDE: من برّه الدرج أو بنك | CREDIT: آجل كله على المورد
   shiftId        Int?            // الوردية اللي نزل من درجها المدفوع (DRAWER فقط)
-  shift          Shift?          @relation(fields: [shiftId], references: [id])
+  shift          Shift?          @relation(fields: [activityId, shiftId], references: [activityId, id])
   status         PurchaseStatus  @default(POSTED)
   supplierInvoiceNo String?      // رقم فاتورة المورد الورقية
   dueDate        DateTime?       // تاريخ الاستحقاق للسداد
@@ -297,28 +368,35 @@ model Purchase {
 
   @@index([at])
   @@index([supplierId])
+  @@unique([activityId, id])
+  @@unique([activityId, number])
 }
 
 model PurchaseLine {
   lineDiscountPiasters Int           @default(0) // خصم على السطر
 
   id               Int                  @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   purchaseId       Int
-  purchase         Purchase             @relation(fields: [purchaseId], references: [id])
+  purchase         Purchase             @relation(fields: [activityId, purchaseId], references: [activityId, id])
   itemId           Int
-  item             Item                 @relation(fields: [itemId], references: [id])
+  item             Item                 @relation(fields: [activityId, itemId], references: [activityId, id])
   qty              Int // base units (grams for WEIGHT)
   unitCostPiasters Int // per piece, or per kg for WEIGHT
   amountPiasters   Int
   returnLines      PurchaseReturnLine[]
+  @@unique([activityId, id])
 }
 
 // مرتجع شراء: بضاعة راجعة للمورد، بتنقص المخزون وحساب المورد.
 model PurchaseReturn {
   id                  Int                  @id @default(autoincrement())
-  number              Int                  @unique
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  number              Int                  
   purchaseId          Int
-  purchase            Purchase             @relation(fields: [purchaseId], references: [id])
+  purchase            Purchase             @relation(fields: [activityId, purchaseId], references: [activityId, id])
   userId              Int
   at                  DateTime             @default(now())
   reason              String
@@ -326,60 +404,78 @@ model PurchaseReturn {
   lines               PurchaseReturnLine[]
 
   @@index([at])
+  @@unique([activityId, id])
+  @@unique([activityId, number])
 }
 
 model PurchaseReturnLine {
   id             Int            @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   returnId       Int
-  ret            PurchaseReturn @relation(fields: [returnId], references: [id])
+  ret            PurchaseReturn @relation(fields: [activityId, returnId], references: [activityId, id])
   purchaseLineId Int
-  purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id])
+  purchaseLine   PurchaseLine   @relation(fields: [activityId, purchaseLineId], references: [activityId, id])
   itemId         Int
   qty            Int
   amountPiasters Int
+  @@unique([activityId, id])
 }
 
 model Counter {
-  name  String @id
+  name  String @id // "sale:3" = the sale counter of activity 3 (the table is shared, the key carries the activity)
   value Int    @default(0)
 }
 
 model ExpenseCategory {
   id       Int       @id @default(autoincrement())
-  name     String    @unique
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  name     String    
   expenses Expense[]
+  @@unique([activityId, id])
+  @@unique([activityId, name])
 }
 
 model Expense {
   id            Int             @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   at            DateTime
   categoryId    Int
-  category      ExpenseCategory @relation(fields: [categoryId], references: [id])
+  category      ExpenseCategory @relation(fields: [activityId, categoryId], references: [activityId, id])
   amountPiasters Int
   note          String?
   fromDrawer    Boolean         @default(false)
   shiftId       Int?
-  shift         Shift?          @relation(fields: [shiftId], references: [id])
+  shift         Shift?          @relation(fields: [activityId, shiftId], references: [activityId, id])
   userId        Int
   createdAt     DateTime        @default(now())
+  @@unique([activityId, id])
 }
 
 // Extra selling unit of a piece item (carton = 12 pieces ...). Stock stays in the base unit.
 model ItemUnit {
   id             Int     @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   itemId         Int
-  item           Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  item           Item    @relation(fields: [activityId, itemId], references: [activityId, id], onDelete: Cascade)
   name           String
   factor         Int
   pricePiasters  Int
-  barcode        String? @unique
+  barcode        String? 
 
   @@unique([itemId, name])
+  @@unique([activityId, id])
+  @@unique([activityId, barcode])
 }
 
 // Optional customer or supplier account. Plain cash sales never need one.
 model Party {
   id      Int          @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   name    String
   phone   String?
   kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
@@ -388,21 +484,25 @@ model Party {
   entries   PartyEntry[]
   purchases Purchase[]
 
-  @@unique([kind, name])
+  @@unique([activityId, kind, name])
+  @@unique([activityId, id])
 }
 
 // One payment in (customer pays us), payment out (we pay supplier) or a purchase on account (supplier delivered goods).
 model PartyEntry {
   id             Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   partyId        Int
-  party          Party    @relation(fields: [partyId], references: [id])
+  party          Party    @relation(fields: [activityId, partyId], references: [activityId, id])
   at             DateTime
   kind           String   // PAYMENT | PURCHASE
   amountPiasters Int
   note           String?
   drawerPiasters Int      @default(0) // signed cash effect on the open shift's drawer (+ in, - out)
   shiftId        Int?
-  shift          Shift?   @relation(fields: [shiftId], references: [id])
+  shift          Shift?   @relation(fields: [activityId, shiftId], references: [activityId, id])
   userId         Int
   createdAt      DateTime @default(now())
+  @@unique([activityId, id])
 }

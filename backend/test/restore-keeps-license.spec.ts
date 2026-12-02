@@ -15,7 +15,7 @@ describe('restore never replaces this PC\'s activation / trial start', () => {
     const db = app.get(PrismaService), bk = app.get(BackupService);
     await db.$executeRawUnsafe('TRUNCATE "SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","PartyEntry","Expense","Shift","ItemUnit","ItemImage","Item","Category","Counter","Setting","User","Party","ExpenseCategory" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
-    await db.category.create({ data: { name: 'من النسخة' } });
+    await db.category.create({ data: { name: 'من النسخة', activityId: 1 } });
     const made = await bk.create();
     await db.category.deleteMany();
     await db.setting.createMany({ data: [{ key: 'licenseState', value: 'ACTIVATED-HERE' }, { key: 'trialStart', value: '2026-01-01T00:00:00.000Z' }, { key: 'machineUuid', value: 'THIS-PC-UUID' }] });

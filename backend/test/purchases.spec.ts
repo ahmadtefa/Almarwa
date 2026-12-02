@@ -258,7 +258,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     const p = await request(h()).post('/purchases').set(auth()).send({ lines: [{ itemId: oil.id, qty: 10, costPiasters: 700 }] }).expect(201); // 20 @ 550
     let it = (await db.item.findUnique({ where: { id: oil.id } }))!;
     expect(it.costPiasters).toBe(550);
-    const full = await db.purchase.findUnique({ where: { number: p.body.number }, include: { lines: true } });
+    const full = await db.purchase.findFirst({ where: { number: p.body.number }, include: { lines: true } });
     // return 5 of the 700-cost units: value 20*550 - 5*700 = 7500 over 15 -> 500
     const lineId = full!.lines[0].id;
     await request(h()).post(`/purchases/${p.body.number}/return`).set(auth()).send({ reason: 'تالف', lines: [{ purchaseLineId: lineId, qty: 5 }] }).expect(201);

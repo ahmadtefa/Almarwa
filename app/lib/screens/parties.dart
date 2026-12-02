@@ -147,6 +147,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
       decoration: BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('المشتريات المتراكمة: ${fmtMoney(l['totalPiasters'] ?? 0)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const Text('محسوبة بالرقم ده من آخر تصفير', key: Key('loyaltyMeaning'), style: TextStyle(fontSize: 12)),
         Text(tier == null ? 'لسه ما وصلش لأي شريحة.' : 'الشريحة: ${tier['name']}', style: const TextStyle(fontSize: 13)),
         if (next != null) Text('فاضل ${fmtMoney(l['toNextPiasters'] ?? 0)} للشريحة «${next['name']}»', style: const TextStyle(fontSize: 13)),
         if (l['hasReset'] == true) Text('آخر تصفير: ${fmtWhen(l['sinceAt'])}', style: const TextStyle(fontSize: 12)),

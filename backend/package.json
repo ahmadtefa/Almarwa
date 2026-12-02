@@ -38,6 +38,10 @@
     "preset": "ts-jest",
     "testEnvironment": "node",
     "rootDir": ".",
-    "testRegex": "test/.*\\.spec\\.ts$"
+    "testRegex": "test/.*\\.spec\\.ts$",
+    "globalSetup": "<rootDir>/test/global-setup.ts",
+    "setupFiles": [
+      "<rootDir>/test/setup-activity.ts"
+    ]
   }
 }

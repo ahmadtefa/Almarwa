@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
 
 @Injectable()
@@ -9,7 +10,7 @@ export class ShiftsService {
   async open(userId: number, floatPiasters: number) {
     if (await this.current(userId)) fail('عندك وردية مفتوحة بالفعل.', 'اقفلها الأول أو كمّل البيع عليها.');
     if (!Number.isInteger(floatPiasters) || floatPiasters < 0) fail('رصيد الدرج غير صحيح.', 'اكتب مبلغ صفر أو أكبر.');
-    return this.db.shift.create({ data: { userId, floatPiasters } });
+    return this.db.shift.create({ data: { activityId: act(),  userId, floatPiasters } });
   }
   openShifts() { return this.db.shift.findMany({ where: { closedAt: null }, include: { user: { select: { fullName: true } } }, orderBy: { id: 'asc' } }); }
   async close(userId: number, countedPiasters: unknown, blind = false) {

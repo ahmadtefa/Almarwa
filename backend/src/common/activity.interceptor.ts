@@ -1,0 +1,41 @@
+import { BadRequestException, CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+import { Observable } from 'rxjs';
+import { runInActivity } from './activity-context';
+import { PrismaService } from '../prisma.service';
+
+/** Routes that run before an activity is chosen (login, setup, the activity list itself, the licence). */
+const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/license\b/, /^\/profile\/login\b/];
+
+/**
+ * Reads the activity the app is showing from the `x-activity` header and puts it around the whole
+ * request, so every database call inside it is scoped to that activity. A request with no activity
+ * on a shop route is refused here, before any query runs.
+ */
+@Injectable()
+export class ActivityInterceptor implements NestInterceptor {
+  constructor(private db: PrismaService) {}
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const req = ctx.switchToHttp().getRequest();
+    const path: string = req.path ?? req.url ?? '';
+    if (OPEN.some(r => r.test(path))) return next.handle();
+    const raw = req.headers?.['x-activity'] ?? req.query?.activity;
+    const id = Number(raw);
+    if (!raw || !Number.isInteger(id) || id <= 0) {
+      throw new BadRequestException('مفيش نشاط محدد في الطلب. اختار النشاط من القائمة فوق وبعدين جرّب تاني.');
+    }
+    req.activityId = id;
+    return new Observable(sub => {
+      // an activity that does not exist is refused here: it must never look like an empty shop
+      this.db.activity.findUnique({ where: { id } }).then(found => {
+        if (!found) return sub.error(new BadRequestException('النشاط ده مش موجود. اختار نشاط من القائمة فوق، أو حدّث الصفحة وجرّب تاني.'));
+        runInActivity(id, () => {
+          next.handle().subscribe({
+            next: v => sub.next(v),
+            error: e => sub.error(e),
+            complete: () => sub.complete(),
+          });
+        });
+      }, e => sub.error(e));
+    });
+  }
+}

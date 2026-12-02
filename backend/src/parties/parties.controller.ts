@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { Need, NeedAny } from '../auth/guard';
 import { normalisePhone } from '../common/phone';
 import { fail } from '../common/errors';
@@ -37,17 +38,19 @@ export class PartiesController {
   @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string }) {
     const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
-    if (await this.db.party.findUnique({ where: { kind_name: { kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
-    // a customer's phone is stored in ONE shape (the loyalty count is keyed by it), refused when it is junk, and never shared by two customers
+    if (await this.db.party.findUnique({ where: { activityId_kind_name: { activityId: act(), kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
+    // a phone is stored in ONE shape (the loyalty count is keyed by it), refused when it is junk, and never shared by two customers
     let phone: string | null = null;
     if ((b.phone ?? '').trim() && kind === 'SUPPLIER') phone = b.phone!.trim(); // a supplier may have a landline: kept as typed
     else if ((b.phone ?? '').trim()) {
       phone = normalisePhone(b.phone);
       if (!phone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
-      const other = await this.db.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone }, select: { name: true } });
-      if (other) fail(`الرقم ده مسجل للعميل «${other.name}».`, 'افتح العميل ده بدل ما تعمل واحد جديد، أو اكتب رقم تاني.', 409);
+      if (kind === 'CUSTOMER') {
+        const other = await this.db.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone } , select: { name: true } });
+        if (other) fail(`الرقم ده مسجل للعميل «${other.name}».`, 'افتح العميل ده بدل ما تعمل واحد جديد، أو اكتب رقم تاني.', 409);
+      }
     }
-    return this.db.party.create({ data: { name, kind, phone } });
+    return this.db.party.create({ data: { activityId: act(),  name, kind, phone } });
   }
 
   private async balanceOf(id: number) {
@@ -99,6 +102,6 @@ export class PartiesController {
       if (!s) fail('مفيش وردية مفتوحة عشان الدرج.', 'افتح وردية الأول، أو اختار «مش من الدرج».');
       shiftId = s!.id; drawer = supplier ? -amount : amount;
     }
-    return this.db.partyEntry.create({ data: { partyId: id, at: new Date(), kind, amountPiasters: amount, note: (b.note ?? '').trim().slice(0, 200) || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
+    return this.db.partyEntry.create({ data: { activityId: act(),  partyId: id, at: new Date(), kind, amountPiasters: amount, note: (b.note ?? '').trim().slice(0, 200) || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
   }
 }

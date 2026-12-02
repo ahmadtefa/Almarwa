@@ -26,10 +26,39 @@ class Api {
   List<String> perms = const ['sell', 'return'];
   String name = '';
 
+  /// The activity the screens are showing. Every shop call carries it; the server refuses a call without it.
+  int? activityId;
+  List<Map<String, dynamic>> activities = const [];
+  /// More than one activity exists: only then does the app show the switcher.
+  bool get multipleActivities => activities.length > 1;
+  String get activityName => activities.firstWhere((a) => a['id'] == activityId, orElse: () => const {'name': ''})['name'] as String;
+  /// Bumped on every switch. The shell keys the whole screen tree on it, so nothing of the old activity stays on screen.
+  final ValueNotifier<int> activityEpoch = ValueNotifier(0);
+
   Map<String, String> get _h => {
         'Content-Type': 'application/json',
         if (token != null) 'Authorization': 'Bearer $token',
+        if (activityId != null) 'x-activity': '$activityId',
       };
+
+  /// Asks the server which activities exist and keeps the current one if it is still there (else the first).
+  Future<void> loadActivities() async {
+    final r = await get('/activities');
+    if (r is! Map || r['activities'] is! List) { activities = const []; return; } // a server that does not know activities: one shop, no header
+    final list = [for (final a in (r['activities'] as List)) Map<String, dynamic>.from(a as Map)];
+    activities = list;
+    final keep = list.any((a) => a['id'] == activityId);
+    activityId = keep ? activityId : (r['current'] as num?)?.toInt() ?? (list.isNotEmpty ? list.first['id'] as int : null);
+  }
+
+  /// Switch to another activity: nothing of the old one survives (screens rebuild, cached pictures are dropped).
+  void switchActivity(int id) {
+    if (id == activityId) return;
+    activityId = id;
+    images.clear();
+    activityEpoch.value++;
+    dataVersion.value++;
+  }
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {
     final uri = Uri.parse('$baseUrl$path');
@@ -98,6 +127,8 @@ class Api {
   void logout() {
     photo = null;
     images.clear();
+    activityId = null;
+    activities = const [];
     token = null;
     role = 'CASHIER';
     perms = const ['sell', 'return'];

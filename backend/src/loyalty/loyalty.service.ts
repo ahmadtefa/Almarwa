@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
 import { normalisePhone } from '../common/phone';
 
@@ -47,7 +48,7 @@ export class LoyaltyService {
           THEN (CASE WHEN i."unitType" = 'WEIGHT' THEN l."unitPricePiasters" * l.qty / 1000 ELSE l."unitPricePiasters" * l.qty END) - l."lineDiscountPiasters"
           ELSE 0 END), 0) AS total
       FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId"
-      WHERE s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
+      WHERE s."activityId" = ${act()} AND s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
     return { totalPiasters: Number(rows[0]?.total ?? 0), sinceAt: from, hasReset: !!reset };
   }
 
@@ -78,7 +79,7 @@ export class LoyaltyService {
   /** Zeroing the accumulation only: a dated marker. No sale, invoice or balance is ever touched. */
   async reset(rawPhone: string, userId: number, note?: string) {
     const phone = this.phoneOf(rawPhone);
-    const row = await this.db.loyaltyReset.create({ data: { phone, userId, note: note?.slice(0, 120) ?? null } });
+    const row = await this.db.loyaltyReset.create({ data: { activityId: act(),  phone, userId, note: note?.slice(0, 120) ?? null } });
     const { totalPiasters } = await this.totalFor(phone);
     return { phone, at: row.at, totalPiasters };
   }

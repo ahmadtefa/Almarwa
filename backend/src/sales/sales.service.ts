@@ -1,5 +1,6 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
@@ -35,14 +36,14 @@ export class SalesService {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
     // Retry after a dropped connection: the same key returns the sale that was already saved (never a second one).
     if (key) {
-      const prev = await this.db.sale.findUnique({ where: { clientKey: key }, include: { lines: true } });
+      const prev = await this.db.sale.findUnique({ where: { activityId_clientKey: { activityId: act(), clientKey: key } }, include: { lines: true } });
       if (prev && prev.userId === userId) return prev;
     }
     try {
       return await this.createNew(userId, input, key);
     } catch (e: any) {
       if (key && e?.code === 'P2002') { // two identical requests at once: the loser returns the winner's sale
-        const prev = await this.db.sale.findUnique({ where: { clientKey: key }, include: { lines: true } });
+        const prev = await this.db.sale.findUnique({ where: { activityId_clientKey: { activityId: act(), clientKey: key } }, include: { lines: true } });
         if (prev && prev.userId === userId) return prev;
       }
       throw e;
@@ -139,10 +140,11 @@ export class SalesService {
       if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت.');
 
       // gapless receipt number (row lock serialises concurrent sales; short transaction)
-      await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES ('sale', 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
-      const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'sale' RETURNING value`;
+      const counter = `sale:${act()}`; // the receipt counter belongs to the activity: each activity starts at 1
+      await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES (${counter}, 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
+      const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = ${counter} RETURNING value`;
       const sale = await tx.sale.create({ data: {
-        number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
+        activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
@@ -166,7 +168,7 @@ export class SalesService {
           THEN (CASE WHEN i."unitType" = 'WEIGHT' THEN l."unitPricePiasters" * l.qty / 1000 ELSE l."unitPricePiasters" * l.qty END) - l."lineDiscountPiasters"
           ELSE 0 END), 0) AS total
       FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId"
-      WHERE s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
+      WHERE s."activityId" = ${act()} AND s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
     const total = Number(rows[0]?.total ?? 0);
     const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { lines: { include: { item: true } } } });
     const thisSale = (sale?.lines ?? []).reduce((a: number, l: any) => a + (l.priceList === 'RETAIL'
@@ -195,7 +197,7 @@ export class SalesService {
   async returnSale(userId: number, unlimited: boolean, number: number, input: ReturnInput = {}) {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
     if (key) {
-      const prev = await this.db.saleReturn.findUnique({ where: { clientKey: key }, include: { lines: true, sale: true } });
+      const prev = await this.db.saleReturn.findUnique({ where: { activityId_clientKey: { activityId: act(), clientKey: key } }, include: { lines: true, sale: true } });
       if (prev && prev.userId === userId) return this.returnResult(prev, prev.sale.number);
     }
     const reason = (input.reason ?? '').trim() || 'أخرى';
@@ -207,8 +209,8 @@ export class SalesService {
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان المرتجع يتسجل على الدرج.');
     try {
       return await this.db.$transaction(async tx => {
-        await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} FOR UPDATE`;
-        const s = await tx.sale.findUnique({ where: { number }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
+        await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} AND "activityId" = ${act()} FOR UPDATE`;
+        const s = await tx.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
         if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
         if (s!.status === 'VOID') fail('الفاتورة دي ملغاة.', 'الفاتورة الملغاة ميتعملهاش مرتجع.');
         if (s!.status === 'RETURNED') fail('الفاتورة دي اترجعت قبل كده.', 'مفيش حاجة تانية تتعمل.');
@@ -280,10 +282,11 @@ export class SalesService {
           if (card > remCard) { cash += card - remCard; card = remCard; }
         }
 
-        await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES ('return', 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
-        const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'return' RETURNING value`;
+        const counter = `return:${act()}`;
+        await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES (${counter}, 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
+        const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = ${counter} RETURNING value`;
         const doc = await tx.saleReturn.create({ data: {
-          number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,
+          activityId: act(), number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,
           refundTotalPiasters: total, creditOffsetPiasters: offset, refundCashPiasters: cash, refundCardPiasters: card, clientKey: key,
           lines: { create: rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
         if (!input.damaged)
@@ -295,7 +298,7 @@ export class SalesService {
       });
     } catch (e: any) {
       if (key && e?.code === 'P2002') {
-        const prev = await this.db.saleReturn.findUnique({ where: { clientKey: key }, include: { lines: true, sale: true } });
+        const prev = await this.db.saleReturn.findUnique({ where: { activityId_clientKey: { activityId: act(), clientKey: key } }, include: { lines: true, sale: true } });
         if (prev && prev.userId === userId) return this.returnResult(prev, prev.sale.number);
       }
       throw e;
@@ -319,8 +322,8 @@ export class SalesService {
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان فلوس الفاتورة تطلع من الدرج.');
     return this.db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} FOR UPDATE`;
-      const s = await tx.sale.findUnique({ where: { number }, include: { lines: true } });
+      await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} AND "activityId" = ${act()} FOR UPDATE`;
+      const s = await tx.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: true } });
       if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
       if (s!.status === 'VOID') fail('الفاتورة دي ملغاة قبل كده.', 'مفيش حاجة تانية تتعمل.');
       if (s!.status !== 'POSTED') fail('الفاتورة دي ليها مرتجع، ومينفعش إلغاءها.', 'كمل بمرتجع عادي للباقي.');
@@ -352,7 +355,7 @@ export class SalesService {
 
   /** A receipt with what is still returnable per line (for the returns screen and reprint). */
   async byNumber(number: number) {
-    const s = await this.db.sale.findUnique({ where: { number }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, party: { select: { name: true } }, returns: { include: { lines: true } } } });
+    const s = await this.db.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, party: { select: { name: true } }, returns: { include: { lines: true } } } });
     if (!s) return null;
     const back = new Map<number, number>();
     for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);

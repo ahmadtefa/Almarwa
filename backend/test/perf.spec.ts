@@ -25,7 +25,7 @@ describe('speed and power-cut safety', () => {
 
   jest.setTimeout(120000);
   it('5000 items: search by name and by barcode stay fast', async () => {
-    await db.item.createMany({ data: Array.from({ length: 5000 }, (_, i) => ({ name: `صنف رقم ${i} شاي`, barcode: `62${String(i).padStart(11, '0')}`, unit: 'قطعة', unitType: 'PIECE' as const, pricePiasters: 1000 + i, costPiasters: 500, stock: 100 })) });
+    await db.item.createMany({ data: Array.from({ length: 5000 }, (_, i) => ({ name: `صنف رقم ${i} شاي`, barcode: `62${String(i).padStart(11, '0')}`, unit: 'قطعة', unitType: 'PIECE' as const, pricePiasters: 1000 + i, costPiasters: 500, stock: 100, activityId: 1 })) });
     const [t1, r1] = await ms(() => request(h).get('/items?q=' + encodeURIComponent('رقم 4999')).set(A()));
     const [t2, r2] = await ms(() => request(h).get('/items/barcode/6200000004999').set(A()));
     const [t3, r3] = await ms(() => request(h).get('/items?limit=500&q=' + encodeURIComponent('شاي')).set(A()));
@@ -54,14 +54,14 @@ describe('speed and power-cut safety', () => {
     await request(h).post('/shift/open').set(A()).send({ floatPiasters: 0 }).expect(201);
     const a = (await db.item.findFirst({ where: { name: { contains: 'رقم 100 ' } } }))!, b = (await db.item.findFirst({ where: { name: { contains: 'رقم 101 ' } } }))!;
     await db.item.update({ where: { id: b.id }, data: { stock: 0 } });
-    const before = { sales: await db.sale.count(), moves: await db.stockMove.count(), stockA: (await db.item.findUnique({ where: { id: a.id } }))!.stock, counter: (await db.counter.findUnique({ where: { name: 'sale' } }))!.value };
+    const before = { sales: await db.sale.count(), moves: await db.stockMove.count(), stockA: (await db.item.findUnique({ where: { id: a.id } }))!.stock, counter: (await db.counter.findUnique({ where: { name: 'sale:1' } }))!.value };
     // second line fails after the first was already processed: the whole invoice must roll back
     const bad = await request(h).post('/sales').set(A()).send({ lines: [{ itemId: a.id, qty: 1 }, { itemId: b.id, qty: 1 }], cashPiasters: 100000, clientKey: 'cut-1' });
     expect(bad.status).toBe(400);
     expect(await db.sale.count()).toBe(before.sales);
     expect(await db.stockMove.count()).toBe(before.moves);
     expect((await db.item.findUnique({ where: { id: a.id } }))!.stock).toBe(before.stockA);
-    expect((await db.counter.findUnique({ where: { name: 'sale' } }))!.value).toBe(before.counter); // no receipt number burned
+    expect((await db.counter.findUnique({ where: { name: 'sale:1' } }))!.value).toBe(before.counter); // no receipt number burned
     // client never saw the reply (power cut) and sends the same invoice again: one sale only
     const ok1 = await request(h).post('/sales').set(A()).send({ lines: [{ itemId: a.id, qty: 1 }], cashPiasters: 100000, clientKey: 'cut-2' });
     const ok2 = await request(h).post('/sales').set(A()).send({ lines: [{ itemId: a.id, qty: 1 }], cashPiasters: 100000, clientKey: 'cut-2' });

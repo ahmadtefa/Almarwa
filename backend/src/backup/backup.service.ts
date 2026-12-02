@@ -5,10 +5,16 @@ import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
+import { activityId as act, runInActivity } from '../common/activity-context';
 
 // Order matters for restore (parents first).
 const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'PartyEntry', 'Counter'] as const;
 const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', Counter: 'counter' };
+const SHARED = ['User', 'Setting'];
+const COUNTERS = ['sale', 'return', 'purchase', 'purchase_return'];
+const counterNames = (a: number) => COUNTERS.map(n => `${n}:${a}`);
+/** A backup file belongs to one activity: almarwa-a<id>-... (files from before activities are activity 1's). */
+const fileActivity = (f: string) => Number(/^almarwa-a(\d+)-/.exec(f)?.[1] ?? 1);
 const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
@@ -32,9 +38,9 @@ export class BackupService implements OnModuleInit {
     setInterval(tick, 3600_000).unref();
   }
 
-  list() {
-    return readdirSync(this.dir()).filter(f => /^almarwa-.*\.json\.gz$/.test(f))
-      .map(f => { const st = statSync(join(this.dir(), f)); return { file: f, bytes: st.size, at: st.mtime.toISOString(), auto: f.startsWith('almarwa-auto-') }; })
+  list(activity: number = act()) {
+    return readdirSync(this.dir()).filter(f => /^almarwa-.*\.json\.gz$/.test(f) && fileActivity(f) === activity)
+      .map(f => { const st = statSync(join(this.dir(), f)); return { file: f, bytes: st.size, at: st.mtime.toISOString(), auto: f.includes('-auto-') }; })
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
@@ -43,24 +49,31 @@ export class BackupService implements OnModuleInit {
   /** Once a day: if no automatic copy was made today (shop's local date), make one. Checked hourly, so a PC that was off at night still gets today's copy. */
   async autoIfDue() {
     const day = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-    const last = this.list().find(f => f.auto);
-    if (last && day(new Date(last.at)) === day(new Date())) return;
-    await this.create(true);
+    // one daily copy for EACH activity: the timer has no request, so it names every activity itself
+    for (const a of await this.db.activity.findMany({ select: { id: true } })) {
+      const last = this.list(a.id).find(f => f.auto);
+      if (last && day(new Date(last.at)) === day(new Date())) continue;
+      await runInActivity(a.id, () => this.create(true));
+    }
     this.lastError = null;
   }
 
   async snapshot() {
     const data: Record<string, any[]> = {};
     await this.db.$transaction(async tx => {
-      for (const t of TABLES) data[t] = await (tx as any)[DELEGATE[t]].findMany();
+      for (const t of TABLES) {
+        if (t === 'Counter') data[t] = await tx.counter.findMany({ where: { name: { in: counterNames(act()) } } });
+        else data[t] = await (tx as any)[DELEGATE[t]].findMany();
+      }
     }, { isolationLevel: 'RepeatableRead' });
-    return { version: 1, createdAt: new Date().toISOString(), data };
+    const activity = await this.db.activity.findUnique({ where: { id: act() } });
+    return { version: 2, activityId: act(), activityName: activity?.name ?? '', createdAt: new Date().toISOString(), data };
   }
 
   /** Writes a backup, verifies it by reading it back, and only then removes old ones (keeps last 3). */
   async create(auto = false) {
     const snap = await this.snapshot();
-    const name = `almarwa-${auto ? 'auto-' : ''}${snap.createdAt.replace(/[:.]/g, '-')}.json.gz`;
+    const name = `almarwa-a${snap.activityId}-${auto ? 'auto-' : ''}${snap.createdAt.replace(/[:.]/g, '-')}.json.gz`;
     const path = join(this.dir(), name);
     writeFileSync(path, gzipSync(Buffer.from(JSON.stringify(snap))));
     const back = JSON.parse(gunzipSync(readFileSync(path)).toString());
@@ -76,9 +89,11 @@ export class BackupService implements OnModuleInit {
     try { buf = Buffer.from(String(b64 ?? ''), 'base64'); } catch { buf = Buffer.alloc(0); }
     let snap: any = null;
     try { snap = JSON.parse(gunzipSync(buf).toString()); } catch { /* not a backup */ }
-    if (!snap || snap.version !== 1 || !snap.data || typeof snap.data !== 'object')
+    if (!snap || ![1, 2].includes(snap.version) || !snap.data || typeof snap.data !== 'object')
       fail('الملف ده مش نسخة احتياطية من المروه.', 'اختار ملف اسمه بيبدأ بـ almarwa- وينتهي بـ .json.gz (من «نسخة احتياطية الآن» أو الملف التجريبي).');
-    const name = `almarwa-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json.gz`;
+    const from = snap.version === 2 ? Number(snap.activityId) : 1;
+    if (from !== act()) fail(`النسخة دي بتاعة نشاط تاني${snap.activityName ? ` («${snap.activityName}»)` : ''}.`, 'افتح النشاط ده من القايمة فوق وبعدين استورد النسخة من جواه.', 409);
+    const name = `almarwa-a${from}-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json.gz`;
     writeFileSync(join(this.dir(), name), buf);
     return { file: name, bytes: buf.length };
   }
@@ -97,23 +112,32 @@ export class BackupService implements OnModuleInit {
     try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
     if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
-    if (snap.version !== 1) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
+    if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
       fail('فيه وردية مفتوحة، ومينفعش نرجّع نسخة احتياطية دلوقتي.', 'اقفل الوردية الأول من شاشة الوردية وبعدين جرّب الاسترجاع تاني.', 409);
     const local = await this.db.setting.findMany({ where: { key: { in: KEEP_LOCAL } } });
     await this.create(); // safety copy of the current state before replacing it
+    const A = act();
+    const from = snap.version === 2 ? Number(snap.activityId) : 1;
+    if (from !== A) fail(`النسخة دي بتاعة نشاط تاني${snap.activityName ? ` («${snap.activityName}»)` : ''}، ومش هترجع هنا.`, 'افتح النشاط اللي النسخة بتاعته من القايمة فوق وبعدين ارجّعها. بيانات النشاط الحالي ما اتغيرتش.', 409);
+    const SCOPED_TABLES = TABLES.filter(t => !SHARED.includes(t) && t !== 'Counter');
     await this.db.$transaction(async tx => {
-      await tx.$executeRawUnsafe(`TRUNCATE ${[...TABLES].reverse().map(t => `"${t}"`).join(',')} RESTART IDENTITY CASCADE`);
+      // only THIS activity's rows are replaced. Other activities, the users and the settings are not touched.
+      for (const t of [...SCOPED_TABLES].reverse()) await tx.$executeRawUnsafe(`DELETE FROM "${t}" WHERE "activityId" = ${A}`);
+      await tx.$executeRawUnsafe(`DELETE FROM "Counter" WHERE name IN (${counterNames(A).map(n => `'${n}'`).join(',')})`);
       for (const t of TABLES) {
         const rows = ((snap.data[t] ?? []) as any[]).map(r => {
           for (const k of DATE_FIELDS) if (r[k]) r[k] = new Date(r[k]);
+          if (t === 'Counter' && snap.version === 1) r = { ...r, name: `${r.name}:${A}` };
+          if (!SHARED.includes(t) && t !== 'Counter') r = { ...r, activityId: A };
           return r;
         });
         const keep = t === 'Setting' ? rows.filter(r => !KEEP_LOCAL.includes(r.key)) : rows;
-        if (keep.length) await (tx as any)[DELEGATE[t]].createMany({ data: keep });
+        if (!keep.length) continue;
+        // users and settings are shared by every activity: a restore adds what is missing and never overwrites
+        await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) ? { data: keep, skipDuplicates: true } : { data: keep });
       }
-      if (local.length) await tx.setting.createMany({ data: local });
-      for (const t of ['User', 'Category', 'Party', 'PartyEntry', 'Item', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert'])
+      for (const t of ['User', ...SCOPED_TABLES.filter(x => x !== 'ItemImage')])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
     }, { timeout: 120_000 });
     return { restored: file };

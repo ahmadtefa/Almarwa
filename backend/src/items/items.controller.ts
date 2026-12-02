@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { Need, NeedAny } from '../auth/guard';
 import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
@@ -64,7 +65,7 @@ export class ItemsController {
         const existing = await tx.item.findFirst({ where: { active: true, ...(row.barcode ? { barcode: row.barcode } : { name: row.name }) } });
         let categoryId: number | null = existing?.categoryId ?? null;
         if (row.category) {
-          const c = await tx.category.upsert({ where: { name: row.category }, update: {}, create: { name: row.category } });
+          const c = await tx.category.upsert({ where: { activityId_name: { activityId: act(), name: row.category } }, update: {}, create: { name: row.category, activityId: act() } });
           categoryId = c.id;
         }
         const cost = withCost && row.costPiasters !== null ? row.costPiasters : existing?.costPiasters ?? 0;
@@ -77,7 +78,7 @@ export class ItemsController {
             await this.stock.move(tx, existing.id, 'ADJUST', row.stock - existing.stock, userId, 'تعديل من استيراد');
           updated++;
         } else {
-          const it = await tx.item.create({ data: {
+          const it = await tx.item.create({ data: { activityId: act(), 
             name: row.name, barcode: row.barcode, categoryId, unitType: row.unitType, unit: row.unitType === 'WEIGHT' ? 'كجم' : 'قطعة',
             costPiasters: cost, pricePiasters: row.pricePiasters!, minStock: row.minStock, shelf: row.shelf,
           } });
@@ -104,7 +105,7 @@ export class ItemsController {
     const png = head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), jpg = head[0] === 0xff && head[1] === 0xd8;
     if (!png && !jpg) fail('الملف ده مش صورة PNG أو JPG.', 'اختار صورة بصيغة PNG أو JPG.');
     if (!(await this.db.item.findUnique({ where: { id } }))) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
-    const r = await this.db.itemImage.upsert({ where: { itemId: id }, create: { itemId: id, data }, update: { data } });
+    const r = await this.db.itemImage.upsert({ where: { activityId_itemId: { activityId: act(), itemId: id } }, create: { itemId: id, data, activityId: act() }, update: { data } });
     return { ok: true, v: r.updatedAt.getTime() };
   }
   @Need('items_edit') @Delete(':id/image') async clearImage(@Param('id', ParseIntPipe) id: number) {
@@ -131,17 +132,17 @@ export class ItemsController {
       return { name, factor: u.factor, pricePiasters: u.pricePiasters, barcode };
     });
     for (const u of clean) if (u.barcode) {
-      const other = await this.db.item.findUnique({ where: { barcode: u.barcode } }), ou = await this.db.itemUnit.findUnique({ where: { barcode: u.barcode } });
+      const other = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: u.barcode } } }), ou = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: u.barcode } } });
       if (other || (ou && ou.itemId !== id)) fail(`باركود «${u.name}» مستخدم لصنف تاني.`, 'غيّر الباركود.');
     }
-    await this.db.$transaction([this.db.itemUnit.deleteMany({ where: { itemId: id } }), this.db.itemUnit.createMany({ data: clean.map(u => ({ ...u, itemId: id })) })]);
+    await this.db.$transaction([this.db.itemUnit.deleteMany({ where: { itemId: id } }), this.db.itemUnit.createMany({ data: clean.map(u => ({ ...u, itemId: id, activityId: act() })) })]);
     return this.db.itemUnit.findMany({ where: { itemId: id }, ...UNITS });
   }
   @Get('barcode/:code') async byBarcode(@Param('code') code: string) {
-    let i = await this.db.item.findUnique({ where: { barcode: code }, include: { image: IMG, units: UNITS } });
+    let i = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { image: IMG, units: UNITS } });
     if (!i) {
       // a carton/roll barcode: the same item, already set to sell in that unit
-      const u = await this.db.itemUnit.findUnique({ where: { barcode: code }, include: { item: { include: { image: IMG, units: UNITS } } } });
+      const u = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { item: { include: { image: IMG, units: UNITS } } } });
       if (u && u.item.active) return { ...withV(u.item), sellUnit: { id: u.id, name: u.name, factor: u.factor, pricePiasters: u.pricePiasters } };
     }
     if (!i || !i.active) fail('الباركود ده مش مسجل.', 'اكتب الصنف الأول من شاشة الأصناف أو اضغط «إضافة سريعة».', 404);
@@ -149,9 +150,9 @@ export class ItemsController {
   }
   @Need('items_edit') @Post() async create(@Body() b: any) {
     this.check(b);
-    if (b.barcode && ((await this.db.item.findUnique({ where: { barcode: b.barcode } })) || (await this.db.itemUnit.findUnique({ where: { barcode: b.barcode } }))))
+    if (b.barcode && ((await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } })) || (await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
-    return this.db.item.create({ data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
+    return this.db.item.create({ data: { activityId: act(),  name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf) } });
   }

@@ -1,0 +1,408 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  CASHIER
+}
+
+enum MoveType {
+  RECEIVE
+  SALE
+  RETURN
+  ADJUST
+  WRITE_OFF
+  PURCHASE
+  PURCHASE_RETURN
+}
+
+enum UnitType {
+  PIECE
+  WEIGHT
+}
+
+enum SaleStatus {
+  POSTED
+  PARTIALLY_RETURNED
+  RETURNED
+  VOID
+}
+
+enum PurchaseStatus {
+  POSTED
+  PARTIALLY_RETURNED
+  RETURNED
+  VOID
+}
+
+enum RefundMethod {
+  SAME
+  CASH
+  CARD
+}
+
+// Money is integer piasters. Quantities are integers (units) in v1.
+model User {
+  id                 Int       @id @default(autoincrement())
+  username           String    @unique
+  passwordHash       String
+  fullName           String
+  role               Role      @default(CASHIER)
+  job                String? // ready-made job: CASHIER, ACCOUNTANT, MANAGER, STOREKEEPER (owner has none)
+  perms              String? // the ticked permissions (comma list); empty = the job's ready-made set
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
+  badgeSetAt         DateTime?
+  photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
+  sales              Sale[]
+  shifts             Shift[]
+  priceEditedLines   SaleLine[]         @relation("PriceEdits")
+  alertDismissals    StockAlert[]       @relation("AlertDismissals")
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model Category {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  items Item[]
+}
+
+// WEIGHT items: stock and sale quantities are integer grams, price/cost are per kg.
+model Item {
+  id            Int         @id @default(autoincrement())
+  name          String
+  categoryId    Int?
+  category      Category?   @relation(fields: [categoryId], references: [id])
+  unitType      UnitType    @default(PIECE)
+  barcode       String?     @unique
+  unit          String      @default("قطعة")
+  costPiasters  Int         @default(0)
+  pricePiasters Int
+  wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
+  minStock      Int         @default(0)
+  stock         Int         @default(0)
+  active        Boolean     @default(true)
+  shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
+  moves         StockMove[]
+  lines         SaleLine[]
+  purchaseLines PurchaseLine[]
+  image         ItemImage?
+  units         ItemUnit[]
+  alerts        StockAlert[]
+
+  @@index([name])
+}
+
+// Product picture: a small PNG/JPG made by the app (max 160 px). Kept apart so lists and receipts never carry it.
+model ItemImage {
+  itemId    Int      @id
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  data      String
+  updatedAt DateTime @updatedAt
+}
+
+model StockMove {
+  id        Int      @id @default(autoincrement())
+  itemId    Int
+  item      Item     @relation(fields: [itemId], references: [id])
+  type      MoveType
+  qty       Int // signed: + in, - out
+  note      String?
+  refSaleId Int?
+  userId    Int
+  at        DateTime @default(now())
+
+  @@index([itemId, at])
+}
+
+model Shift {
+  id               Int       @id @default(autoincrement())
+  userId           Int
+  user             User      @relation(fields: [userId], references: [id])
+  openedAt         DateTime  @default(now())
+  closedAt         DateTime?
+  floatPiasters    Int
+  countedPiasters  Int?
+  expectedPiasters Int?
+  sales            Sale[]
+  expenses         Expense[]
+  partyEntries     PartyEntry[]
+  purchases        Purchase[]
+}
+
+model Sale {
+  id                 Int          @id @default(autoincrement())
+  number             Int          @unique // gapless receipt number
+  shiftId            Int
+  shift              Shift        @relation(fields: [shiftId], references: [id])
+  userId             Int
+  user               User         @relation(fields: [userId], references: [id])
+  at                 DateTime     @default(now())
+  subtotalPiasters   Int
+  discountPiasters   Int          @default(0)
+  totalPiasters      Int
+  cashPiasters       Int          @default(0)
+  cardPiasters       Int          @default(0)
+  changePiasters     Int          @default(0)
+  status             SaleStatus   @default(POSTED)
+  returnOfId         Int?
+  clientKey          String?      @unique // idempotency: a retried POST with the same key returns this sale
+  returnedAt         DateTime?
+  returnShiftId      Int? // shift whose drawer paid the refund
+  refundCashPiasters Int          @default(0)
+  refundCardPiasters Int          @default(0)
+  lines              SaleLine[]
+  returns            SaleReturn[]
+  partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
+  party              Party?       @relation(fields: [partyId], references: [id])
+  creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
+  loyaltyPhone       String? // رقم العميل للتراكم، مخزّن بشكل موحّد؛ مش لازم يكون عميل مسجل
+  voidReason         String? // سبب الإلغاء (الفاتورة الملغاة مبتحسبش في المبيعات ولا الربح)
+  voidedAt           DateTime?
+  voidById           Int?
+
+  @@index([returnShiftId])
+  @@index([loyaltyPhone])
+}
+
+/// A customer crossing a tier: one row per crossing, shown in التنبيهات and closed when someone reads it.
+model LoyaltyEvent {
+  id            Int      @id @default(autoincrement())
+  phone         String
+  tierName      String
+  totalPiasters Int
+  at            DateTime @default(now())
+  seenAt        DateTime?
+
+  @@index([phone, at])
+  @@index([seenAt])
+}
+
+/// Zeroing a customer's loyalty accumulation: the sales stay exactly as they are, this only marks
+/// where the count starts again, so a reset can never lose a sale.
+model LoyaltyReset {
+  id     Int      @id @default(autoincrement())
+  phone  String
+  at     DateTime @default(now())
+  userId Int
+  note   String?
+
+  @@index([phone, at])
+}
+
+model SaleLine {
+  id                   Int              @id @default(autoincrement())
+  saleId               Int
+  sale                 Sale             @relation(fields: [saleId], references: [id])
+  itemId               Int
+  item                 Item             @relation(fields: [itemId], references: [id])
+  qty                  Int
+  unitPricePiasters    Int
+  unitCostPiasters     Int
+  lineDiscountPiasters Int              @default(0)
+  returnLines          SaleReturnLine[]
+  unitName             String?          // selling unit typed by the user (carton, roll...); qty and price are in this unit
+  unitFactor           Int              @default(1) // base units inside one selling unit; stock moves qty * unitFactor
+  listPricePiasters    Int?             // the catalog price when the seller overrode it; null = sold at list price
+  priceEditedById      Int?
+  priceEditedBy        User?            @relation("PriceEdits", fields: [priceEditedById], references: [id])
+  priceList            String           @default("RETAIL") // RETAIL | WHOLESALE: which price list this line was sold on
+}
+
+// One document per (partial or full) return. refundCash is paid from the drawer of shiftId.
+model SaleReturn {
+  id                  Int              @id @default(autoincrement())
+  number              Int              @unique // gapless return receipt number
+  saleId              Int
+  sale                Sale             @relation(fields: [saleId], references: [id])
+  userId              Int
+  approvedById        Int?
+  shiftId             Int
+  at                  DateTime         @default(now())
+  reason              String
+  method              RefundMethod     @default(SAME)
+  damaged             Boolean          @default(false)
+  refundTotalPiasters Int
+  refundCashPiasters  Int              @default(0)
+  refundCardPiasters  Int              @default(0)
+  creditOffsetPiasters Int             @default(0) // part of the refund that cancelled unpaid account balance instead of paying money back
+  clientKey           String?          @unique
+  lines               SaleReturnLine[]
+
+  @@index([shiftId])
+  @@index([at])
+}
+
+model SaleReturnLine {
+  id             Int        @id @default(autoincrement())
+  returnId       Int
+  ret            SaleReturn @relation(fields: [returnId], references: [id])
+  saleLineId     Int
+  saleLine       SaleLine   @relation(fields: [saleLineId], references: [id])
+  itemId         Int
+  qty            Int
+  amountPiasters Int
+}
+
+// فاتورة شراء من مورد: بتزود المخزون وتحدث التكلفة (متوسط مرجح) والباقي بينزل على حساب المورد.
+model StockAlert {
+  id            Int       @id @default(autoincrement())
+  itemId        Int
+  item          Item      @relation(fields: [itemId], references: [id])
+  createdAt     DateTime  @default(now())
+  resolvedAt    DateTime?
+  how           String?   // PURCHASE (a purchase invoice covered it) | DISMISSED (a person closed it with a reason)
+  purchaseId    Int?
+  dismissedById Int?
+  dismissedBy   User?     @relation("AlertDismissals", fields: [dismissedById], references: [id])
+  dismissReason String?
+}
+
+model Purchase {
+  id             Int             @id @default(autoincrement())
+  number         Int             @unique // gapless, displayed padded to 8 digits
+  supplierId     Int?
+  supplier       Party?          @relation(fields: [supplierId], references: [id])
+  userId         Int
+  at             DateTime        @default(now())
+  totalPiasters  Int
+  paidPiasters   Int             @default(0) // المدفوع للمورد وقت الفاتورة
+  creditPiasters Int             @default(0) // الباقي على حساب المورد
+  paySource      String          @default("OUTSIDE") // DRAWER: المدفوع نزل من درج الوردية | OUTSIDE: من برّه الدرج أو بنك | CREDIT: آجل كله على المورد
+  shiftId        Int?            // الوردية اللي نزل من درجها المدفوع (DRAWER فقط)
+  shift          Shift?          @relation(fields: [shiftId], references: [id])
+  status         PurchaseStatus  @default(POSTED)
+  supplierInvoiceNo String?      // رقم فاتورة المورد الورقية
+  dueDate        DateTime?       // تاريخ الاستحقاق للسداد
+  chargesPiasters Int            @default(0) // مصاريف نقل أو غيرها مضافة على الفاتورة
+  chargesLabel   String?         // اسم بند المصاريف
+  note           String?
+  voidReason     String?
+  voidedAt       DateTime?
+  voidById       Int?
+  lines          PurchaseLine[]
+  returns        PurchaseReturn[]
+
+  @@index([at])
+  @@index([supplierId])
+}
+
+model PurchaseLine {
+  lineDiscountPiasters Int           @default(0) // خصم على السطر
+
+  id               Int                  @id @default(autoincrement())
+  purchaseId       Int
+  purchase         Purchase             @relation(fields: [purchaseId], references: [id])
+  itemId           Int
+  item             Item                 @relation(fields: [itemId], references: [id])
+  qty              Int // base units (grams for WEIGHT)
+  unitCostPiasters Int // per piece, or per kg for WEIGHT
+  amountPiasters   Int
+  returnLines      PurchaseReturnLine[]
+}
+
+// مرتجع شراء: بضاعة راجعة للمورد، بتنقص المخزون وحساب المورد.
+model PurchaseReturn {
+  id                  Int                  @id @default(autoincrement())
+  number              Int                  @unique
+  purchaseId          Int
+  purchase            Purchase             @relation(fields: [purchaseId], references: [id])
+  userId              Int
+  at                  DateTime             @default(now())
+  reason              String
+  refundTotalPiasters Int
+  lines               PurchaseReturnLine[]
+
+  @@index([at])
+}
+
+model PurchaseReturnLine {
+  id             Int            @id @default(autoincrement())
+  returnId       Int
+  ret            PurchaseReturn @relation(fields: [returnId], references: [id])
+  purchaseLineId Int
+  purchaseLine   PurchaseLine   @relation(fields: [purchaseLineId], references: [id])
+  itemId         Int
+  qty            Int
+  amountPiasters Int
+}
+
+model Counter {
+  name  String @id
+  value Int    @default(0)
+}
+
+model ExpenseCategory {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique
+  expenses Expense[]
+}
+
+model Expense {
+  id            Int             @id @default(autoincrement())
+  at            DateTime
+  categoryId    Int
+  category      ExpenseCategory @relation(fields: [categoryId], references: [id])
+  amountPiasters Int
+  note          String?
+  fromDrawer    Boolean         @default(false)
+  shiftId       Int?
+  shift         Shift?          @relation(fields: [shiftId], references: [id])
+  userId        Int
+  createdAt     DateTime        @default(now())
+}
+
+// Extra selling unit of a piece item (carton = 12 pieces ...). Stock stays in the base unit.
+model ItemUnit {
+  id             Int     @id @default(autoincrement())
+  itemId         Int
+  item           Item    @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  name           String
+  factor         Int
+  pricePiasters  Int
+  barcode        String? @unique
+
+  @@unique([itemId, name])
+}
+
+// Optional customer or supplier account. Plain cash sales never need one.
+model Party {
+  id      Int          @id @default(autoincrement())
+  name    String
+  phone   String?
+  kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
+  active  Boolean      @default(true)
+  sales     Sale[]
+  entries   PartyEntry[]
+  purchases Purchase[]
+
+  @@unique([kind, name])
+}
+
+// One payment in (customer pays us), payment out (we pay supplier) or a purchase on account (supplier delivered goods).
+model PartyEntry {
+  id             Int      @id @default(autoincrement())
+  partyId        Int
+  party          Party    @relation(fields: [partyId], references: [id])
+  at             DateTime
+  kind           String   // PAYMENT | PURCHASE
+  amountPiasters Int
+  note           String?
+  drawerPiasters Int      @default(0) // signed cash effect on the open shift's drawer (+ in, - out)
+  shiftId        Int?
+  shift          Shift?   @relation(fields: [shiftId], references: [id])
+  userId         Int
+  createdAt      DateTime @default(now())
+}

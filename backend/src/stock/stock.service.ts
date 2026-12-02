@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
+import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
 
 @Injectable()
@@ -20,13 +21,13 @@ export class StockService {
     } else {
       await tx.item.update({ where: { id: itemId }, data: { stock: { increment: qty } } });
     }
-    await tx.stockMove.create({ data: { itemId, type, qty, note, refSaleId, userId } });
+    await tx.stockMove.create({ data: { activityId: act(),  itemId, type, qty, note, refSaleId, userId } });
     if (qty < 0) {
       // reorder alert: opens once when the item reaches its minimum and stays until a purchase covers it or someone dismisses it
       const it = await tx.item.findUnique({ where: { id: itemId }, select: { stock: true, minStock: true, active: true } });
       if (it && it.active && it.minStock > 0 && it.stock <= it.minStock) {
         const open = await tx.stockAlert.findFirst({ where: { itemId, resolvedAt: null }, select: { id: true } });
-        if (!open) await tx.stockAlert.create({ data: { itemId } });
+        if (!open) await tx.stockAlert.create({ data: { activityId: act(),  itemId } });
       }
     }
   }
@@ -37,7 +38,7 @@ export class StockService {
     return this.db.$transaction(async tx => {
       if (costPiasters !== undefined) {
         if (!Number.isInteger(costPiasters) || costPiasters < 0) fail('التكلفة غير صحيحة.', 'اكتب التكلفة بالأرقام (صفر أو أكبر).');
-        const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${itemId} FOR UPDATE`;
+        const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${itemId} AND "activityId" = ${act()} FOR UPDATE`;
         if (!rows.length) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
         const cur = rows[0];
         const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * costPiasters) / (cur.stock + qty)) : costPiasters;
@@ -60,7 +61,7 @@ export class StockService {
         if (seen.has(c.itemId)) fail('صنف مكرر في الجرد.', 'كل صنف يتعد مرة واحدة.');
         seen.add(c.itemId);
         if (!Number.isInteger(c.counted) || c.counted < 0) fail('الكمية المعدودة غير صحيحة.', 'اكتب عدد صفر أو أكبر.');
-        const found = await tx.$queryRaw<{ stock: number; name: string; costPiasters: number; unitType: string }[]>`SELECT stock, name, "costPiasters", "unitType" FROM "Item" WHERE id = ${c.itemId} FOR UPDATE`;
+        const found = await tx.$queryRaw<{ stock: number; name: string; costPiasters: number; unitType: string }[]>`SELECT stock, name, "costPiasters", "unitType" FROM "Item" WHERE id = ${c.itemId} AND "activityId" = ${act()} FOR UPDATE`;
         if (!found.length) fail('صنف في الجرد مش موجود.', 'حدّث القايمة وجرّب تاني.', 404);
         const before = found[0].stock, diff = c.counted - before;
         if (diff !== 0) await this.move(tx, c.itemId, 'ADJUST', diff, userId, note ?? 'جرد');
@@ -79,7 +80,7 @@ export class StockService {
     if (!Number.isInteger(counted) || counted < 0) fail('الكمية المعدودة غير صحيحة.', 'اكتب عدد صفر أو أكبر.');
     return this.db.$transaction(async tx => {
       // lock the row first: a sale that commits meanwhile cannot make the difference stale
-      const rows = await tx.$queryRaw<{ stock: number }[]>`SELECT stock FROM "Item" WHERE id = ${itemId} FOR UPDATE`;
+      const rows = await tx.$queryRaw<{ stock: number }[]>`SELECT stock FROM "Item" WHERE id = ${itemId} AND "activityId" = ${act()} FOR UPDATE`;
       if (!rows.length) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
       const before = rows[0].stock;
       const diff = counted - before;
@@ -94,11 +95,9 @@ export class StockService {
   }
   lowStock() {
     // alertOpen says whether an open reorder alert exists: a hand receipt does not close one, a purchase invoice does
-    // EXISTS, not a join: two open alerts on one item would otherwise list it twice.
-    return this.db.$queryRaw`SELECT i.id, i.name, i.stock, i."minStock",
-        EXISTS (SELECT 1 FROM "StockAlert" a WHERE a."itemId" = i.id AND a."resolvedAt" IS NULL) AS "alertOpen"
-      FROM "Item" i
-      WHERE i.active AND i.stock <= i."minStock" ORDER BY i.name`;
+    return this.db.$queryRaw`SELECT i.id, i.name, i.stock, i."minStock", (a.id IS NOT NULL) AS "alertOpen"
+      FROM "Item" i LEFT JOIN "StockAlert" a ON a."itemId" = i.id AND a."activityId" = i."activityId" AND a."resolvedAt" IS NULL
+      WHERE i."activityId" = ${act()} AND i.active AND i.stock <= i."minStock" ORDER BY i.name`;
   }
   history(itemId: number) {
     return this.db.stockMove.findMany({ where: { itemId }, orderBy: { at: 'desc' }, take: 100 });

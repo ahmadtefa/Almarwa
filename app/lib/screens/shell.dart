@@ -36,10 +36,14 @@ class _ShellState extends State<Shell> {
   Map<String, dynamic>? lic;
   bool showAct = false, skipped = false;
   int alertCount = 0;
+  bool activityReady = false;
+  String? activityError;
 
   @override
   void initState() {
     super.initState();
+    _loadActivities();
+    widget.api.activityEpoch.addListener(_activityChanged);
     _lic(first: true);
     _loadPhoto();
     menuPrefs.addListener(_menuChanged);
@@ -49,8 +53,40 @@ class _ShellState extends State<Shell> {
   }
 
   void _menuChanged() { if (mounted) setState(() {}); }
+  void _activityChanged() { if (mounted) { setState(() => i = 0); _alertCount(); } }
+
+  /// The shop's activities must be known before any screen asks for data: every call names its activity.
+  Future<void> _loadActivities() async {
+    try {
+      await widget.api.loadActivities();
+      if (mounted) setState(() { activityReady = true; activityError = null; });
+      _alertCount();
+    } on ApiError catch (e) {
+      if (mounted) setState(() => activityError = e.message);
+    }
+  }
+
+  /// The one switcher. A shop with a single activity never sees it.
+  Widget _switcher({required bool light}) {
+    final color = light ? Colors.white : null;
+    return PopupMenuButton<int>(
+      key: const Key('activitySwitcher'),
+      tooltip: 'تغيير النشاط',
+      onSelected: api.switchActivity,
+      itemBuilder: (_) => [for (final a in api.activities) CheckedPopupMenuItem<int>(key: Key('activity-${a['id']}'), value: a['id'] as int, checked: a['id'] == api.activityId, child: Text('${a['name']}'))],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.storefront_outlined, size: 18, color: color),
+          const SizedBox(width: 6),
+          Flexible(child: Text(api.activityName, key: const Key('activityName'), overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontWeight: FontWeight.w600))),
+          Icon(Icons.arrow_drop_down, color: color),
+        ]),
+      ),
+    );
+  }
   @override
-  void dispose() { menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+  void dispose() { widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
     if (!widget.api.can('purchase')) return;
@@ -111,6 +147,15 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER';
+    if (!activityReady) {
+      return Scaffold(body: Center(child: activityError == null
+          ? const CircularProgressIndicator()
+          : Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(activityError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(key: const Key('retryActivities'), onPressed: _loadActivities, child: const Text('جرّب تاني')),
+            ]))));
+    }
     if (showAct && lic != null) {
       return ActivationScreen(
         api: widget.api, status: lic!,
@@ -156,6 +201,7 @@ class _ShellState extends State<Shell> {
           items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
           leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
           trailing: [
+            if (api.multipleActivities) _switcher(light: true),
             InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
               width: 40, height: 40,
               decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
@@ -195,6 +241,7 @@ class _ShellState extends State<Shell> {
                   ))),
                 ]),
               ),
+              if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
               Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
                 for (var n = 0; n < pages.length; n++)
                   Padding(
@@ -232,7 +279,8 @@ class _ShellState extends State<Shell> {
             ]),
           ),
           if (!topMode) const MenuHandle(),
-          Expanded(child: MinSizeScroll(child: pages[i].$3)),
+          // keyed on the activity: switching rebuilds every screen from nothing, so no old row or total can stay
+          Expanded(child: KeyedSubtree(key: ValueKey('activity-${api.activityId}'), child: MinSizeScroll(child: pages[i].$3))),
       ])),
       ]),
     );
