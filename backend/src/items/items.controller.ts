@@ -152,13 +152,15 @@ export class ItemsController {
     if (b.barcode && ((await this.db.item.findUnique({ where: { barcode: b.barcode } })) || (await this.db.itemUnit.findUnique({ where: { barcode: b.barcode } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     return this.db.item.create({ data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
-      costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf) } });
+      costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
+      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf) } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
     return this.db.item.update({ where: { id }, data: { name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
-      costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf) } });
+      costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
+      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf) } });
   }
   private shelf(v: any) {
     const s = String(v ?? '').trim();
@@ -206,6 +208,13 @@ export class ItemsController {
         amountPiasters: (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters,
         seller: l.sale.user?.fullName ?? '' })),
       totals: { soldQty, salesPiasters, costPiasters, profitPiasters: salesPiasters - costPiasters, purchasedQty: purchased.reduce((a, l) => a + l.qty, 0), purchasedPiasters: purchased.reduce((a, l) => a + l.amountPiasters, 0) } };
+  }
+  /** سعر الجملة: صفر يعني الصنف مالوش سعر جملة، والبيع بالجملة بيرجع لسعر القطاعي. */
+  private wholesale(v: any) {
+    if (v === undefined || v === null || v === '') return 0;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 1_000_000_000) fail('سعر الجملة غير صحيح.', 'اكتب سعر الجملة بالأرقام (صفر أو أكبر)، أو سيبه فاضي لو الصنف مالوش سعر جملة.');
+    return n;
   }
   private check(b: any) {
     if (!b.name?.trim()) fail('اسم الصنف فاضي.', 'اكتب اسم الصنف.');

@@ -5,6 +5,7 @@ import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
 import { AuthService } from '../auth/auth.service';
 import { can } from '../auth/permissions';
+import { normalisePhone } from '../common/phone';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -16,12 +17,14 @@ export interface ReturnInput {
 }
 
 export interface SaleInput {
-  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number }[];
+  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number; priceList?: 'RETAIL' | 'WHOLESALE' }[];
   clientKey?: string;
   discountPiasters?: number;
   partyId?: number;
   cashPiasters?: number;
   cardPiasters?: number;
+  /** The optional phone number typed at payment: keys the loyalty count, and ties the sale to the customer when it matches one. */
+  loyaltyPhone?: string;
 }
 
 @Injectable()
@@ -77,13 +80,30 @@ export class SalesService {
         throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'PRICE_CHANGED', changes: changed }, 409);
       }
       const user = await tx.user.findUnique({ where: { id: userId } });
+      // the optional number at payment: normalised once, never a customer record on its own
+      let loyaltyPhone: string | null = null;
+      if (input.loyaltyPhone !== undefined && input.loyaltyPhone !== null && `${input.loyaltyPhone}`.trim() !== '') {
+        loyaltyPhone = normalisePhone(input.loyaltyPhone);
+        if (!loyaltyPhone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
+      }
+      // a number that matches a customer ties the sale to him, so his balance and his total land in the right place
+      let partyForSale: number | null = null;
+      if (input.partyId) partyForSale = input.partyId;
+      else if (loyaltyPhone) {
+        const byPhone = await tx.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone: loyaltyPhone }, select: { id: true } });
+        if (byPhone) partyForSale = byPhone.id;
+      }
       let subtotal = 0, grossAll = 0, lineDiscAll = 0;
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
         if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         const ld = l.lineDiscountPiasters ?? 0;
-        const u = unitOf(l), list = u?.pricePiasters ?? it!.pricePiasters, factor = u?.factor ?? 1;
+        const u = unitOf(l), factor = u?.factor ?? 1;
+        const priceList = l.priceList === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+        // a wholesale line uses the item's wholesale price when it has one, otherwise the retail price
+        const retailPrice = u?.pricePiasters ?? it!.pricePiasters;
+        const list = priceList === 'WHOLESALE' && !u && it!.wholesalePricePiasters > 0 ? it!.wholesalePricePiasters : retailPrice;
         let price = list, overridden = false;
         if (l.overridePricePiasters !== undefined) {
           if (!Number.isInteger(l.overridePricePiasters) || l.overridePricePiasters < 0 || l.overridePricePiasters > 1_000_000_000)
@@ -96,7 +116,7 @@ export class SalesService {
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
         subtotal += gross - ld; grossAll += gross; lineDiscAll += ld;
         return { itemId: it!.id, qty: l.qty, unitPricePiasters: price, unitCostPiasters: it!.costPiasters * factor, unitName: u?.name ?? null, unitFactor: factor, lineDiscountPiasters: ld, unitType: it!.unitType,
-          listPricePiasters: overridden ? list : null, priceEditedById: overridden ? userId : null };
+          listPricePiasters: overridden ? list : null, priceEditedById: overridden ? userId : null, priceList };
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
@@ -110,7 +130,7 @@ export class SalesService {
       let credit = 0;
       if (cash + card < total) {
         // unpaid rest goes on a customer's account: only owner/manager, and only for a registered customer
-        const party = input.partyId ? await tx.party.findUnique({ where: { id: input.partyId } }) : null;
+        const party = partyForSale ? await tx.party.findUnique({ where: { id: partyForSale } }) : null;
         if (!party || party.kind !== 'CUSTOMER' || !party.active) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع، أو اختار عميل لو الباقي آجل.');
         if (!can(user!, 'credit_sale')) fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
         credit = total - cash - card;
@@ -122,13 +142,49 @@ export class SalesService {
       await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES ('sale', 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = 'sale' RETURNING value`;
       const sale = await tx.sale.create({ data: {
-        number: c[0].value, clientKey, partyId: credit > 0 ? input.partyId : null, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
+        number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
+      if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);
       return sale;
     });
+  }
+
+  /**
+   * Loyalty count for one phone: the retail value of its posted sales since its last reset, and a
+   * notification when it crosses a tier. Wholesale lines never count, and nothing is ever discounted here.
+   */
+  private async countLoyalty(tx: any, phone: string, saleId: number) {
+    const tiers = await this.loyaltyTiers(tx);
+    if (!tiers.length) return;
+    const reset = await tx.loyaltyReset.findFirst({ where: { phone }, orderBy: { at: 'desc' }, select: { at: true } });
+    const from = reset?.at ?? new Date(0);
+    const rows = await tx.$queryRaw<{ total: bigint | number }[]>`SELECT COALESCE(SUM(
+        CASE WHEN l."priceList" = 'RETAIL'
+          THEN (CASE WHEN i."unitType" = 'WEIGHT' THEN l."unitPricePiasters" * l.qty / 1000 ELSE l."unitPricePiasters" * l.qty END) - l."lineDiscountPiasters"
+          ELSE 0 END), 0) AS total
+      FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId"
+      WHERE s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
+    const total = Number(rows[0]?.total ?? 0);
+    const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { lines: { include: { item: true } } } });
+    const thisSale = (sale?.lines ?? []).reduce((a: number, l: any) => a + (l.priceList === 'RETAIL'
+      ? (l.item.unitType === 'WEIGHT' ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters : 0), 0);
+    const before = total - thisSale;
+    const tierAt = (v: number) => tiers.filter((t: any) => v >= t.minPiasters).sort((a: any, b: any) => b.minPiasters - a.minPiasters)[0] ?? null;
+    const was = tierAt(before), now = tierAt(total);
+    if (now && (!was || now.minPiasters > was.minPiasters))
+      await tx.loyaltyEvent.create({ data: { phone, tierName: now.name, totalPiasters: total } });
+  }
+
+  private async loyaltyTiers(tx: any) {
+    const row = await tx.setting.findUnique({ where: { key: 'loyaltyTiers' } });
+    try {
+      const list = JSON.parse(row?.value ?? '[]');
+      return Array.isArray(list) ? list.filter((t: any) => t && typeof t.name === 'string' && Number.isFinite(t.minPiasters) && t.minPiasters >= 0)
+        .sort((a: any, b: any) => a.minPiasters - b.minPiasters) : [];
+    } catch { return []; }
   }
 
   /**

@@ -14,6 +14,8 @@ class AlertsScreen extends StatefulWidget {
 
 class _AlertsScreenState extends State<AlertsScreen> {
   List<dynamic> open = [], history = [];
+  /// Tier crossings: a customer number that reached a new tier. Shown above the stock alerts.
+  List<dynamic> loyaltyEvents = [];
   bool busy = true, showHistory = false;
 
   @override
@@ -25,7 +27,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
   Future<void> _load() async {
     final r = await guard(context, () => widget.api.get('/alerts'));
     final hst = await guard(context, () => widget.api.get('/alerts/history'));
-    if (mounted) setState(() { open = ((r as Map?)?['rows'] as List?) ?? []; history = (hst as List?) ?? []; busy = false; });
+    List<dynamic> tiers = [];
+    try { final e = await widget.api.get('/loyalty/events'); if (e is List) tiers = e; } on ApiError { /* no loyalty permission */ }
+    if (mounted) setState(() { open = ((r as Map?)?['rows'] as List?) ?? []; history = (hst as List?) ?? []; loyaltyEvents = tiers; busy = false; });
   }
 
   Future<void> _dismiss(Map<String, dynamic> a) async {
@@ -44,6 +48,28 @@ class _AlertsScreenState extends State<AlertsScreen> {
         TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
           icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
       ]),
+      if (loyaltyEvents.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Card(
+          key: const Key('loyaltyAlerts'),
+          color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.5),
+          child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('عملاء وصلوا لشريحة جديدة (${loyaltyEvents.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+            for (final e in loyaltyEvents) ListTile(
+              key: Key('loyaltyEvent-${e['id']}'),
+              dense: true, contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.workspace_premium_outlined),
+              title: Text('${e['name'] ?? e['phone']}  -  شريحة «${e['tierName']}»'),
+              subtitle: Text('إجمالي مشترياته ${fmtMoney(e['totalPiasters'])}  -  ${fmtWhen(e['at'])}'),
+              trailing: TextButton(key: Key('seen-${e['id']}'), onPressed: () async {
+                await guard(context, () => widget.api.post('/loyalty/events/${e['id']}/seen', {}));
+                _load();
+              }, child: const Text('تم')),
+            ),
+          ])),
+        ),
+        const SizedBox(height: 4),
+      ],
       const SizedBox(height: 8),
       Expanded(child: showHistory ? _historyView() : _openView()),
     ]));

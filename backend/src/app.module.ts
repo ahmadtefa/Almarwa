@@ -27,10 +27,12 @@ import { PurchasesController } from './purchases/purchases.controller';
 import { AlertsController } from './alerts/alerts.controller';
 import { PurchasesService } from './purchases/purchases.service';
 import { SetupController } from './setup/setup.controller';
+import { LoyaltyController } from './loyalty/loyalty.controller';
+import { LoyaltyService } from './loyalty/loyalty.service';
 
 @Module({
   imports: [JwtModule.register({ global: true, secret: process.env.JWT_SECRET ?? 'dev-only-change-me', signOptions: { expiresIn: '12h' } })],
-  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController],
-  providers: [PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
+  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController, LoyaltyController],
+  providers: [LoyaltyService, PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

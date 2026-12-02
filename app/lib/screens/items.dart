@@ -78,6 +78,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         shelf = TextEditingController(text: it?['shelf'] ?? ''),
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
+        ws = TextEditingController(text: it == null || (it['wholesalePricePiasters'] ?? 0) == 0 ? '' : fmtMoney(it['wholesalePricePiasters']).replaceAll(',', '')),
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
     var weight = it?['unitType'] == 'WEIGHT';
     int? cat = it?['categoryId'];
@@ -125,6 +126,9 @@ class _ItemsScreenState extends State<ItemsScreen> {
             subtitle: it == null ? null : const Text('مينفعش يتغير بعد الإضافة'),
           ),
           TextField(controller: price, decoration: InputDecoration(labelText: weight ? 'سعر بيع الكيلو' : 'سعر البيع')),
+          TextField(key: const Key('wholesaleField'), controller: ws, keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: weight ? 'سعر الكيلو للجملة (اختياري)' : 'سعر الجملة (اختياري)',
+              helperText: 'سيبها فاضية لو الصنف مالوش سعر جملة: البيع بالجملة يرجع لسعر القطاعي.')),
           if (!weight) ListTile(
             key: const Key('unitsTile'),
             contentPadding: EdgeInsets.zero,
@@ -148,7 +152,9 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (ok != true || !mounted) return;
     final p = parseMoney(price.text), c = parseMoney(cost.text.isEmpty ? '0' : cost.text);
     if (p == null || c == null) { toast(context, 'السعر غير صحيح. اكتب أرقام فقط مثل 25 أو 25.50.', error: true); return; }
-    final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'minStock': int.tryParse(min.text) ?? 0,
+    final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
+    if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
+    final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
       'categoryId': cat, 'shelf': shelf.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {

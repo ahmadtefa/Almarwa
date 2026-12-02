@@ -45,6 +45,40 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  /// Tiers as the owner set them: name + the amount that reaches them. Saved on every change.
+  List<Map<String, dynamic>> _tiers = [];
+
+  Future<void> _loadTiers() async {
+    try {
+      final r = await widget.api.get('/loyalty/tiers');
+      if (mounted && r is List) setState(() => _tiers = [for (final t in r) {'name': '${t['name']}', 'minPiasters': (t['minPiasters'] as num).toInt()}]);
+    } on ApiError { /* no settings permission: leave the card empty */ }
+  }
+
+  Future<void> _saveTiers() async {
+    final r = await guard(context, () => widget.api.put('/loyalty/tiers', {'tiers': _tiers}));
+    if (r != null) toast(context, 'اتحفظت الشرائح.');
+  }
+
+  Future<void> _addTier() async {
+    final name = TextEditingController(), amount = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('شريحة جديدة'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(key: const Key('tierName'), controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'اسم الشريحة', hintText: 'فضي')),
+        TextField(key: const Key('tierAmount'), controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'تبدأ من مبلغ', hintText: '5000')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('tierSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('احفظ'))],
+    ));
+    if (ok != true) return;
+    final a = parseMoney(amount.text);
+    if (name.text.trim().isEmpty) { toast(context, 'اسم الشريحة مطلوب. اكتب اسم زي «فضي».', error: true); return; }
+    if (a == null || a <= 0) { toast(context, 'المبلغ غير صحيح. اكتب مبلغ بالأرقام أكبر من صفر.', error: true); return; }
+    setState(() => _tiers = [..._tiers, {'name': name.text.trim(), 'minPiasters': a}]..sort((x, y) => (x['minPiasters'] as int).compareTo(y['minPiasters'] as int)));
+    await _saveTiers();
+  }
+
   bool seesDrawer = true;
   final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
   Map<String, dynamic>? lic;
@@ -68,7 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  void initState() { super.initState(); _load(); _loadLan(); }
+  void initState() { super.initState(); _load(); _loadLan(); _loadTiers(); }
 
   Future<void> _load() async {
     final s = await guard(context, () => widget.api.get('/settings'));
@@ -308,6 +342,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
         ])),
       const SizedBox(height: 16),
+      SettingsCard(Icons.workspace_premium_outlined, 'شرائح العملاء (المشتريات المتراكمة)', [
+        const Text('كل شريحة اسم ومبلغ. لما مشتريات عميل توصل المبلغ، بيظهر تنبيه في «التنبيهات» باسمه وباسم الشريحة. '
+            'مفيش خصم بيتطبق تلقائي في شاشة البيع.', style: TextStyle(fontSize: 12)),
+        const SizedBox(height: 8),
+        if (_tiers.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: Text('مفيش شرائح. ضيف شريحة زي «فضي» من 5000 جنيه.')),
+        for (var i = 0; i < _tiers.length; i++)
+          Row(key: Key('tier-$i'), children: [
+            Expanded(flex: 3, child: Text('${_tiers[i]['name']}', style: const TextStyle(fontWeight: FontWeight.bold))),
+            Expanded(flex: 2, child: Text('من ${fmtMoney(_tiers[i]['minPiasters'] as int)}')),
+            IconButton(key: Key('tierRemove-$i'), tooltip: 'شيل الشريحة', icon: const Icon(Icons.delete_outline, size: 18),
+              onPressed: () { setState(() => _tiers.removeAt(i)); _saveTiers(); }),
+          ]),
+        const SizedBox(height: 6),
+        Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('tierAdd'), onPressed: _addTier,
+          icon: const Icon(Icons.add, size: 18), label: const Text('شريحة جديدة'))),
+      ]),
       SettingsCard(Icons.lan_outlined, 'الاتصال بالسيرفر', [
       if (!kIsWeb) ..._lanRows(),
       LabeledField('عنوان السيرفر', hint: 'على جهاز السيرفر: http://localhost:3100. على باقي الأجهزة: عنوان جهاز السيرفر.', TextField(key: const Key('serverField'), controller: server, textDirection: TextDirection.ltr, decoration: const InputDecoration())),

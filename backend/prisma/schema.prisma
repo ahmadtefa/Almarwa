@@ -90,6 +90,7 @@ model Item {
   unit          String      @default("قطعة")
   costPiasters  Int         @default(0)
   pricePiasters Int
+  wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
   minStock      Int         @default(0)
   stock         Int         @default(0)
   active        Boolean     @default(true)
@@ -167,11 +168,38 @@ model Sale {
   partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
   party              Party?       @relation(fields: [partyId], references: [id])
   creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
+  loyaltyPhone       String? // رقم العميل للتراكم، مخزّن بشكل موحّد؛ مش لازم يكون عميل مسجل
   voidReason         String? // سبب الإلغاء (الفاتورة الملغاة مبتحسبش في المبيعات ولا الربح)
   voidedAt           DateTime?
   voidById           Int?
 
   @@index([returnShiftId])
+  @@index([loyaltyPhone])
+}
+
+/// A customer crossing a tier: one row per crossing, shown in التنبيهات and closed when someone reads it.
+model LoyaltyEvent {
+  id            Int      @id @default(autoincrement())
+  phone         String
+  tierName      String
+  totalPiasters Int
+  at            DateTime @default(now())
+  seenAt        DateTime?
+
+  @@index([phone, at])
+  @@index([seenAt])
+}
+
+/// Zeroing a customer's loyalty accumulation: the sales stay exactly as they are, this only marks
+/// where the count starts again, so a reset can never lose a sale.
+model LoyaltyReset {
+  id     Int      @id @default(autoincrement())
+  phone  String
+  at     DateTime @default(now())
+  userId Int
+  note   String?
+
+  @@index([phone, at])
 }
 
 model SaleLine {
@@ -190,6 +218,7 @@ model SaleLine {
   listPricePiasters    Int?             // the catalog price when the seller overrode it; null = sold at list price
   priceEditedById      Int?
   priceEditedBy        User?            @relation("PriceEdits", fields: [priceEditedById], references: [id])
+  priceList            String           @default("RETAIL") // RETAIL | WHOLESALE: which price list this line was sold on
 }
 
 // One document per (partial or full) return. refundCash is paid from the drawer of shiftId.

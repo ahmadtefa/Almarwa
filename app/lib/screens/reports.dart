@@ -41,12 +41,12 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
   switch (tab) {
     case 'day':
       final t = d['totals'] as Map<String, dynamic>;
-      return ReportTable('المبيعات حسب اليوم', ['اليوم', 'الفواتير', 'المبيعات', 'نقدي', 'كارت', 'الخصومات', 'المرتجع', 'الصافي', 'الربح', 'المصروفات', 'الربح بعد المصروفات'], [
-        for (final r in rows) [r['day'], '${r['count']}', _m(r['grossPiasters']), _m(r['cashPiasters']), _m(r['cardPiasters']), _m(r['discountPiasters']), _m(r['returnsPiasters']), _m(r['netPiasters']), _m(r['profitPiasters']), _m(r['expensesPiasters'] ?? 0), _m(r['profitAfterExpensesPiasters'] ?? r['profitPiasters'])],
-      ], totals: ['الإجمالي', '${t['count']}', _m(t['grossPiasters']), _m(t['cashPiasters']), _m(t['cardPiasters']), _m(t['discountPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['profitPiasters']), _m(t['expensesPiasters'] ?? 0), _m(t['profitAfterExpensesPiasters'] ?? t['profitPiasters'])]);
+      return ReportTable('المبيعات حسب اليوم', ['اليوم', 'الفواتير', 'المبيعات', 'منها جملة', 'نقدي', 'كارت', 'الخصومات', 'المرتجع', 'الصافي', 'الربح', 'المصروفات', 'الربح بعد المصروفات'], [
+        for (final r in rows) [r['day'], '${r['count']}', _m(r['grossPiasters']), _m(r['wholesalePiasters'] ?? 0), _m(r['cashPiasters']), _m(r['cardPiasters']), _m(r['discountPiasters']), _m(r['returnsPiasters']), _m(r['netPiasters']), _m(r['profitPiasters']), _m(r['expensesPiasters'] ?? 0), _m(r['profitAfterExpensesPiasters'] ?? r['profitPiasters'])],
+      ], totals: ['الإجمالي', '${t['count']}', _m(t['grossPiasters']), _m(t['wholesalePiasters'] ?? 0), _m(t['cashPiasters']), _m(t['cardPiasters']), _m(t['discountPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['profitPiasters']), _m(t['expensesPiasters'] ?? 0), _m(t['profitAfterExpensesPiasters'] ?? t['profitPiasters'])]);
     case 'item':
-      return ReportTable('المبيعات حسب الصنف', ['الصنف', 'الكمية', 'القيمة', 'الربح', 'المرتجع (كمية)', 'المرتجع (قيمة)'], [
-        for (final r in rows) [r['name'], _q(r['isWeight'], r['qty']), _m(r['totalPiasters']), _m(r['profitPiasters']), _q(r['isWeight'], r['returnedQty']), _m(r['returnedPiasters'])],
+      return ReportTable('المبيعات حسب الصنف', ['الصنف', 'الكمية', 'القيمة', 'منها جملة', 'الربح', 'المرتجع (كمية)', 'المرتجع (قيمة)'], [
+        for (final r in rows) [r['name'], _q(r['isWeight'], r['qty']), _m(r['totalPiasters']), _m(r['wholesalePiasters'] ?? 0), _m(r['profitPiasters']), _q(r['isWeight'], r['returnedQty']), _m(r['returnedPiasters'])],
       ]);
     case 'cashier':
       return ReportTable('المبيعات حسب الكاشير', ['الكاشير', 'الفواتير', 'المبيعات', 'مرتجعات (عدد)', 'مرتجعات (قيمة)'], [
@@ -109,13 +109,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
   }
 
+  /// قطاعي / جملة: a filter on the per-line classification, so the wholesale business can be read on its own.
+  String priceFilter = 'ALL';
+
   Future<void> _load() async {
     setState(() => busy = true);
     final path = tab == 'stock' ? '/reports/stock'
       : tab == 'pnl' ? '/reports/pnl?month=$month'
       : tab == 'balances' ? '/parties/balances'
       : tab == 'dead' ? '/reports/dead-stock?from=${dayText(from)}&to=${dayText(to)}'
-      : '/reports/${tab == 'day' ? 'by-day' : tab == 'item' ? 'by-item' : tab == 'cashier' ? 'by-cashier' : tab}?from=${dayText(from)}&to=${dayText(to)}';
+      : '/reports/${tab == 'day' ? 'by-day' : tab == 'item' ? 'by-item' : tab == 'cashier' ? 'by-cashier' : tab}?from=${dayText(from)}&to=${dayText(to)}'
+        '${tab == 'item' && priceFilter != 'ALL' ? '&priceList=$priceFilter' : ''}';
     final r = await guard(context, () => widget.api.get(path));
     if (mounted) setState(() { data = r as Map<String, dynamic>?; busy = false; });
   }
@@ -178,6 +182,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ActionChip(label: const Text('آخر 7 أيام'), onPressed: () => _preset(today.subtract(const Duration(days: 6)), today)),
           ActionChip(label: const Text('الشهر ده'), onPressed: () => _preset(DateTime(now.year, now.month, 1), today)),
           ActionChip(label: const Text('الشهر اللي فات'), onPressed: () => _preset(DateTime(now.year, now.month - 1, 1), DateTime(now.year, now.month, 0))),
+        ],
+        if (tab == 'item') ...[
+          for (final f in [('ALL', 'الكل'), ('RETAIL', 'قطاعي'), ('WHOLESALE', 'جملة')])
+            ChoiceChip(key: Key('price-${f.$1}'), label: Text(f.$2), selected: priceFilter == f.$1,
+              onSelected: (_) { setState(() { priceFilter = f.$1; data = null; }); _load(); }),
         ],
         if (t != null) ...[
           OutlinedButton.icon(key: const Key('exportCsv'), onPressed: () => _csv(t), icon: const Icon(Icons.table_view), label: const Text('تصدير إكسل')),

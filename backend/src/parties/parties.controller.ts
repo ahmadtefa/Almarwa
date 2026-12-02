@@ -2,15 +2,35 @@ import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@n
 import { PrismaService } from '../prisma.service';
 import { Need, NeedAny } from '../auth/guard';
 import { fail } from '../common/errors';
+import { LoyaltyService } from '../loyalty/loyalty.service';
 
 /** Optional customer / supplier accounts. A plain cash sale never needs one. */
 @Controller('parties')
 export class PartiesController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private loyalty: LoyaltyService) {}
 
-  /** Everyone who sells can pick a customer; the reports screens list both kinds. Only names come back. */
-  @NeedAny('sell', 'reports') @Get() list(@Query('kind') kind?: string) {
-    return this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}) }, select: { id: true, name: true, phone: true, kind: true }, orderBy: { name: 'asc' } });
+  /**
+   * Everyone who sells can pick a customer; the reports screens list both kinds. Only names come back.
+   * sort=value orders customers by what they actually bought, which is the order the owner wants to see.
+   */
+  @NeedAny('sell', 'reports') @Get() async list(@Query('kind') kind?: string, @Query('sort') sort?: string, @Query('q') q?: string) {
+    const rows = await this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}),
+      ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { phone: { contains: q } }] } : {}) },
+      select: { id: true, name: true, phone: true, kind: true }, orderBy: { name: 'asc' } });
+    const totals = await this.db.sale.groupBy({ by: ['partyId'], where: { status: 'POSTED', partyId: { not: null } }, _sum: { totalPiasters: true } });
+    const byId = new Map(totals.map(t => [t.partyId as number, t._sum.totalPiasters ?? 0]));
+    const out = rows.map(r => ({ ...r, purchasesPiasters: byId.get(r.id) ?? 0 }));
+    if (sort === 'value') out.sort((a, b) => b.purchasesPiasters - a.purchasesPiasters || a.name.localeCompare(b.name));
+    return out;
+  }
+
+  /** Zeroing a customer's loyalty count: a dated marker only. His sales and his balance stay exactly as they are. */
+  @Need('reports') @Post(':id/reset-loyalty') async resetLoyalty(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
+    const p = await this.db.party.findUnique({ where: { id } });
+    if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
+    if (p!.kind !== 'CUSTOMER') fail('ده مورد مش عميل.', 'التصفير للعملاء بس.');
+    if (!p!.phone) fail('مفيش رقم تليفون مسجل للعميل ده.', 'عدّل العميل واكتب رقم تليفونه الأول، لأن التجميع بيتحسب بالرقم.');
+    return this.loyalty.reset(p!.phone, r.user.sub, b?.note);
   }
 
   @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string }) {

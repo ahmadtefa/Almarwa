@@ -29,6 +29,8 @@ class _CashierScreenState extends State<CashierScreen> {
   List<dynamic> results = [];
   List<dynamic> cats = [];
   int? catId;
+  /// «جملة» on the till: lines added while it is on are priced from the wholesale list and recorded as wholesale.
+  bool wholesale = false;
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
   /// Item cost per selling unit, remembered as items are added. Only present for users with the cost permission; the server strips it for everyone else.
   final Map<String, int> _costs = {};
@@ -70,11 +72,15 @@ class _CashierScreenState extends State<CashierScreen> {
       if (pick == null) return;
       if (pick.isNotEmpty) unit = pick;
     }
+    final wPrice = (i['wholesalePricePiasters'] as int?) ?? 0;
+    final useWholesale = wholesale && wPrice > 0;
+    final listPrice = useWholesale ? wPrice : (i['pricePiasters'] as int);
+    final listName = useWholesale ? 'WHOLESALE' : 'RETAIL';
     final baseCost = i['costPiasters'] as int?;
     if (baseCost != null) _costs['${i['id']}'] = baseCost;
     if (unit != null) {
       if (baseCost != null) _costs['${i['id']}:${unit['id']}'] = baseCost * (unit['factor'] as int? ?? 1);
-      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}'));
+      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL'));
       return;
     }
     if (isW) {
@@ -83,7 +89,7 @@ class _CashierScreenState extends State<CashierScreen> {
       if (g == null) return;
       qty = g;
     }
-    setState(() => cart.add(i['id'], i['name'], i['pricePiasters'], isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}'));
+    setState(() => cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName));
   }
 
   /// An unknown barcode at the till: the cashier registers the item in one step and it lands in the cart.
@@ -142,7 +148,7 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     final c = withCost && cost.text.trim().isNotEmpty ? parseMoney(cost.text) : null;
     final q = withQty && qty.text.trim().isNotEmpty ? int.tryParse(qty.text.trim()) : null;
-    late Map<String, dynamic> created;
+    Map<String, dynamic>? created;
     try {
       final res = await widget.api.post('/items', {
         'name': itemName,
@@ -159,7 +165,7 @@ class _CashierScreenState extends State<CashierScreen> {
       _refocus();
       return;
     }
-    if (!mounted) { _refocus(); return; }
+    if (!mounted || created == null) { _refocus(); return; }
     setState(() => results = []);
     await _addItem(created);
     _refocus();
@@ -217,8 +223,10 @@ class _CashierScreenState extends State<CashierScreen> {
   Future<void> _pay() async {
     if (cart.isEmpty) return;
     final total = cart.total;
-    final cash = await showDialog<int>(context: context, builder: (_) => PayDialog(total: total));
-    if (cash == null) { _refocus(); return; }
+    final pay = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => PayDialog(total: total));
+    if (pay == null) { _refocus(); return; }
+    final cash = pay['cash'] as int;
+    final loyaltyPhone = '${pay['phone'] ?? ''}';
     int card = 0;
     int? partyId;
     if (cash < total) {
@@ -231,7 +239,7 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     dynamic sale;
     try {
-      sale = await widget.api.post('/sales', {...cart.toSaleJson(cash: cash, card: card), if (partyId != null) 'partyId': partyId});
+      sale = await widget.api.post('/sales', {...cart.toSaleJson(cash: cash, card: card, loyaltyPhone: loyaltyPhone), if (partyId != null) 'partyId': partyId});
     } on ApiError catch (e) {
       if (mounted) toast(context, e.message, error: true);
       if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
@@ -328,7 +336,7 @@ class _CashierScreenState extends State<CashierScreen> {
       content: const Text('الفاتورة الحالية هتتمسح. لو عايز تحتفظ بيها اضغط F6 (تعليق) الأول.'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('newInvoiceConfirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('امسح وابدأ جديدة'))],
     ));
-    if (ok == true) setState(() => cart.clear());
+    if (ok == true) setState(() => cart = Cart());
     _refocus();
   }
 
@@ -478,18 +486,32 @@ class _CashierScreenState extends State<CashierScreen> {
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: TextField(
-            key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
-            style: const TextStyle(fontSize: 22),
-            decoration: InputDecoration(
-              hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
-              prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
-              filled: true, fillColor: cs.surfaceContainerLowest,
-              contentPadding: const EdgeInsets.symmetric(vertical: 16),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          child: Row(children: [
+            Expanded(child: TextField(
+              key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
+              style: const TextStyle(fontSize: 22),
+              decoration: InputDecoration(
+                hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
+                prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
+                filled: true, fillColor: cs.surfaceContainerLowest,
+                contentPadding: const EdgeInsets.symmetric(vertical: 16),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onSubmitted: _submit,
+            )),
+            const SizedBox(width: 8),
+            // جملة: default retail, and every line remembers which list it was sold on
+            Tooltip(
+              message: wholesale ? 'البيع بسعر الجملة - دوس ترجع للقطاعي' : 'البيع بسعر القطاعي - دوس تحوّل للجملة',
+              child: FilterChip(
+                key: const Key('wholesaleChip'),
+                selected: wholesale,
+                label: const Text('جملة'),
+                avatar: Icon(wholesale ? Icons.storefront : Icons.storefront_outlined, size: 18),
+                onSelected: (v) { setState(() => wholesale = v); _refocus(); },
+              ),
             ),
-            onSubmitted: _submit,
-          ),
+          ]),
         ),
       );
 
@@ -529,7 +551,11 @@ class _CashierScreenState extends State<CashierScreen> {
         color: n.isEven ? null : cs.surfaceContainerLowest,
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(l.label, style: const TextStyle(fontSize: 16), maxLines: 2, overflow: TextOverflow.ellipsis),
+          Row(children: [
+            Expanded(child: Text(l.label, style: const TextStyle(fontSize: 16), maxLines: 2, overflow: TextOverflow.ellipsis)),
+            if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
+              child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
+          ]),
           Row(children: [
             IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
             SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
@@ -593,7 +619,11 @@ class _CashierScreenState extends State<CashierScreen> {
               color: n.isEven ? null : cs.surfaceContainerLowest,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               child: Row(children: [
-                Expanded(child: Text(l.label, style: const TextStyle(fontSize: 18))),
+                Expanded(child: Row(children: [
+                  Flexible(child: Text(l.label, style: const TextStyle(fontSize: 18), overflow: TextOverflow.ellipsis)),
+                  if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
+                    child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
+                ])),
                 SizedBox(
                   width: _wQty,
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -819,17 +849,19 @@ class PayDialog extends StatefulWidget {
 
 class _PayDialogState extends State<PayDialog> {
   late final TextEditingController c = TextEditingController(text: fmtMoney(widget.total).replaceAll(',', ''));
+  /// The one optional thing at payment: a phone number. Blank means an ordinary sale and nothing changes.
+  final phone = TextEditingController();
   int? get cash => parseMoney(c.text);
 
   void _set(int piasters) => setState(() => c.text = fmtMoney(piasters).replaceAll(',', ''));
 
   @override
-  void dispose() { c.dispose(); super.dispose(); }
+  void dispose() { c.dispose(); phone.dispose(); super.dispose(); }
 
   void _ok() {
     final v = cash;
     if (v == null) return;
-    Navigator.pop(context, v);
+    Navigator.pop(context, {'cash': v, 'phone': phone.text.trim()});
   }
 
   @override
@@ -845,6 +877,12 @@ class _PayDialogState extends State<PayDialog> {
             key: const Key('cashField'), controller: c, autofocus: true, style: const TextStyle(fontSize: 28),
             decoration: const InputDecoration(labelText: 'المدفوع نقدًا'),
             onChanged: (_) => setState(() {}), onSubmitted: (_) => _ok(),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('loyaltyPhone'), controller: phone, keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'رقم تليفون العميل (اختياري)', hintText: '01012345678',
+              helperText: 'لو كتبته بتتحسب مشترياته على الرقم ده. سيبها فاضية لو بيع عادي.'),
           ),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
