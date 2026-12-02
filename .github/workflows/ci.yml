@@ -23,6 +23,8 @@ jobs:
       - run: npx prisma db push --skip-generate
       - run: npm run build
       - run: npx jest --runInBand
+      - name: Activities - isolation, fail-closed, migration (a named step so nobody can narrow it away)
+        run: npx jest --runInBand test/activities.spec.ts test/activities-migration.spec.ts
   schema-upgrade:
     # An installed shop keeps its database across updates: the Setup applies the new schema with
     # `prisma db push` (no data-loss flag). Prove that an older database, with a sale in it,
@@ -58,13 +60,18 @@ jobs:
           INSERT INTO "Sale" (number, "shiftId", "userId", "subtotalPiasters", "totalPiasters", "cashPiasters")
             SELECT 1, s.id, s."userId", 12345, 12345, 12345 FROM "Shift" s LIMIT 1;
           SQL
-      - name: Apply the current schema the way the Setup does (no data-loss flag)
-        run: npx prisma db push --skip-generate
+      - run: npm run build
+      - name: Apply the current schema the way the Setup does (activities step, then the schema, then the temporary default is dropped)
+        run: |
+          node -e "
+          const m = require('./dist/common/activities-migration'), s = require('./dist/schema-push');
+          (async () => { await m.prepareActivities(process.env.DATABASE_URL); s.applySchema(process.env); await m.finishActivities(process.env.DATABASE_URL); console.log('upgraded'); })()
+            .catch(e => { console.error(e.message); process.exit(1); });"
       - name: The sale is still there and the new columns and tables exist
         run: |
-          out=$(psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -F '|' -c 'SELECT "totalPiasters", "creditPiasters", "partyId" IS NULL FROM "Sale" WHERE number = 1' | tail -n 1)
+          out=$(psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -F '|' -c 'SELECT "totalPiasters", "creditPiasters", "partyId" IS NULL, "activityId" FROM "Sale" WHERE number = 1' | tail -n 1)
           echo "sale row after upgrade: $out"
-          [ "$out" = "12345|0|t" ] || { echo "upgrade changed or lost the sale"; exit 1; }
+          [ "$out" = "12345|0|t|1" ] || { echo "upgrade changed or lost the sale"; exit 1; }
           psql -h localhost -U postgres -d almarwa_upgrade -v ON_ERROR_STOP=1 -At -c 'SELECT count(*) FROM "Party"; SELECT count(*) FROM "PartyEntry"'
   flutter:
     runs-on: ubuntu-latest
