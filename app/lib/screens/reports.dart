@@ -186,14 +186,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
       ]),
       const SizedBox(height: 8),
       Padding(padding: const EdgeInsets.only(top: 8), child: Align(alignment: AlignmentDirectional.centerStart, child: ShopBrand(api: widget.api, logoHeight: 36))),
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final x in _tabs) ChoiceChip(
-          key: Key('tab-${x.$1}'),
-          label: Text(x.$2),
-          selected: tab == x.$1,
-          onSelected: (_) { setState(() { tab = x.$1; data = null; }); _load(); },
-        ),
-      ]),
+      // On a wide screen the tabs wrap and all of them stay visible (they used to scroll off
+      // the edge). On a phone there is no room to wrap nine tabs into rows, so they stay on one
+      // line and scroll sideways, which is what the phone had before.
+      LayoutBuilder(builder: (ctx, cons) {
+        final chips = [
+          for (final x in _tabs) ChoiceChip(
+            key: Key('tab-${x.$1}'),
+            label: Text(x.$2),
+            selected: tab == x.$1,
+            onSelected: (_) { setState(() { tab = x.$1; data = null; }); _load(); },
+          ),
+        ];
+        if (cons.maxWidth < 600) {
+          return SingleChildScrollView(scrollDirection: Axis.horizontal,
+            child: Row(children: [for (final c in chips) Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: c)]));
+        }
+        return Wrap(spacing: 6, runSpacing: 6, children: chips);
+      }),
       const SizedBox(height: 8),
       Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : tab == 'balances' ? _balancesView() : (t == null ? const Center(child: CircularProgressIndicator()) : _view(t))),
     ]));

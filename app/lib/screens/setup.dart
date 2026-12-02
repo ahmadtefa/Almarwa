@@ -161,7 +161,7 @@ class _SetupScreenState extends State<SetupScreen> {
                       _step(1, 'كلمة مرور صاحب المحل', pwdDone ? 'اتغيرت كلمة المرور الافتراضية. تمام.' : 'كلمة المرور الافتراضية أي حد يعرفها، فاختار واحدة من عندك.', [
                         if (!pwdDone) ...[
                           TextField(key: const Key('setupOldPw'), controller: oldPw, obscureText: true,
-                            decoration: const InputDecoration(labelText: 'كلمة المرور الحالية', hintText: 'admin1234 لو لسه ما غيرتهاش')),
+                            decoration: const InputDecoration(labelText: 'كلمة المرور الحالية', hintText: 'الافتراضية اللي جت مع البرنامج، لو لسه ما غيرتهاش')),
                           const SizedBox(height: 8),
                           TextField(key: const Key('setupNewPw'), controller: newPw, obscureText: true,
                             decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة', hintText: '8 حروف أو أرقام على الأقل')),
