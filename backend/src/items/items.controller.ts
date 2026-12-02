@@ -2,6 +2,8 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query, R
 import { PrismaService } from '../prisma.service';
 import { Need, NeedAny } from '../auth/guard';
 import { fail } from '../common/errors';
+import { StockService } from '../stock/stock.service';
+import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
 
 const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
 const IMG = { select: { updatedAt: true } };
@@ -9,12 +11,83 @@ const UNITS = { select: { id: true, name: true, factor: true, pricePiasters: tru
 
 @Controller('items')
 export class ItemsController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private stock: StockService) {}
 
-  @Get() list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('shelf') shelf?: string, @Query('limit') limit?: string) {
-    const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 50, 1), 1000);
-    return this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where: { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(shelf ? { shelf } : {}), ...(q ? { OR: [
-      { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) }, orderBy: { name: 'asc' }, take }).then(r => r.map(withV));
+  @Get() async list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('shelf') shelf?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
+    const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 500, 1), 5000);
+    const skip = Math.max(parseInt(offset ?? '', 10) || 0, 0);
+    const where: any = { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(shelf ? { shelf } : {}), ...(q ? { OR: [
+      { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) };
+    const rows = await this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where, orderBy: { name: 'asc' }, take, skip });
+    return rows.map(withV); // a full page means there may be more: the screen asks for the next offset
+  }
+
+  /** Everything the item list knows, as the same CSV the import reads. Cost only for a user who may see it. */
+  @Need('items_edit') @Get('export') async export(@Req() r: any) {
+    const withCost = (r.user.perms ?? []).includes('cost');
+    const items = await this.db.item.findMany({ where: { active: true }, include: { category: true }, orderBy: { name: 'asc' } });
+    const rows: (string | number | null)[][] = [withCost ? HEADERS_AR : HEADERS_AR.filter(h => h !== 'التكلفة')];
+    for (const i of items) {
+      const row: (string | number | null)[] = [i.name, i.barcode ?? '', i.category?.name ?? '', (i.pricePiasters / 100).toFixed(2)];
+      if (withCost) row.push((i.costPiasters / 100).toFixed(2));
+      row.push(i.stock, i.minStock, i.unitType === 'WEIGHT' ? 'كيلو' : 'قطعة', i.shelf ?? '');
+      rows.push(row);
+    }
+    return { csv: toCsv(rows), count: items.length };
+  }
+
+  /** Dry run: every row comes back as جديد / تحديث / خطأ with the Arabic reason. Nothing is saved. */
+  @Need('items_edit') @Post('import/preview') async preview(@Body() b: { csv?: string }, @Req() r: any) {
+    const rows = readImportRows(parseCsv(`${b?.csv ?? ''}`));
+    const withCost = (r.user.perms ?? []).includes('cost');
+    const out = [];
+    for (const row of rows) {
+      const existing = row.error ? null : await this.db.item.findFirst({ where: { active: true, ...(row.barcode ? { barcode: row.barcode } : { name: row.name }) } });
+      out.push({ ...row, ...(withCost ? {} : { costPiasters: undefined }), itemId: existing?.id ?? null,
+        status: row.error ? 'ERROR' : existing ? 'UPDATE' : 'NEW', currentStock: existing?.stock ?? null, currentPrice: existing?.pricePiasters ?? null });
+    }
+    return { rows: out, summary: { total: out.length, new: out.filter(x => x.status === 'NEW').length,
+      update: out.filter(x => x.status === 'UPDATE').length, error: out.filter(x => x.status === 'ERROR').length }, withCost };
+  }
+
+  /** The import itself: one transaction, opening stock as a stock movement named «رصيد أول المدة». */
+  @Need('items_edit') @Post('import/commit') async commit(@Body() b: { csv?: string }, @Req() r: any) {
+    const rows = readImportRows(parseCsv(`${b?.csv ?? ''}`));
+    const usable = rows.filter(x => !x.error);
+    if (!usable.length) fail('مفيش سطر صالح في الملف.', 'صحّح الأسطر اللي فيها خطأ من جدول المعاينة وجرّب تاني.');
+    const withCost = (r.user.perms ?? []).includes('cost');
+    const userId = r.user.sub;
+    return this.db.$transaction(async tx => {
+      let created = 0, updated = 0;
+      const errors: string[] = [];
+      for (const row of usable as ImportRow[]) {
+        const existing = await tx.item.findFirst({ where: { active: true, ...(row.barcode ? { barcode: row.barcode } : { name: row.name }) } });
+        let categoryId: number | null = existing?.categoryId ?? null;
+        if (row.category) {
+          const c = await tx.category.upsert({ where: { name: row.category }, update: {}, create: { name: row.category } });
+          categoryId = c.id;
+        }
+        const cost = withCost && row.costPiasters !== null ? row.costPiasters : existing?.costPiasters ?? 0;
+        if (existing) {
+          await tx.item.update({ where: { id: existing.id }, data: {
+            name: row.name, barcode: row.barcode ?? existing.barcode, categoryId,
+            ...(withCost ? { costPiasters: cost } : {}), pricePiasters: row.pricePiasters!, minStock: row.minStock, shelf: row.shelf,
+          } });
+          if (row.stock !== null && row.stock !== existing.stock)
+            await this.stock.move(tx, existing.id, 'ADJUST', row.stock - existing.stock, userId, 'تعديل من استيراد');
+          updated++;
+        } else {
+          const it = await tx.item.create({ data: {
+            name: row.name, barcode: row.barcode, categoryId, unitType: row.unitType, unit: row.unitType === 'WEIGHT' ? 'كجم' : 'قطعة',
+            costPiasters: cost, pricePiasters: row.pricePiasters!, minStock: row.minStock, shelf: row.shelf,
+          } });
+          if (row.stock && row.stock > 0) await this.stock.move(tx, it.id, 'RECEIVE', row.stock, userId, 'رصيد أول المدة');
+          created++;
+        }
+      }
+      for (const bad of rows.filter(x => x.error)) errors.push(bad.error!);
+      return { created, updated, errors, skipped: errors.length };
+    });
   }
   /** Distinct shelf names, for the stocktake filter. */
   @Get('shelves') shelves() {

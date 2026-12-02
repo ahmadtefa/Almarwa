@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import '../api.dart';
 import '../images.dart';
 import '../money.dart';
@@ -25,13 +28,26 @@ class _ItemsScreenState extends State<ItemsScreen> {
   @override
   void initState() { super.initState(); _load(); }
 
+  /// Every matching item: pages of 500 until a short page, so no row is cut off.
+  Future<List<dynamic>?> _all() async {
+    final base = 'q=${Uri.encodeComponent(q.text.trim())}${filterCat != null ? '&categoryId=$filterCat' : ''}';
+    final out = <dynamic>[];
+    for (var off = 0; off <= 200000; off += 500) {
+      final r = await guard(context, () => widget.api.get('/items?limit=500&offset=$off&$base'));
+      if (r == null) return out.isEmpty ? null : out;
+      final page = r as List;
+      out.addAll(page);
+      if (page.length < 500) break;
+    }
+    return out;
+  }
+
   Future<void> _load() async {
-    final qs = 'limit=500&q=${Uri.encodeComponent(q.text.trim())}${filterCat != null ? '&categoryId=$filterCat' : ''}';
-    final r = await guard(context, () => widget.api.get('/items?$qs'));
+    final r = await _all();
     final c = await guard(context, () => widget.api.get('/categories'));
     if (!mounted) return;
     setState(() {
-      if (r != null) items = r as List;
+      if (r != null) items = r;
       if (c != null) cats = c as List;
       if (filterCat != null && !cats.any((x) => x['id'] == filterCat)) filterCat = null;
     });
@@ -274,6 +290,92 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (r != null) { toast(context, 'اتحذف الصنف.'); _load(); }
   }
 
+  static const _headers = ['الاسم', 'الباركود', 'التصنيف', 'سعر البيع', 'التكلفة', 'الرصيد', 'حد الطلب', 'الوحدة', 'المكان'];
+
+  String _cell(Object? v) {
+    final t = '${v ?? ''}';
+    return t.contains(',') || t.contains('"') || t.contains('\n') ? '"${t.replaceAll('"', '""')}"' : t;
+  }
+
+  Future<void> _saveCsv(String csv, String fileName) async {
+    try {
+      final bytes = utf8.encode(csv);
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'حفظ ملف الأصناف', fileName: fileName, bytes: kIsWeb ? bytes : null, type: FileType.custom, allowedExtensions: ['csv']);
+      if (path != null && !kIsWeb) await File(path).writeAsBytes(bytes);
+      if (path != null && mounted) toast(context, 'اتحفظ الملف. افتحه بالإكسل.');
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر حفظ الملف. اختار مكان تاني وجرّب تاني.', error: true);
+    }
+  }
+
+  Future<void> _export() async {
+    final r = await guard(context, () => widget.api.get('/items/export'));
+    if (r == null || !mounted) return;
+    await _saveCsv('${(r as Map)['csv']}', 'الأصناف.csv');
+    if (mounted) toast(context, 'اتصدّر ${r['count']} صنف.');
+  }
+
+  Future<void> _template() => _saveCsv(
+    '${_headers.join(',')}\nكرتونة شاي,6221001,مشروبات,25.00,20.00,12,6,قطعة,رف 1\nلبن,6221002,ألبان,18.50,15.00,,10,قطعة,تلاجة\n',
+    'قالب-الأصناف.csv');
+
+  /// Pick a CSV, preview every row as جديد / تحديث / خطأ, then import in one go.
+  Future<void> _import() async {
+    String? csv;
+    try {
+      final f = await FilePicker.platform.pickFiles(dialogTitle: 'اختار ملف الأصناف (CSV)', type: FileType.custom, allowedExtensions: ['csv', 'txt'], withData: true);
+      final b = f?.files.firstOrNull?.bytes;
+      if (b == null) return;
+      csv = utf8.decode(b, allowMalformed: true);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذر قراءة الملف. احفظه من إكسل بصيغة CSV UTF-8 وجرّب تاني.', error: true);
+      return;
+    }
+    if (csv.trim().isEmpty) { toast(context, 'الملف فاضي. اختار ملف فيه أصناف.', error: true); return; }
+    final pv = await guard(context, () => widget.api.post('/items/import/preview', {'csv': csv}));
+    if (pv == null || !mounted) return;
+    final rows = (pv as Map)['rows'] as List, sum = pv['summary'] as Map;
+    final usable = (sum['new'] as int) + (sum['update'] as int);
+    var saveErrors = false;
+    final go = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true,
+      title: const Text('معاينة الاستيراد'),
+      content: SizedBox(width: 620, height: 420, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('إجمالي ${sum['total']} سطر: جديد ${sum['new']}، تحديث ${sum['update']}، خطأ ${sum['error']}. مفيش حاجة اتخزنت لحد دلوقتي.',
+          key: const Key('importSummary'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        CheckboxListTile(key: const Key('importSaveErrors'), value: saveErrors, dense: true, contentPadding: EdgeInsets.zero,
+          onChanged: (v) => setD(() => saveErrors = v ?? false),
+          title: const Text('احفظ الأسطر السليمة وسيب اللي فيها خطأ', style: TextStyle(fontSize: 13))),
+        const Divider(),
+        Expanded(child: ListView.builder(itemCount: rows.length, itemBuilder: (_, k) {
+          final x = rows[k] as Map;
+          final st = '${x['status']}';
+          final label = st == 'NEW' ? 'جديد' : st == 'UPDATE' ? 'تحديث' : 'خطأ';
+          final color = st == 'ERROR' ? Colors.red : st == 'NEW' ? Colors.green : Colors.orange;
+          return ListTile(dense: true,
+            key: Key('impRow-$k'),
+            leading: Icon(st == 'ERROR' ? Icons.error_outline : st == 'NEW' ? Icons.add_circle_outline : Icons.sync, color: color, size: 18),
+            title: Text('${x['name'] ?? ''}${x['barcode'] != null ? '  -  ${x['barcode']}' : ''}'),
+            subtitle: Text(x['error'] != null ? '${x['error']}'
+              : 'سطر ${x['row']}  -  ${label}${x['pricePiasters'] != null ? '  -  ${fmtMoney(x['pricePiasters'])}' : ''}${x['currentStock'] != null ? '  -  الرصيد الحالي ${x['currentStock']}' : ''}'),
+          );
+        })),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('importGo'), onPressed: usable == 0 ? null : () => Navigator.pop(ctx, true),
+          child: Text('استيراد $usable صنف')),
+      ],
+    )));
+    if (go != true || !mounted) return;
+    final r = await guard(context, () => widget.api.post('/items/import/commit', {'csv': csv}));
+    if (r == null || !mounted) return;
+    final m = r as Map;
+    final skipped = m['skipped'] as int;
+    toast(context, 'الاستيراد خلص: ${m['created']} جديد و ${m['updated']} اتحدّث${skipped > 0 ? '، و $skipped سطر اتساب فيه خطأ' : ''}.');
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER', edit = widget.api.can('items_edit');
@@ -291,6 +393,9 @@ class _ItemsScreenState extends State<ItemsScreen> {
               onChanged: (v) { setState(() => filterCat = v); _load(); },
             ),
             if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
+            if (edit) TextButton.icon(key: const Key('importItems'), onPressed: _import, icon: const Icon(Icons.upload_file), label: const Text('استيراد الأصناف')),
+            if (edit) TextButton.icon(key: const Key('exportItems'), onPressed: _export, icon: const Icon(Icons.download), label: const Text('تصدير الأصناف')),
+            if (edit) TextButton(key: const Key('templateItems'), onPressed: _template, child: const Text('قالب فاضي')),
             if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
           ];
           if (MediaQuery.sizeOf(context).width < 700) { // phone: search on its own line, buttons wrap under it
@@ -298,7 +403,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
           }
           return Row(children: [Expanded(child: search), const SizedBox(width: 8), ...tools]);
         }),
-        if (items.length >= 500) const Padding(padding: EdgeInsets.all(6), child: Text('معروض أول 500 صنف. اكتب في البحث أو اختار تصنيف عشان توصل لباقي الأصناف.', style: TextStyle(fontSize: 12))),
+        Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('عدد الأصناف المعروضة: ${items.length}', key: const Key('itemsCount'), style: const TextStyle(fontSize: 12))),
         Expanded(child: ListView(children: [
           for (final i in items)
             ListTile(

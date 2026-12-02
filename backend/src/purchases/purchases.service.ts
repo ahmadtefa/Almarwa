@@ -10,7 +10,11 @@ export interface PurchaseInput {
   note?: string;
   paidPiasters?: number;
   paySource?: PaySource; // where the paid money came from; omitted = OUTSIDE when something is paid, CREDIT when nothing is
-  lines: { itemId: number; qty: number; costPiasters: number }[];
+  supplierInvoiceNo?: string; // the paper invoice's own number
+  dueDate?: string; // yyyy-mm-dd, when the rest is due
+  chargesPiasters?: number; // freight or other charges added to the invoice
+  chargesLabel?: string;
+  lines: { itemId: number; qty: number; costPiasters: number; lineDiscountPiasters?: number }[];
 }
 
 const pad8 = (n: number) => String(n).padStart(8, '0');
@@ -62,9 +66,22 @@ export class PurchasesService {
         seen.add(l.itemId);
         if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         if (!Number.isInteger(l.costPiasters) || l.costPiasters < 0) fail(`تكلفة «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب تكلفة الكيلو بالأرقام (صفر أو أكبر).' : 'اكتب تكلفة القطعة بالأرقام (صفر أو أكبر).');
-        return { itemId: it!.id, qty: l.qty, unitCostPiasters: l.costPiasters, amountPiasters: lineAmount(it!.unitType, l.costPiasters, l.qty), item: it! };
+        const gross = lineAmount(it!.unitType, l.costPiasters, l.qty), disc = l.lineDiscountPiasters ?? 0;
+        if (!Number.isInteger(disc) || disc < 0) fail(`خصم سطر «${it!.name}» غير صحيح.`, 'اكتب الخصم بالأرقام (صفر أو أكبر).');
+        if (disc > gross) fail(`خصم سطر «${it!.name}» أكبر من قيمته (${gross / 100}).`, 'قلّل الخصم لحد قيمة السطر.');
+        return { itemId: it!.id, qty: l.qty, unitCostPiasters: l.costPiasters, amountPiasters: gross - disc, lineDiscountPiasters: disc, item: it! };
       });
-      const total = lines.reduce((a, l) => a + l.amountPiasters, 0);
+      const charges = input.chargesPiasters ?? 0;
+      if (!Number.isInteger(charges) || charges < 0 || charges > 100_000_000) fail('المصاريف المضافة غير صحيحة.', 'اكتب مبلغ المصاريف بالأرقام (صفر أو أكبر)، أو سيبها فاضية.');
+      const chargesLabel = (input.chargesLabel ?? '').trim().slice(0, 40) || (charges > 0 ? 'مصاريف نقل' : null);
+      const supplierInvoiceNo = (input.supplierInvoiceNo ?? '').trim().slice(0, 40) || null;
+      let dueDate: Date | null = null;
+      if (input.dueDate) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)) fail('تاريخ الاستحقاق غير صحيح.', 'اختار التاريخ من التقويم.');
+        dueDate = new Date(`${input.dueDate}T12:00:00`);
+        if (isNaN(dueDate.getTime())) fail('تاريخ الاستحقاق غير صحيح.', 'اختار التاريخ من التقويم.');
+      }
+      const total = lines.reduce((a, l) => a + l.amountPiasters, 0) + charges;
       const src: PaySource = input.paySource === 'DRAWER' || input.paySource === 'CREDIT' ? input.paySource
         : input.paySource === 'OUTSIDE' ? 'OUTSIDE'
         : (input.paidPiasters ?? 0) > 0 || input.paidPiasters === undefined ? 'OUTSIDE' : 'CREDIT';
@@ -89,6 +106,7 @@ export class PurchasesService {
       const number = await this.nextNumber(tx, 'purchase');
       const purchase = await tx.purchase.create({ data: {
         number, supplierId: supplierId ?? null, userId, totalPiasters: total, paidPiasters: paid, creditPiasters: credit, paySource: src, shiftId: shiftId ?? null, note,
+        supplierInvoiceNo, dueDate, chargesPiasters: charges, chargesLabel,
         lines: { create: lines.map(({ item, ...rest }) => rest) } }, include: { lines: { include: { item: { select: { name: true, unitType: true } } } } } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.receiveWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `فاتورة شراء ${pad8(number)}`);

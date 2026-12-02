@@ -255,6 +255,10 @@ model Purchase {
   shiftId        Int?            // الوردية اللي نزل من درجها المدفوع (DRAWER فقط)
   shift          Shift?          @relation(fields: [shiftId], references: [id])
   status         PurchaseStatus  @default(POSTED)
+  supplierInvoiceNo String?      // رقم فاتورة المورد الورقية
+  dueDate        DateTime?       // تاريخ الاستحقاق للسداد
+  chargesPiasters Int            @default(0) // مصاريف نقل أو غيرها مضافة على الفاتورة
+  chargesLabel   String?         // اسم بند المصاريف
   note           String?
   voidReason     String?
   voidedAt       DateTime?
@@ -267,6 +271,8 @@ model Purchase {
 }
 
 model PurchaseLine {
+  lineDiscountPiasters Int           @default(0) // خصم على السطر
+
   id               Int                  @id @default(autoincrement())
   purchaseId       Int
   purchase         Purchase             @relation(fields: [purchaseId], references: [id])
