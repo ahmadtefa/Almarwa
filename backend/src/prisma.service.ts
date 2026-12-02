@@ -6,7 +6,7 @@ import { NoActivityError, activityIdOrNull } from './common/activity-context';
 const SCOPED = new Set([
   'category', 'item', 'itemImage', 'stockMove', 'shift', 'sale', 'loyaltyEvent', 'loyaltyReset', 'drawerMove', 'itemPriceLog',
   'saleLine', 'saleReturn', 'saleReturnLine', 'stockAlert', 'purchase', 'purchaseLine',
-  'purchaseReturn', 'purchaseReturnLine', 'expenseCategory', 'expense', 'itemUnit', 'party', 'partyEntry',
+  'purchaseReturn', 'purchaseReturnLine', 'expenseCategory', 'expense', 'itemUnit', 'party', 'partyEntry', 'auditLog',
 ]);
 
 const READS = new Set(['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy']);

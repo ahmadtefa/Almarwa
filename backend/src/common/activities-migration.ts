@@ -18,7 +18,7 @@ export const FIRST_ACTIVITY = 'النشاط الأساسي';
 export const SCOPED_TABLES = [
   'Category', 'Item', 'ItemImage', 'StockMove', 'Shift', 'Sale', 'LoyaltyEvent', 'LoyaltyReset', 'DrawerMove', 'ItemPriceLog',
   'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockAlert', 'Purchase', 'PurchaseLine',
-  'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry',
+  'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry', 'AuditLog',
 ];
 
 /** A shop-wide unique becomes unique inside one activity: two activities may both have invoice 1. */
@@ -65,7 +65,7 @@ const FK_SWAPS: Array<[table: string, oldName: string, newName: string]> = [
 
 const COMPOSITE_KEY_TABLES = [
   'Category', 'Item', 'StockMove', 'Shift', 'Sale', 'LoyaltyEvent', 'LoyaltyReset', 'SaleLine', 'SaleReturn', 'SaleReturnLine',
-  'StockAlert', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry',
+  'StockAlert', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry', 'AuditLog',
 ];
 
 const ACTIVITY_DDL = `CREATE TABLE IF NOT EXISTS "Activity" (

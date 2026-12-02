@@ -6,6 +6,7 @@ import { parseScale, scaleCfg } from '../common/scale';
 import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
 import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
+import { audit } from '../common/audit';
 
 const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
 const IMG = { select: { updatedAt: true } };
@@ -187,9 +188,15 @@ export class ItemsController {
     const before = b.pricePiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { pricePiasters: true } });
     const priceMoved = before !== null && before !== undefined && before.pricePiasters !== b.pricePiasters;
     if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
-    return this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
+    const costBefore = b.costPiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { costPiasters: true } });
+    const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode, supplierId } });
+    const parts: string[] = [];
+    if (priceMoved) parts.push(`السعر من ${before!.pricePiasters / 100} لـ ${b.pricePiasters / 100}`);
+    if (costBefore && costBefore.costPiasters !== b.costPiasters) parts.push(`التكلفة من ${costBefore.costPiasters / 100} لـ ${b.costPiasters / 100}`);
+    if (parts.length) await audit(this.db, { userId: r.user.sub, action: 'item_price', ref: String(id), detail: `«${b.name}»: ${parts.join('، ')}`, amountPiasters: priceMoved ? b.pricePiasters : undefined });
+    return done;
   }
   /** سجل تغيير السعر لصنف واحد (الأحدث الأول). */
   @Need('items_edit') @Get(':id/price-log') priceLog(@Param('id', ParseIntPipe) id: number) {
@@ -234,6 +241,7 @@ export class ItemsController {
         await tx.itemPriceLog.create({ data: { activityId: act(), itemId: x.id, userId: r.user.sub, oldPiasters: x.oldPiasters, newPiasters: x.newPiasters, source: 'BULK' } });
       }
     });
+    if (changed.length) await audit(this.db, { userId: r.user.sub, action: 'item_price', detail: `تعديل أسعار جماعي: ${changed.length} صنف (التفاصيل في سجل السعر بتاع كل صنف)` });
     return { preview: false, count: changed.length, unitsNotChanged: unitsNote, rows: view };
   }
 

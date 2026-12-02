@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { spawn } from 'node:child_process';
 import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
+import { audit } from '../common/audit';
 
 /** The standard ESC/POS drawer pulse: ESC p 0 25 250. */
 export const DRAWER_PULSE_HEX = '1B700019FA';
@@ -62,6 +63,7 @@ export class DrawerService {
     try { await this.runner(printer); } catch {
       fail('الدرج ما اتفتحش.', 'اتأكد إن الدرج متوصل بالطابعة وإن اسم الطابعة في الإعدادات مطابق للي في ويندوز، وإن الطابعة شغالة. البيع نفسه اتسجل عادي.', 502);
     }
+    await audit(this.db, { action: 'drawer_open', detail: auto ? 'فتح تلقائي مع البيع' : 'فتح يدوي' });
     return { opened: true };
   }
 }

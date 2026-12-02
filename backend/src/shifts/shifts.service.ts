@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
+import { audit } from '../common/audit';
 
 @Injectable()
 export class ShiftsService {
@@ -78,7 +79,9 @@ export class ShiftsService {
       const sm = await this.summary(s!.id);
       if (amountPiasters > sm.expectedPiasters) fail('المبلغ أكبر من اللي المفروض في الدرج.', `المفروض في الدرج دلوقتي ${(sm.expectedPiasters / 100).toFixed(2)}. اكتب مبلغ أقل أو أودع الأول.`, 409);
     }
-    return this.db.drawerMove.create({ data: { activityId: act(), shiftId: s!.id, userId, kind, amountPiasters, reason: why } });
+    const mv = await this.db.drawerMove.create({ data: { activityId: act(), shiftId: s!.id, userId, kind, amountPiasters, reason: why } });
+    await audit(this.db, { userId, action: kind === 'IN' ? 'drawer_in' : 'drawer_out', detail: why, amountPiasters });
+    return mv;
   }
   async moves(shiftId: number) { return this.db.drawerMove.findMany({ where: { shiftId }, orderBy: { id: 'asc' } }); }
 }

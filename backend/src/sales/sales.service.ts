@@ -7,6 +7,7 @@ import { lineAmount } from '../common/money';
 import { AuthService } from '../auth/auth.service';
 import { can } from '../auth/permissions';
 import { normalisePhone } from '../common/phone';
+import { audit } from '../common/audit';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -95,6 +96,7 @@ export class SalesService {
         if (byPhone) partyForSale = byPhone.id;
       }
       let subtotal = 0, grossAll = 0, lineDiscAll = 0;
+      const overriddenLines: string[] = [];
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');
@@ -112,6 +114,7 @@ export class SalesService {
           price = l.overridePricePiasters as number;
           overridden = price !== list;
           if (overridden && !can(user!, 'price_edit')) fail('تغيير السعر مش متاح ليك.', 'اطلب من المدير أو صاحب المحل يغيّر السعر.', 403);
+          if (overridden) overriddenLines.push(`«${it!.name}» من ${list / 100} لـ ${price / 100}`);
         }
         const gross = lineAmount(it!.unitType, price, l.qty);
         if (ld < 0 || ld > gross) fail(`خصم «${it!.name}» غير صحيح.`, 'الخصم لازم يكون من صفر لحد سعر السطر.');
@@ -150,6 +153,10 @@ export class SalesService {
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);
+      if (overriddenLines.length) await audit(tx, { userId, action: 'price_override', ref: String(sale.number), detail: overriddenLines.join('، ') });
+      const discAll = discount + lineDiscAll;
+      if (discAll > 0 && discAll * 100 > grossAll * maxPct)
+        await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${discAll / 100} على إجمالي ${grossAll / 100} (أكبر من ${maxPct}%)`, amountPiasters: discAll });
       return sale;
     });
   }
@@ -294,6 +301,7 @@ export class SalesService {
             await this.stock.move(tx, r.line.itemId, 'RETURN', r.qty * r.line.unitFactor, userId, `مرتجع فاتورة ${number}`, s!.id);
         const allBack = s!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
         await tx.sale.update({ where: { id: s!.id }, data: { status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED', returnedAt: new Date() } });
+        await audit(tx, { userId, action: 'return', ref: String(number), detail: `مرتجع رقم ${doc.number}: ${reason}`, amountPiasters: total });
         return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name + (r.line.unitName ? ` (${r.line.unitName})` : ''), qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
       });
     } catch (e: any) {
@@ -329,10 +337,12 @@ export class SalesService {
       if (s!.status !== 'POSTED') fail('الفاتورة دي ليها مرتجع، ومينفعش إلغاءها.', 'كمل بمرتجع عادي للباقي.');
       for (const l of [...s!.lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'RETURN', l.qty * l.unitFactor, userId, `إلغاء فاتورة ${number}`, s!.id);
-      return tx.sale.update({ where: { id: s!.id }, data: {
+      const done = await tx.sale.update({ where: { id: s!.id }, data: {
         status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId,
         creditPiasters: 0, returnedAt: new Date(), returnShiftId: shift!.id,
         refundCashPiasters: s!.cashPiasters - s!.changePiasters, refundCardPiasters: s!.cardPiasters } });
+      await audit(tx, { userId, action: 'sale_void', ref: String(number), detail: r, amountPiasters: s!.totalPiasters });
+      return done;
     });
   }
 

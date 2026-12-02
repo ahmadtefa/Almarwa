@@ -6,6 +6,7 @@ import { LicenseService } from '../license/license.service';
 import { createHash, randomInt } from 'node:crypto';
 import { fail } from '../common/errors';
 import { Role, Job, JOB_PERMS, ROLE_PERMS, TICKABLE, permsOf } from './permissions';
+import { audit } from '../common/audit';
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -22,8 +23,10 @@ export class AuthService implements OnModuleInit {
 
   async login(username: string, password: string) {
     const u = await this.db.user.findUnique({ where: { username } });
-    if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash)))
+    if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash))) {
+      await audit(this.db, { action: 'login_fail', userName: (username ?? '').trim() || '—', detail: 'محاولة دخول بكلمة مرور غلط' });
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
+    }
     return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
@@ -64,8 +67,10 @@ export class AuthService implements OnModuleInit {
     if (password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
     if (await this.db.user.findUnique({ where: { username } }))
       fail('اسم المستخدم موجود قبل كده.', 'اختار اسم تاني.');
-    return this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10) },
+    const made = await this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10) },
       select: { id: true, username: true, role: true, job: true, fullName: true } });
+    await audit(this.db, { action: 'user_create', detail: `إضافة المستخدم «${fullName}» (${username})` });
+    return made;
   }
 
   listUsers() {
@@ -102,6 +107,7 @@ export class AuthService implements OnModuleInit {
       data.passwordHash = await bcrypt.hash(b.password, 10); data.mustChangePassword = true;
     }
     await this.db.user.update({ where: { id }, data });
+    await audit(this.db, { userId: actorId, action: 'user_update', detail: `تعديل المستخدم «${u!.fullName}» (${u!.username})` });
     return (await this.listUsers()).find(x => x.id === id);
   }
 
@@ -125,10 +131,13 @@ export class AuthService implements OnModuleInit {
     const taken = await this.db.user.findUnique({ where: { badgeHash: h } });
     if (taken && taken.id !== id) fail(`الكود ده مستخدم لكاشير تاني (${taken.fullName}).`, 'استخدم كارت مختلف.');
     await this.db.user.update({ where: { id }, data: { badgeHash: h, badgeSetAt: new Date(), mustChangePassword: false } }); // a card cashier signs in with the card, not a password of his own
+    await audit(this.db, { action: 'user_badge', detail: `إصدار كارت دخول للكاشير «${u!.fullName}»` });
     return { ok: true, ...(generated ? { code } : {}) };
   }
   async clearBadge(id: number) {
+    const u = await this.db.user.findUnique({ where: { id }, select: { fullName: true } });
     await this.db.user.update({ where: { id }, data: { badgeHash: null, badgeSetAt: null } });
+    await audit(this.db, { action: 'user_badge', detail: `إلغاء كارت الدخول بتاع «${u?.fullName ?? id}»` });
     return { ok: true };
   }
   async badgeLogin(code: string, ip = 'local') {
@@ -140,6 +149,7 @@ export class AuthService implements OnModuleInit {
       const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
       const n = prev + 1;
       this.cardFails.set(ip, n >= 5 ? { n: 0, until: Date.now() + 60_000 } : { n, until: 0 });
+      await audit(this.db, { action: 'login_fail', userName: u?.fullName ?? '—', detail: 'محاولة دخول بكارت غلط أو ملغي' });
       fail(u && !u.active ? 'الحساب موقوف.' : 'الكارت ده مش معروف أو اتلغى.', 'كلّم صاحب المحل علشان يصدر كارت جديد، أو ادخل باسم المستخدم وكلمة المرور.', 401);
     }
     this.cardFails.delete(ip);

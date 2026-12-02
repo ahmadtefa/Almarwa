@@ -12,6 +12,7 @@ import 'stock.dart';
 import 'shift.dart';
 import 'reports.dart';
 import 'settings.dart';
+import 'audit.dart';
 import 'activation.dart';
 import 'users.dart';
 import 'expenses.dart';
@@ -176,6 +177,7 @@ class _ShellState extends State<Shell> {
       // a key per kind: without it Flutter reuses the customers screen's state and the suppliers list shows customers
       if (api.can('reports')) ('العملاء', Icons.people_alt_outlined, PartiesScreen(key: const ValueKey('parties-CUSTOMER'), api: api, kind: 'CUSTOMER')),
       if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(key: const ValueKey('parties-SUPPLIER'), api: api, kind: 'SUPPLIER')),
+      if (owner) ('سجل العمليات', Icons.fact_check_outlined, AuditScreen(api: api)),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];

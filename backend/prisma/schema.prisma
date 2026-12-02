@@ -75,6 +75,7 @@ model Activity {
   itemUnits ItemUnit[]
   partys Party[]
   partyEntrys PartyEntry[]
+  auditLogs AuditLog[]
 }
 
 // Money is integer piasters. Quantities are integers (units) in v1.
@@ -544,5 +545,21 @@ model PartyEntry {
   shift          Shift?   @relation(fields: [activityId, shiftId], references: [activityId, id])
   userId         Int
   createdAt      DateTime @default(now())
+  @@unique([activityId, id])
+}
+
+// One row per sensitive action, for the owner's «سجل العمليات» screen. Written best-effort, never edited.
+model AuditLog {
+  id             Int      @id @default(autoincrement())
+  activityId     Int
+  activity       Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  at             DateTime @default(now())
+  userId         Int?
+  userName       String
+  action         String
+  ref            String?
+  detail         String?
+  amountPiasters Int?
+  @@index([activityId, at])
   @@unique([activityId, id])
 }

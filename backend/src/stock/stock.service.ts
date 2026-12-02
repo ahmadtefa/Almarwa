@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
+import { audit } from '../common/audit';
 
 @Injectable()
 export class StockService {
@@ -70,6 +71,10 @@ export class StockService {
         rows.push({ itemId: c.itemId, name: found[0].name, before, after: c.counted, diff, ...(withValue ? { valuePiasters } : {}) });
       }
       const changed = rows.filter(r => r.diff !== 0);
+      if (changed.length) {
+        const val = withValue ? rows.reduce((a, r: any) => a + (r.valuePiasters ?? 0), 0) : undefined;
+        await audit(tx, { userId, action: 'stocktake_diff', detail: `جرد: ${changed.length} صنف فيهم فرق (زيادة ${changed.filter(r => r.diff > 0).reduce((a, r) => a + r.diff, 0)} / عجز ${changed.filter(r => r.diff < 0).reduce((a, r) => a - r.diff, 0)})`, amountPiasters: val });
+      }
       return { rows, summary: { counted: rows.length, changed: changed.length,
         plus: changed.filter(r => r.diff > 0).reduce((a, r) => a + r.diff, 0), minus: changed.filter(r => r.diff < 0).reduce((a, r) => a - r.diff, 0),
         ...(withValue ? { valuePiasters: rows.reduce((a, r: any) => a + (r.valuePiasters ?? 0), 0) } : {}) } };
@@ -85,13 +90,19 @@ export class StockService {
       const before = rows[0].stock;
       const diff = counted - before;
       if (diff !== 0) await this.move(tx, itemId, 'ADJUST', diff, userId, note ?? 'جرد');
+      if (diff !== 0) await audit(tx, { userId, action: 'stocktake_diff', detail: `جرد: الرصيد اتعدّل من ${before} لـ ${counted}` });
       return { itemId, before, after: counted, diff };
     });
   }
   writeOff(itemId: number, qty: number, reason: string, userId: number) {
     if (!reason?.trim()) fail('سبب الإعدام فاضي.', 'اكتب السبب (تالف، منتهي، ...).');
     if (qty <= 0) fail('كمية الإعدام لازم تكون أكبر من صفر.', 'اكتب عدد صحيح موجب.');
-    return this.db.$transaction(tx => this.move(tx, itemId, 'WRITE_OFF', -qty, userId, reason));
+    return this.db.$transaction(async tx => {
+      const r = await this.move(tx, itemId, 'WRITE_OFF', -qty, userId, reason);
+      const it = await tx.item.findUnique({ where: { id: itemId }, select: { name: true } });
+      await audit(tx, { userId, action: 'stock_writeoff', detail: `إعدام ${qty} من «${it?.name ?? itemId}»: ${reason.trim()}` });
+      return r;
+    });
   }
   lowStock() {
     // alertOpen says whether an open reorder alert exists: a hand receipt does not close one, a purchase invoice does

@@ -112,7 +112,7 @@ void main() {
   });
 
   testWidgets('owner menu, font size and dark mode buttons', (t) async {
-    t.view.physicalSize = const Size(1280, 800); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    t.view.physicalSize = const Size(1280, 1100); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     final client = MockClient((req) async {
       if (req.url.path == '/auth/login') return js({'token': 't', 'role': 'OWNER', 'name': 'صاحب', 'mustChangePassword': false}, 201);
       if (req.url.path == '/license') return js({'mode': 'licensed', 'daysLeft': null, 'seats': 5, 'machineId': 'x'});
@@ -125,7 +125,7 @@ void main() {
     await t.enterText(find.byKey(const Key('pass')), 'x');
     await t.tap(find.byKey(const Key('loginBtn')));
     await t.pumpAndSettle();
-    for (final n in ['البيع', 'الأصناف', 'المخزون', 'الوردية', 'التقارير', 'المستخدمون', 'الإعدادات']) { expect(find.byKey(Key('nav-$n')), findsOneWidget); }
+    for (final n in ['البيع', 'الأصناف', 'المخزون', 'الوردية', 'التقارير', 'سجل العمليات', 'المستخدمون', 'الإعدادات']) { expect(find.byKey(Key('nav-$n')), findsOneWidget); }
     expect(find.byKey(const Key('nav-المرتجعات')), findsNothing);
     await t.tap(find.byKey(const Key('fontPlus')));
     await t.pump();
