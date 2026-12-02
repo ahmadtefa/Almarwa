@@ -124,7 +124,10 @@ class _ShiftScreenState extends State<ShiftScreen> {
         const SizedBox(height: 16),
         if (shift != null && sum != null) _summaryCard(sum!),
 
-        if (shift == null) FilledButton(key: const Key('openShift'), onPressed: _open, child: const Text('فتح وردية')) else FilledButton(onPressed: _close, child: const Text('قفل الوردية')),
+        // Opening your own shift is selling; a user who only closes other people's
+        // shifts (shifts_all) sees the screen without a button that would refuse him.
+        if (shift == null && widget.api.can('sell')) FilledButton(key: const Key('openShift'), onPressed: _open, child: const Text('فتح وردية'))
+        else if (shift != null) FilledButton(onPressed: _close, child: const Text('قفل الوردية')),
         if (result != null) Padding(padding: const EdgeInsets.all(16), child: Text(result!, key: const Key('shiftResult'))),
         for (final o in others)
           Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton(

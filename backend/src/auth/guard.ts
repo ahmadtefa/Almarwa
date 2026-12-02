@@ -9,6 +9,13 @@ import { Perm, PERM_LABEL, can, permsOf } from './permissions';
 export const OwnerOnly = () => SetMetadata('need', 'owner');
 /** Requires a permission from the role's ready-made set (see permissions.ts). */
 export const Need = (p: Perm) => SetMetadata('need', p);
+/**
+ * Accepts any ONE of these permissions. Used where a screen is reachable from
+ * more than one kind of user: the parties list is opened from the invoices
+ * screen (reports) and from the till (sell), and a user who can see the door
+ * must not be refused when he walks through it.
+ */
+export const NeedAny = (...perms: Perm[]) => SetMetadata('needAny', perms);
 export const AllowMustChange = () => SetMetadata('allowMustChange', true);
 export const Public = () => SetMetadata('public', true);
 
@@ -38,6 +45,11 @@ export class AuthGuard implements CanActivate {
       const ownerOnly = need === 'owner' || need === 'users' || need === 'settings' || need === 'backup' || need === 'license';
       fail(ownerOnly ? 'الإجراء ده لصاحب المحل فقط.' : `مالكش صلاحية «${PERM_LABEL[need] ?? need}».`,
         ownerOnly ? 'ادخل بحساب صاحب المحل.' : 'اطلب من صاحب المحل يفعّل لك الصلاحية من شاشة المستخدمين، أو ادخل بحساب عنده الصلاحية دي.', 403);
+    }
+    const needAny = this.ref.getAllAndOverride<Perm[] | undefined>('needAny', h);
+    if (needAny && needAny.length > 0 && !needAny.some((p) => can(u, p))) {
+      const labels = needAny.map((p) => `«${PERM_LABEL[p] ?? p}»`).join(' أو ');
+      fail(`مالكش صلاحية ${labels}.`, 'اطلب من صاحب المحل يفعّل لك واحدة من الصلاحيات دي من شاشة المستخدمين.', 403);
     }
     return true;
   }

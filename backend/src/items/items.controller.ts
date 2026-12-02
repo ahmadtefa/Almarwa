@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { Need } from '../auth/guard';
+import { Need, NeedAny } from '../auth/guard';
 import { fail } from '../common/errors';
 
 const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
@@ -102,7 +102,9 @@ export class ItemsController {
     return { ok: true };
   }
   /** Item card: every movement in the period with a running balance, plus sales/purchase totals. */
-  @Need('stock_manage') @Get(':id/card') async card(@Param('id', ParseIntPipe) id: number, @Query('from') from?: string, @Query('to') to?: string, @Req() r?: any) {
+  // The card is opened from the items screen (items_edit) as well as from stock
+  // (stock_manage): whoever can see the item can open its card.
+  @NeedAny('stock_manage', 'items_edit') @Get(':id/card') async card(@Param('id', ParseIntPipe) id: number, @Query('from') from?: string, @Query('to') to?: string, @Req() r?: any) {
     const it = await this.db.item.findUnique({ where: { id }, include: { category: { select: { name: true } } } });
     if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
     const ok = (v?: string) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v);

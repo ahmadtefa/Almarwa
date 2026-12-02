@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { Need } from '../auth/guard';
+import { Need, NeedAny } from '../auth/guard';
 import { fail } from '../common/errors';
 
 /** Optional customer / supplier accounts. A plain cash sale never needs one. */
@@ -8,8 +8,8 @@ import { fail } from '../common/errors';
 export class PartiesController {
   constructor(private db: PrismaService) {}
 
-  /** Everyone who sells can pick a customer; only names come back. */
-  @Need('sell') @Get() list(@Query('kind') kind?: string) {
+  /** Everyone who sells can pick a customer; the reports screens list both kinds. Only names come back. */
+  @NeedAny('sell', 'reports') @Get() list(@Query('kind') kind?: string) {
     return this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}) }, select: { id: true, name: true, phone: true, kind: true }, orderBy: { name: 'asc' } });
   }
 

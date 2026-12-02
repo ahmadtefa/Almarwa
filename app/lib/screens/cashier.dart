@@ -258,12 +258,28 @@ class _CashierScreenState extends State<CashierScreen> {
     _refocus();
   }
 
+  /// The shop's discount ceiling, and whether this user is above it. The server
+  /// is still the guard; this only tells him before he presses pay.
+  int get _capPct => int.tryParse('${shop['maxDiscountPct'] ?? ''}') ?? 10;
+  bool get _capFree => widget.api.can('discount_unlimited');
+  int get _lineDiscounts => cart.lines.fold<int>(0, (a, l) => a + l.lineDiscountPiasters);
+  /// The line and the invoice discount share one ceiling, measured on the total before any discount.
+  String? _overCap(int invoiceDiscount) {
+    if (_capFree) return null;
+    final gross = cart.subtotal + _lineDiscounts;
+    if (gross <= 0) return null;
+    if ((invoiceDiscount + _lineDiscounts) * 100 <= gross * _capPct) return null;
+    return 'الخصم أكبر من المسموح ($_capPct%). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».';
+  }
+
   Future<void> _discount() async {
     final s = await ask(context, 'خصم على الفاتورة', label: 'مبلغ الخصم');
     _refocus();
     if (s == null) return;
     final d = parseMoney(s);
     if (d == null || d > cart.subtotal) { if (mounted) toast(context, 'الخصم غير صحيح. اكتب مبلغ من صفر لحد ${fmtMoney(cart.subtotal)}.', error: true); return; }
+    final over = _overCap(d);
+    if (over != null) { if (mounted) toast(context, over, error: true); return; }
     setState(() => cart.discountPiasters = d);
   }
 
@@ -551,8 +567,16 @@ class _CashierScreenState extends State<CashierScreen> {
     final percent = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : (l.lineDiscountPiasters * 100 / gross).toStringAsFixed(2));
     var current = LineDiscount(piasters: l.lineDiscountPiasters, percent: l.lineDiscountPiasters * 100 / gross);
     var byPercent = false;
+    final capPct = _capPct;
+    final unlimited = _capFree;
     final ok = await showDialog<bool>(context: context, builder: (ctx) {
       return StatefulBuilder(builder: (ctx, setD) {
+        final overCap = !unlimited && (() {
+          final gross2 = cart.subtotal + _lineDiscounts;
+          if (gross2 <= 0) return false;
+          final withThisLine = cart.discountPiasters + _lineDiscounts - l.lineDiscountPiasters + current.piasters;
+          return withThisLine * 100 > gross2 * capPct;
+        })();
         void recompute({required bool fromPercent}) {
           byPercent = fromPercent;
           if (fromPercent) {
@@ -578,6 +602,12 @@ class _CashierScreenState extends State<CashierScreen> {
             const SizedBox(height: 8),
             Text('الخصم: ${fmtMoney(current.piasters)}  (${current.percent.toStringAsFixed(2)}%)', key: const Key('lineDiscResult'), style: const TextStyle(fontWeight: FontWeight.bold)),
             Text('إجمالي السطر بعد الخصم: ${fmtMoney(gross - current.piasters)}', key: const Key('lineDiscAfter')),
+            if (!unlimited) ...[
+              const SizedBox(height: 6),
+              Text('أقصى خصم مسموح في المحل: $capPct% — خصم السطر وخصم الفاتورة بيتحسبوا مع بعض.', key: const Key('lineDiscCap'), style: const TextStyle(fontSize: 12)),
+              if (overCap)
+                Text('الخصم أكبر من المسموح ($capPct%). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».', key: const Key('lineDiscOverCap'), style: const TextStyle(fontSize: 12, color: Colors.red)),
+            ],
           ]),
           actions: [
             if (l.lineDiscountPiasters > 0) TextButton(key: const Key('lineDiscClear'), onPressed: () { current = const LineDiscount(piasters: 0, percent: 0); Navigator.pop(ctx, true); }, child: const Text('امسح الخصم')),
