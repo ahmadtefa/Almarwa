@@ -292,11 +292,6 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   static const _headers = ['الاسم', 'الباركود', 'التصنيف', 'سعر البيع', 'التكلفة', 'الرصيد', 'حد الطلب', 'الوحدة', 'المكان'];
 
-  String _cell(Object? v) {
-    final t = '${v ?? ''}';
-    return t.contains(',') || t.contains('"') || t.contains('\n') ? '"${t.replaceAll('"', '""')}"' : t;
-  }
-
   Future<void> _saveCsv(String csv, String fileName) async {
     try {
       final bytes = utf8.encode(csv);
