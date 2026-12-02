@@ -172,22 +172,24 @@ export class ItemsController {
   @Need('items_edit') @Post() async create(@Body() b: any) {
     this.check(b);
     const scaleCode = await this.scaleCodeOf(b);
+    const supplierId = await this.supplierOf(b.supplierId);
     if (b.barcode && ((await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } })) || (await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     return this.db.item.create({ data: { activityId: act(),  name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf), scaleCode } });
+      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
+    const supplierId = b.supplierId === undefined ? undefined : await this.supplierOf(b.supplierId);
     const before = b.pricePiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { pricePiasters: true } });
     const priceMoved = before !== null && before !== undefined && before.pricePiasters !== b.pricePiasters;
     if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
     return this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode } });
+      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode, supplierId } });
   }
   /** سجل تغيير السعر لصنف واحد (الأحدث الأول). */
   @Need('items_edit') @Get(':id/price-log') priceLog(@Param('id', ParseIntPipe) id: number) {
@@ -233,6 +235,15 @@ export class ItemsController {
       }
     });
     return { preview: false, count: changed.length, unitsNotChanged: unitsNote, rows: view };
+  }
+
+  /** المورد المعتاد: فاضي = من غير مورد، وإلا لازم مورد موجود ومش موقوف. */
+  private async supplierOf(v: any): Promise<number | null> {
+    if (v === null || v === undefined || v === '') return null;
+    const id = Number(v);
+    const p = Number.isInteger(id) ? await this.db.party.findUnique({ where: { id } }) : null;
+    if (!p || p.kind !== 'SUPPLIER' || !p.active) fail('المورد ده مش موجود.', 'اختار مورد من القايمة أو أضفه من شاشة الحسابات.', 404);
+    return id;
   }
 
   private shelf(v: any) {

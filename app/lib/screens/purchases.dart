@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
 import 'ui.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 
 /// Purchase invoices: new invoice (many items, supplier account), search old ones, return, void.
 class PurchasesScreen extends StatefulWidget {
@@ -53,6 +55,30 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   String _purchaseSubtitle(dynamic p) {
     final st = _status('${p['status']}');
     return '${p['at'].toString().substring(0, 10)}${p['supplier'] != null ? "  -  ${p['supplier']['name']}" : ''}  -  ${p['itemNames']}${st.isEmpty ? '' : '  -  $st'}';
+  }
+
+  /// ملصق لكل وحدة اتسلمت في الفاتورة (الصنف الموزون ملصق واحد). الصنف اللي ملوش باركود بيتخطى ويتقال.
+  Future<void> _labels(Map<String, dynamic> p) async {
+    final byId = {for (final i in items) i['id'] as int: i};
+    final out = <LabelItem>[];
+    final skipped = <String>[];
+    for (final l in (p['lines'] as List)) {
+      final it = byId[l['itemId']];
+      final name = '${l['item']['name']}';
+      final code = '${it?['barcode'] ?? ''}';
+      if (it == null || code.isEmpty) { skipped.add(name); continue; }
+      final weight = l['item']['unitType'] == 'WEIGHT';
+      final copies = weight ? 1 : (l['qty'] as num).toInt().clamp(1, 500);
+      out.add(LabelItem(name, code, it['pricePiasters'] as int, copies));
+    }
+    if (out.isEmpty) { toast(context, 'مفيش صنف في الفاتورة ليه باركود. اطبع ملصقاتهم من شاشة الأصناف (بتديهم باركود).', error: true); return; }
+    try {
+      await printLabels(out);
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
+      return;
+    }
+    if (skipped.isNotEmpty && mounted) toast(context, 'اتخطّى ${skipped.length} صنف من غير باركود: ${skipped.join('، ')}. اطبع ملصقاتهم من شاشة الأصناف.');
   }
 
   /// بعد حفظ فاتورة الشراء: أصناف التكلفة الجديدة خلّت هامشها أقل من الحد. بيظهر للي يشوف التكلفة بس (السيرفر مابيبعتش المفتاح لغيره).
@@ -253,6 +279,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           trailing: Text(fmtMoney(l['amountPiasters']))),
       ])),
       actions: [
+        OutlinedButton(key: const Key('purchaseLabels'), onPressed: () => _labels(p), child: const Text('اطبع ملصقات الفاتورة')),
         if ('${p['status']}' == 'POSTED' || '${p['status']}' == 'PARTIALLY_RETURNED')
           OutlinedButton(key: const Key('purchaseReturn'), onPressed: () { Navigator.pop(ctx); _return(number, p); }, child: const Text('مرتجع')),
         if ('${p['status']}' == 'POSTED' && widget.api.can('void_inv'))

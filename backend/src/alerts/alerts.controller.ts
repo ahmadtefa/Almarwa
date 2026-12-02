@@ -11,11 +11,12 @@ export class AlertsController {
 
   private async withDetails(rows: any[]) {
     const out = [];
+    const sup = new Map((await this.db.party.findMany({ where: { id: { in: [...new Set(rows.map(a => a.item.supplierId).filter((x: any) => x != null))] as number[] } }, select: { id: true, name: true } })).map(p => [p.id, p.name]));
     for (const a of rows) {
       const last = await this.db.purchaseLine.findFirst({ where: { itemId: a.itemId, purchase: { supplierId: { not: null } } }, orderBy: { id: 'desc' }, select: { purchase: { select: { supplier: { select: { name: true } } } } } });
       const target = a.item.minStock * 2; // suggested: refill up to twice the reorder point
       out.push({ id: a.id, createdAt: a.createdAt, item: { id: a.item.id, name: a.item.name, unitType: a.item.unitType, barcode: a.item.barcode, shelf: a.item.shelf },
-        stock: a.item.stock, minStock: a.item.minStock, suggestedQty: Math.max(target - a.item.stock, 1), supplierName: last?.purchase.supplier?.name ?? null });
+        stock: a.item.stock, minStock: a.item.minStock, suggestedQty: Math.max(target - a.item.stock, 1), supplierId: a.item.supplierId ?? null, supplierName: (a.item.supplierId != null ? sup.get(a.item.supplierId) : null) ?? last?.purchase.supplier?.name ?? null });
     }
     return out;
   }

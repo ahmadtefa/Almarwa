@@ -220,3 +220,19 @@ List<List<String>> shiftRows(Map<String, dynamic> m, {int? countedPiasters, int?
 Future<Uint8List> buildShiftPdf({required String shop, Uint8List? logo, required String period, required Map<String, dynamic> summary, int? countedPiasters, int? differencePiasters, String paperKind = 'A4'}) =>
     buildTablePdf(shop: shop, logo: logo, title: 'ملخص الوردية', period: period,
       headers: const ['البند', 'المبلغ'], rows: shiftRows(summary, countedPiasters: countedPiasters, differencePiasters: differencePiasters), paperKind: paperKind);
+
+/// طلب بضاعة لمورد واحد: الصنف والكمية، من غير أي سعر أو تكلفة.
+Future<Uint8List> buildOrderListPdf({required String shop, required String supplier, required String date, required List<List<String>> rows}) async {
+  final doc = pw.Document(theme: await _theme());
+  doc.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a5,
+    textDirection: pw.TextDirection.rtl,
+    build: (_) => [
+      pw.Text('طلب بضاعة من: $supplier', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+      pw.Text('$shop  -  $date'),
+      pw.SizedBox(height: 8),
+      pw.TableHelper.fromTextArray(headers: ['الصنف', 'الكمية'], data: rows, cellAlignment: pw.Alignment.centerRight, headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+    ],
+  ));
+  return doc.save();
+}

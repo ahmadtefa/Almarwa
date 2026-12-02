@@ -111,6 +111,8 @@ export class PurchasesService {
         lines: { create: lines.map(({ item, ...rest }) => rest) } }, include: { lines: { include: { item: { select: { name: true, unitType: true } } } } } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.receiveWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `فاتورة شراء ${pad8(number)}`);
+      // أول مورد يتشرى منه صنف بيبقى «المورد المعتاد» له (لو لسه ملوش مورد)
+      if (supplierId) await tx.item.updateMany({ where: { id: { in: ids }, supplierId: null }, data: { supplierId } });
       await tx.stockAlert.updateMany({ where: { itemId: { in: ids }, resolvedAt: null }, data: { resolvedAt: new Date(), how: 'PURCHASE', purchaseId: purchase.id } });
       if (credit > 0)
         await tx.partyEntry.create({ data: { activityId: act(),  partyId: supplierId!, at: new Date(), kind: 'PURCHASE', amountPiasters: credit, note: `فاتورة شراء ${pad8(number)}`, userId } });

@@ -83,6 +83,10 @@ class _ItemsScreenState extends State<ItemsScreen> {
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
     var weight = it?['unitType'] == 'WEIGHT';
     int? cat = it?['categoryId'];
+    int? supplier = it?['supplierId'];
+    List<dynamic>? suppliers; // only for a user who may see suppliers; others leave the item's supplier untouched
+    if (widget.api.can('purchase')) { final sr = await guard(context, () => widget.api.get('/parties?kind=SUPPLIER')); if (sr is List) suppliers = sr; }
+    if (!mounted) return;
     var units = <Map<String, dynamic>>[for (final u in (it?['units'] as List? ?? [])) Map<String, dynamic>.from(u as Map)];
     var unitsChanged = false;
     Uint8List? newPic; // picked, already shrunk
@@ -118,6 +122,14 @@ class _ItemsScreenState extends State<ItemsScreen> {
             decoration: const InputDecoration(labelText: 'التصنيف'),
             items: [const DropdownMenuItem<int?>(value: null, child: Text('بدون تصنيف')), for (final c in cats) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
             onChanged: (v) => setD(() => cat = v),
+          ),
+          if (suppliers != null) DropdownButtonFormField<int?>(
+            key: const Key('supplierField'),
+            isExpanded: true,
+            initialValue: suppliers.any((x) => x['id'] == supplier) ? supplier : null,
+            decoration: const InputDecoration(labelText: 'المورد المعتاد', helperText: 'بيظهر في قايمة طلب البضاعة.'),
+            items: [const DropdownMenuItem<int?>(value: null, child: Text('من غير مورد')), for (final x in suppliers) DropdownMenuItem<int?>(value: x['id'] as int, child: Text('${x['name']}', overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => setD(() => supplier = v),
           ),
           CheckboxListTile(
             key: const Key('weightBox'),
@@ -158,7 +170,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
     if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
     final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
-      'categoryId': cat, 'shelf': shelf.text.trim(), if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
+      'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
       final id = (it?['id'] ?? (r as Map)['id']) as int;

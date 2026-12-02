@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
 import 'ui.dart';
+import 'package:flutter/services.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 
 /// Reorder alerts: items that reached their minimum and still need ordering from the supplier.
 /// An alert stays until a purchase invoice covers the item or someone dismisses it with a reason.
@@ -75,10 +78,46 @@ class _AlertsScreenState extends State<AlertsScreen> {
     ]));
   }
 
+  /// Items for one supplier as plain text, ready to paste into WhatsApp.
+  String orderText(String supplier, List<dynamic> rows) =>
+      'طلب بضاعة من $supplier:\n${[for (final a in rows) '- ${a['item']['name']}: ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['suggestedQty'])}${a['item']['unitType'] == 'WEIGHT' ? ' كجم' : ''}'].join('\n')}';
+
+  Future<void> _copyOrder(String supplier, List<dynamic> rows) async {
+    await Clipboard.setData(ClipboardData(text: orderText(supplier, rows)));
+    if (mounted) toast(context, 'اتنسخ الطلب. الصقه في واتساب أو أي رسالة.');
+  }
+
+  Future<void> _printOrder(String supplier, List<dynamic> rows) async {
+    try {
+      final shop = await widget.api.get('/settings');
+      final now = DateTime.now();
+      await printSheet('order-list', () => buildOrderListPdf(shop: '${(shop as Map)['shopName']}', supplier: supplier, date: '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}',
+        rows: [for (final a in rows) ['${a['item']['name']}', '${fmtQty(a['item']['unitType'] == 'WEIGHT', a['suggestedQty'])}${a['item']['unitType'] == 'WEIGHT' ? ' كجم' : ''}']]));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد من الطابعة وجرّب تاني.', error: true);
+    }
+  }
+
   Widget _openView() {
     if (open.isEmpty) return const Center(child: Text('مفيش أصناف محتاجة تتطلب دلوقتي.', key: Key('emptyAlerts')));
+    // grouped by the usual supplier: one list per supplier to copy or print
+    final groups = <String, List<dynamic>>{};
+    for (final a in open) { groups.putIfAbsent('${a['supplierName'] ?? 'من غير مورد'}', () => []).add(a); }
     return ListView(children: [
-      for (final a in open) Card(child: ListTile(
+      for (final g in groups.entries) ...[
+        Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
+          Expanded(child: Text('${g.key} (${g.value.length})', key: Key('group-${g.key}'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+          TextButton.icon(key: Key('copyOrder-${g.key}'), onPressed: () => _copyOrder(g.key, g.value), icon: const Icon(Icons.copy, size: 18), label: const Text('انسخ الطلب')),
+          TextButton.icon(key: Key('printOrder-${g.key}'), onPressed: () => _printOrder(g.key, g.value), icon: const Icon(Icons.print_outlined, size: 18), label: const Text('اطبع')),
+        ])),
+        for (final a in g.value) _alertCard(a),
+      ],
+    ]);
+  }
+
+  Widget _alertCard(dynamic a) {
+    return Column(children: [
+      Card(child: ListTile(
         key: Key('alert-${a['id']}'),
         leading: const Icon(Icons.notification_important, color: Colors.red),
         title: Text(a['item']['name']),

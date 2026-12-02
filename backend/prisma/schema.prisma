@@ -130,6 +130,7 @@ model Item {
   stock         Int         @default(0)
   active        Boolean     @default(true)
   shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
+  supplierId    Int? // المورد المعتاد: بيطلع في قايمة طلب البضاعة
   priceChangedAt DateTime? // آخر مرة اتغير فيها سعر البيع
   priceLogs     ItemPriceLog[]
   scaleCode     String? // كود الميزان: الأرقام اللي الميزان بيطبعها في ملصق الصنف الموزون
