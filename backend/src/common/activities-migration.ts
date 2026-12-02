@@ -63,6 +63,11 @@ const FK_SWAPS: Array<[table: string, oldName: string, newName: string]> = [
   ['StockMove', 'StockMove_itemId_fkey', 'StockMove_activityId_itemId_fkey'],
 ];
 
+const COMPOSITE_KEY_TABLES = [
+  'Category', 'Item', 'StockMove', 'Shift', 'Sale', 'LoyaltyEvent', 'LoyaltyReset', 'SaleLine', 'SaleReturn', 'SaleReturnLine',
+  'StockAlert', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry',
+];
+
 const ACTIVITY_DDL = `CREATE TABLE IF NOT EXISTS "Activity" (
   "id" SERIAL NOT NULL,
   "name" TEXT NOT NULL,
@@ -111,6 +116,17 @@ export async function prepareActivities(url: string): Promise<{ tables: number; 
       if (!(await tableExists(c, t))) continue;
       await c.query(`DROP INDEX IF EXISTS "${oldName}"`);
       await c.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${newName}" ON "${t}" (${columns})`);
+      uniques++;
+    }
+    // the composite (activityId, id) keys the new foreign keys point at: made here, with the names Prisma expects,
+    // so the schema push finds them and never asks for the data-loss flag
+    for (const t of COMPOSITE_KEY_TABLES) {
+      if (!(await tableExists(c, t))) continue;
+      await c.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${t}_activityId_id_key" ON "${t}" ("activityId", "id")`);
+      uniques++;
+    }
+    if (await tableExists(c, 'ItemImage')) {
+      await c.query('CREATE UNIQUE INDEX IF NOT EXISTS "ItemImage_activityId_itemId_key" ON "ItemImage" ("activityId", "itemId")');
       uniques++;
     }
     let fks = 0;

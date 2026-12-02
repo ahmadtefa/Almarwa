@@ -4,7 +4,6 @@ type Client = any;
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { prepareActivities, finishActivities } from '../src/common/activities-migration';
-import { applySchema } from '../src/schema-push';
 
 /**
  * The migration check: a shop with real data on the OLD schema is upgraded, and every id, invoice number,
@@ -58,7 +57,10 @@ describe('activities migration is meaning-preserving', () => {
   it('same ids, same invoice numbers, same balances, same movements, and the next invoice continues after the last', async () => {
     const env = { ...process.env, DATABASE_URL: url };
     await prepareActivities(url);
-    applySchema(env, process.cwd());
+    // the plain push, exactly as the Setup runs it: no data-loss flag, so Prisma must find every key already there
+    const push = spawnSync(process.execPath, [require.resolve('prisma/build/index.js'), 'db', 'push', '--skip-generate'],
+      { env, cwd: process.cwd(), encoding: 'utf8' });
+    if (push.status !== 0) throw new Error(`plain schema push refused: ${push.stdout}${push.stderr}`);
     await finishActivities(url);
     const after = await digest(c);
     expect(after).toEqual(before);
