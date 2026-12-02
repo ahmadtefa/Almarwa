@@ -566,7 +566,6 @@ class _CashierScreenState extends State<CashierScreen> {
     final amount = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : fmtMoney(l.lineDiscountPiasters).replaceAll(',', ''));
     final percent = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : (l.lineDiscountPiasters * 100 / gross).toStringAsFixed(2));
     var current = LineDiscount(piasters: l.lineDiscountPiasters, percent: l.lineDiscountPiasters * 100 / gross);
-    var byPercent = false;
     final capPct = _capPct;
     final unlimited = _capFree;
     final ok = await showDialog<bool>(context: context, builder: (ctx) {
@@ -578,7 +577,6 @@ class _CashierScreenState extends State<CashierScreen> {
           return withThisLine * 100 > gross2 * capPct;
         })();
         void recompute({required bool fromPercent}) {
-          byPercent = fromPercent;
           if (fromPercent) {
             final p = double.tryParse(percent.text.trim().replaceAll('٫', '.').replaceAll(',', '.'));
             current = lineDiscountOf(lineGross: gross, percent: p ?? 0);
