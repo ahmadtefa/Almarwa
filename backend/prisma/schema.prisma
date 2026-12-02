@@ -66,6 +66,7 @@ model Activity {
   saleReturns SaleReturn[]
   saleReturnLines SaleReturnLine[]
   stockAlerts StockAlert[]
+  stockBatches StockBatch[]
   purchases Purchase[]
   purchaseLines PurchaseLine[]
   purchaseReturns PurchaseReturn[]
@@ -91,6 +92,7 @@ model User {
   mustChangePassword Boolean   @default(true)
   badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
   badgeSetAt         DateTime?
+  pinHash            String? // quick-switch PIN for cashiers with no card; hashed, never stored plain
   photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
   sales              Sale[]
   shifts             Shift[]
@@ -128,8 +130,10 @@ model Item {
   pricePiasters Int
   wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
   minStock      Int         @default(0)
+  hasExpiry     Boolean     @default(false) // «له تاريخ صلاحية»: الاستلام لازم له تاريخ، والبيع FEFO
   stock         Int         @default(0)
   active        Boolean     @default(true)
+  batches       StockBatch[]
   shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
   supplierId    Int? // المورد المعتاد: بيطلع في قايمة طلب البضاعة
   priceChangedAt DateTime? // آخر مرة اتغير فيها سعر البيع
@@ -227,6 +231,18 @@ model DrawerMove {
   @@unique([activityId, id])
 }
 
+model StockBatch {
+  id         Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  itemId     Int
+  item       Item     @relation(fields: [itemId], references: [id])
+  expiry     DateTime @db.Date
+  qty        Int // المتبقي من التشغيلة دي
+  createdAt  DateTime @default(now())
+  @@index([activityId, itemId, expiry])
+}
+
 model Sale {
   id                 Int          @id @default(autoincrement())
   activityId Int
@@ -243,6 +259,8 @@ model Sale {
   cashPiasters       Int          @default(0)
   cardPiasters       Int          @default(0)
   changePiasters     Int          @default(0)
+  vatPct             Int          @default(0) // ض.ق.م وقت الفاتورة (0 = مش مسجّل)
+  vatPiasters        Int          @default(0) // جزء الضريبة جوه الإجمالي الشامل
   status             SaleStatus   @default(POSTED)
   returnOfId         Int?
   clientKey          String?       // idempotency: a retried POST with the same key returns this sale
@@ -521,6 +539,7 @@ model Party {
   phone   String?
   kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
   active  Boolean      @default(true)
+  discountPct Int      @default(0) // a standing discount for this customer, applied when his phone is typed at the till
   sales     Sale[]
   entries   PartyEntry[]
   purchases Purchase[]

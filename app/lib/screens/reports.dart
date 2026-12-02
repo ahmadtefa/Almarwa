@@ -33,6 +33,7 @@ String csvOf(ReportTable t) {
 
 String _m(dynamic v) => fmtMoney((v as num).toInt());
 String _q(dynamic w, dynamic v) => fmtQty(w == true, (v as num).toInt());
+String _expDay(dynamic v) { final d = DateTime.tryParse('$v'); return d == null ? '$v' : dayText(d.toLocal()); }
 String _dt(dynamic v) { final d = DateTime.tryParse('$v')?.toLocal(); return d == null ? '-' : '${dayText(d)} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}'; }
 
 /// Turns a server report (by tab) into a table. Separate from the widget so it is unit-tested.
@@ -75,6 +76,21 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
           _m((r['netPiasters'] as num).toInt() - (r['profitPiasters'] as num).toInt()), _m(r['profitPiasters']), _m(r['expensesPiasters'] ?? 0), _m(r['profitAfterExpensesPiasters'])],
       ], totals: ['الإجمالي', '${t['invoices']}', _m(t['grossPiasters']), _m(t['returnsPiasters']), _m(t['netPiasters']), _m(t['cogsPiasters']), _m(t['grossProfitPiasters']), _m(t['expensesPiasters']), _m(t['netProfitPiasters'])],
         notes: ['${d['basis'] ?? ''}', if (cats.isNotEmpty) 'المصروفات بالبند: ${[for (final c in cats) '${c['category']}: ${_m(c['totalPiasters'])}'].join('  |  ')}' else 'مفيش مصروفات في الشهر ده.']);
+    case 'expiry':
+      String left(dynamic d) {
+        final n = (d as num).toInt();
+        if (n < 0) return 'انتهى منذ ${-n} يوم';
+        if (n == 0) return 'بينتهي النهارده';
+        return 'باقي $n يوم';
+      }
+      final expired = rows.where((r) => (r['daysLeft'] as num) < 0).length;
+      final w7 = rows.where((r) => (r['daysLeft'] as num) >= 0 && (r['daysLeft'] as num) <= 7).length;
+      final w15 = rows.where((r) => (r['daysLeft'] as num) > 7 && (r['daysLeft'] as num) <= 15).length;
+      final w30 = rows.where((r) => (r['daysLeft'] as num) > 15).length;
+      return ReportTable('قربت تنتهي (الصلاحية)', ['الصنف', 'الكمية', 'تاريخ الانتهاء', 'الحالة'], [
+        // the server sends a Cairo-midnight instant; render it as the local calendar day, not the UTC one
+        for (final r in rows) [r['name'], _q(r['unitType'] == 'WEIGHT', r['qty']), _expDay(r['expiry']), left(r['daysLeft'])],
+      ], notes: ['منتهي: $expired  |  باقي 7 أيام أو أقل: $w7  |  8-15 يوم: $w15  |  16-30 يوم: $w30', 'البيع بيطلع الأقرب انتهاء الأول تلقائيًا (FEFO).']);
     case 'stock':
       return ReportTable('المخزون والنواقص', ['الصنف', 'الرصيد', 'الحد الأدنى'], [
         for (final r in ((d['low'] ?? []) as List).cast<Map<String, dynamic>>()) ['${r['name']}', _q(r['unitType'] == 'WEIGHT', r['stock']), _q(r['unitType'] == 'WEIGHT', r['minStock'])],
@@ -83,7 +99,7 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
   return ReportTable('', [], []);
 }
 
-const _tabs = [('day', 'حسب اليوم'), ('pnl', 'الشهر'), ('item', 'حسب الصنف'), ('dead', 'الراكد'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('returns', 'المرتجعات'), ('balances', 'الأرصدة'), ('stock', 'المخزون والنواقص')];
+const _tabs = [('day', 'حسب اليوم'), ('pnl', 'الشهر'), ('item', 'حسب الصنف'), ('dead', 'الراكد'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('returns', 'المرتجعات'), ('balances', 'الأرصدة'), ('stock', 'المخزون والنواقص'), ('expiry', 'الصلاحية')];
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, required this.api});
@@ -114,14 +130,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _load() async {
     setState(() => busy = true);
-    final path = tab == 'stock' ? '/reports/stock'
+    final path = tab == 'expiry' ? '/stock/expiring?days=30'
+      : tab == 'stock' ? '/reports/stock'
       : tab == 'pnl' ? '/reports/pnl?month=$month'
       : tab == 'balances' ? '/parties/balances'
       : tab == 'dead' ? '/reports/dead-stock?from=${dayText(from)}&to=${dayText(to)}'
       : '/reports/${tab == 'day' ? 'by-day' : tab == 'item' ? 'by-item' : tab == 'cashier' ? 'by-cashier' : tab}?from=${dayText(from)}&to=${dayText(to)}'
         '${tab == 'item' && priceFilter != 'ALL' ? '&priceList=$priceFilter' : ''}';
     final r = await guard(context, () => widget.api.get(path));
-    if (mounted) setState(() { data = r as Map<String, dynamic>?; busy = false; });
+    if (mounted) setState(() { data = r is List ? {'rows': r} : r as Map<String, dynamic>?; busy = false; });
   }
 
   void _preset(DateTime a, DateTime b) { setState(() { from = a; to = b; }); _load(); }
@@ -140,7 +157,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     _load();
   }
 
-  String get period => tab == 'stock' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
+  String get period => tab == 'stock' || tab == 'expiry' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
 
   Future<void> _csv(ReportTable t) async {
     try {
@@ -172,11 +189,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
           IconButton(key: const Key('monthPrev'), icon: const Icon(Icons.chevron_right), onPressed: () => _shiftMonth(-1)),
           Text(month, key: const Key('monthLabel'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           IconButton(key: const Key('monthNext'), icon: const Icon(Icons.chevron_left), onPressed: () => _shiftMonth(1)),
-        ] else if (tab != 'stock' && tab != 'balances') ...[
+        ] else if (tab != 'stock' && tab != 'balances' && tab != 'expiry') ...[
           OutlinedButton.icon(key: const Key('fromBtn'), onPressed: () => _pick(true), icon: const Icon(Icons.event), label: Text('من ${dayText(from)}')),
           OutlinedButton.icon(key: const Key('toBtn'), onPressed: () => _pick(false), icon: const Icon(Icons.event), label: Text('إلى ${dayText(to)}')),
         ],
-        if (tab != 'pnl' && tab != 'stock' && tab != 'balances') ...[
+        if (tab != 'pnl' && tab != 'stock' && tab != 'balances' && tab != 'expiry') ...[
           ActionChip(key: const Key('pToday'), label: const Text('النهارده'), onPressed: () => _preset(today, today)),
           ActionChip(label: const Text('إمبارح'), onPressed: () => _preset(today.subtract(const Duration(days: 1)), today.subtract(const Duration(days: 1)))),
           ActionChip(label: const Text('آخر 7 أيام'), onPressed: () => _preset(today.subtract(const Duration(days: 6)), today)),

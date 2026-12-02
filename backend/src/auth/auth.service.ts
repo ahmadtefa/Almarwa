@@ -74,11 +74,16 @@ export class AuthService implements OnModuleInit {
   }
 
   listUsers() {
-    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, job: true, perms: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true } })
-      .then(r => r.map(({ badgeHash, perms, ...u }) => ({ ...u, hasBadge: !!badgeHash, perms: permsOf({ role: u.role, job: u.job, perms }) })));
+    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, job: true, perms: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true, pinHash: true } })
+      .then(r => r.map(({ badgeHash, pinHash, perms, ...u }) => ({ ...u, hasBadge: !!badgeHash, hasPin: !!pinHash, perms: permsOf({ role: u.role, job: u.job, perms }) })));
   }
 
-  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string }) {
+  /** The login screen's quick-switch tiles: only users the owner gave a PIN. Nothing sensitive in here. */
+  switchUsers() {
+    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, role: true } });
+  }
+
+  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string }) {
     const u = await this.db.user.findUnique({ where: { id } });
     if (!u) fail('المستخدم مش موجود.', 'اختار مستخدم من القائمة.', 404);
     const data: any = {};
@@ -106,6 +111,12 @@ export class AuthService implements OnModuleInit {
       if (b.password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
       data.passwordHash = await bcrypt.hash(b.password, 10); data.mustChangePassword = true;
     }
+    if (b.pin !== undefined) {
+      const pin = String(b.pin).trim();
+      if (pin === '') data.pinHash = null;
+      else if (!/^\d{4,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 4 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية علشان تشيله.');
+      else data.pinHash = await bcrypt.hash(pin, 10);
+    }
     await this.db.user.update({ where: { id }, data });
     await audit(this.db, { userId: actorId, action: 'user_update', detail: `تعديل المستخدم «${u!.fullName}» (${u!.username})` });
     return (await this.listUsers()).find(x => x.id === id);
@@ -114,6 +125,25 @@ export class AuthService implements OnModuleInit {
   // ---- cashier login card (barcode) ----
   private hashCode(code: string) { return createHash('sha256').update(`almarwa-card:${code}`).digest('hex'); }
   private cardFails = new Map<string, { n: number; until: number }>();
+  private pinFails = new Map<string, { n: number; until: number }>();
+
+  /** Quick-switch login: a user tile plus his PIN. Throttled like the card, and failures land in «سجل العمليات». */
+  async switchLogin(userId: number, pin: string, ip = 'local') {
+    const f = this.pinFails.get(ip);
+    if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
+    const u = Number.isInteger(userId) ? await this.db.user.findUnique({ where: { id: userId } }) : null;
+    const okPin = u?.pinHash ? await bcrypt.compare(String(pin ?? ''), u.pinHash) : false;
+    if (!u || !u.active || !okPin) {
+      const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
+      const n = prev + 1;
+      this.pinFails.set(ip, n >= 5 ? { n: 0, until: Date.now() + 60_000 } : { n, until: 0 });
+      await audit(this.db, { action: 'login_fail', userName: u?.fullName ?? '—', detail: 'محاولة دخول سريع بـ PIN غلط' });
+      fail(u && !u.active ? 'الحساب موقوف.' : 'الـ PIN غلط.', 'جرّب تاني، أو ادخل باسم المستخدم وكلمة المرور، أو كلّم صاحب المحل يغيّر لك الـ PIN.', 401);
+    }
+    this.pinFails.delete(ip);
+    // pin: true tells the guard this session came from the owner's PIN, so the forced password change does not apply
+    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role, pin: true }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
+  }
 
   /** Owner assigns a card: a code typed or scanned from a card he printed, or one generated here (shown once). */
   async setBadge(id: number, code?: string) {

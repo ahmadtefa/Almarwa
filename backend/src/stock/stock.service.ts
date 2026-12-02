@@ -23,6 +23,7 @@ export class StockService {
       await tx.item.update({ where: { id: itemId }, data: { stock: { increment: qty } } });
     }
     await tx.stockMove.create({ data: { activityId: act(),  itemId, type, qty, note, refSaleId, userId } });
+    if (qty < 0 && (type === 'SALE' || type === 'WRITE_OFF')) await this.consumeBatches(tx, itemId, -qty);
     if (qty < 0) {
       // reorder alert: opens once when the item reaches its minimum and stays until a purchase covers it or someone dismisses it
       const it = await tx.item.findUnique({ where: { id: itemId }, select: { stock: true, minStock: true, active: true } });
@@ -33,10 +34,45 @@ export class StockService {
     }
   }
 
+  /** FEFO: the batch expiring first is sold first. Stock older than batch tracking has no batch and is skipped. */
+  private async consumeBatches(tx: Prisma.TransactionClient, itemId: number, qty: number) {
+    let left = qty;
+    const batches = await tx.stockBatch.findMany({ where: { activityId: act(), itemId, qty: { gt: 0 } }, orderBy: { expiry: 'asc' } });
+    for (const b of batches) {
+      if (left <= 0) break;
+      const take = Math.min(b.qty, left);
+      await tx.stockBatch.update({ where: { id: b.id }, data: { qty: b.qty - take } });
+      left -= take;
+    }
+  }
+
+  /** Batches of expiry-tracked items expiring within [days] (plus any already expired). The «قربت تنتهي» report. */
+  async expiring(days: number) {
+    if (!Number.isInteger(days) || days < 1 || days > 365) fail('عدد الأيام غير صحيح.', 'اكتب رقم صحيح من 1 إلى 365.');
+    const now = new Date();
+    const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const until = new Date(todayUtc + days * 86_400_000);
+    const rows = await this.db.stockBatch.findMany({ where: { qty: { gt: 0 }, expiry: { lte: until } }, include: { item: { select: { id: true, name: true, unitType: true } } }, orderBy: { expiry: 'asc' }, take: 500 });
+    return rows.map(b => ({ itemId: b.item.id, name: b.item.name, unitType: b.item.unitType, expiry: b.expiry, qty: b.qty,
+      daysLeft: Math.round((new Date(b.expiry).getTime() - todayUtc) / 86_400_000) }));
+  }
+
   /** Manual receive of one item. A given cost mixes with the shelf as a weighted average, never an overwrite. */
-  receive(itemId: number, qty: number, userId: number, costPiasters?: number) {
+  receive(itemId: number, qty: number, userId: number, costPiasters?: number, expiry?: string) {
     if (qty <= 0) fail('كمية الاستلام لازم تكون أكبر من صفر.', 'اكتب عدد صحيح موجب.');
     return this.db.$transaction(async tx => {
+      const it0 = await tx.item.findUnique({ where: { id: itemId }, select: { hasExpiry: true, name: true } });
+      if (!it0) fail('الصنف مش موجود.', 'اختار صنف من القائمة.', 404);
+      let expiryDate: Date | null = null;
+      if (it0.hasExpiry) {
+        // a calendar day, stored as its UTC midnight: a local-midnight Date lands on the day before in the date column
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((expiry ?? '').trim());
+        if (!m) fail(`«${it0.name}» له تاريخ صلاحية.`, 'اكتب تاريخ صلاحية التشغيلة المستلمة (سنة-شهر-يوم، مثل 2027-01-15).');
+        const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+        const now = new Date();
+        if (d.getTime() < Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) fail('تاريخ الصلاحية عدّى.', 'راجع التاريخ المكتوب على العبوة، ومتستلمش بضاعة منتهية.');
+        expiryDate = d;
+      }
       if (costPiasters !== undefined) {
         if (!Number.isInteger(costPiasters) || costPiasters < 0) fail('التكلفة غير صحيحة.', 'اكتب التكلفة بالأرقام (صفر أو أكبر).');
         const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${itemId} AND "activityId" = ${act()} FOR UPDATE`;
@@ -48,6 +84,7 @@ export class StockService {
       } else {
         await this.move(tx, itemId, 'RECEIVE', qty, userId);
       }
+      if (expiryDate) await tx.stockBatch.create({ data: { activityId: act(), itemId, expiry: expiryDate, qty } });
     });
   }
 

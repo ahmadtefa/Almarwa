@@ -89,11 +89,11 @@ export class SalesService {
         if (!loyaltyPhone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
       }
       // a number that matches a customer ties the sale to him, so his balance and his total land in the right place
-      let partyForSale: number | null = null;
+      let partyForSale: number | null = null, cardPct = 0;
       if (input.partyId) partyForSale = input.partyId;
       else if (loyaltyPhone) {
-        const byPhone = await tx.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone: loyaltyPhone }, select: { id: true } });
-        if (byPhone) partyForSale = byPhone.id;
+        const byPhone = await tx.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone: loyaltyPhone }, select: { id: true, discountPct: true } });
+        if (byPhone) { partyForSale = byPhone.id; cardPct = byPhone.discountPct; }
       }
       let subtotal = 0, grossAll = 0, lineDiscAll = 0;
       const overriddenLines: string[] = [];
@@ -125,10 +125,18 @@ export class SalesService {
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
       const maxPct = Number((await tx.setting.findUnique({ where: { key: 'maxDiscountPct' } }))?.value ?? 100);
+      // the customer's standing discount was set by the owner on his card: it is pre-approved, so it is
+      // outside the cashier's cap and outside the «خصم فوق الحد» log. Anything beyond it follows the usual rules.
+      const cardDisc = cardPct > 0 ? Math.round((subtotal * cardPct) / 100) : 0;
+      const isCardDisc = cardDisc > 0 && discount === cardDisc && lineDiscAll === 0;
+      const cappedDisc = isCardDisc ? 0 : discount + lineDiscAll;
       // cap covers line discounts AND invoice discount together, measured on the undiscounted total
-      if (!can(user!, 'discount_unlimited') && (discount + lineDiscAll) * 100 > grossAll * maxPct)
+      if (!can(user!, 'discount_unlimited') && cappedDisc * 100 > grossAll * maxPct)
         fail(`الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
       const total = subtotal - discount;
+      // VAT snapshot at sale time: prices are tax-inclusive, so the receipt shows the split from the stored rate
+      const vatPct = Number((await tx.setting.findUnique({ where: { key: 'vatPct' } }))?.value ?? 0);
+      const vatPiasters = vatPct > 0 ? Math.round((total * vatPct) / (100 + vatPct)) : 0;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
       if (cash < 0 || card < 0 || card > total) fail('مبلغ الدفع غير صحيح.', 'مبلغ الكارت لا يزيد عن الإجمالي والنقدي صفر أو أكبر.');
       let credit = 0;
@@ -148,15 +156,14 @@ export class SalesService {
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = ${counter} RETURNING value`;
       const sale = await tx.sale.create({ data: {
         activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
-        totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change,
+        totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);
       if (overriddenLines.length) await audit(tx, { userId, action: 'price_override', ref: String(sale.number), detail: overriddenLines.join('، ') });
-      const discAll = discount + lineDiscAll;
-      if (discAll > 0 && discAll * 100 > grossAll * maxPct)
-        await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${discAll / 100} على إجمالي ${grossAll / 100} (أكبر من ${maxPct}%)`, amountPiasters: discAll });
+      if (cappedDisc > 0 && cappedDisc * 100 > grossAll * maxPct)
+        await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${cappedDisc / 100} على إجمالي ${grossAll / 100} (أكبر من ${maxPct}%)`, amountPiasters: cappedDisc });
       return sale;
     });
   }

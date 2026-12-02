@@ -5,7 +5,7 @@ import { NoActivityError, activityIdOrNull } from './common/activity-context';
 /** Models that hold shop data: every query on them must name an activity. */
 const SCOPED = new Set([
   'category', 'item', 'itemImage', 'stockMove', 'shift', 'sale', 'loyaltyEvent', 'loyaltyReset', 'drawerMove', 'itemPriceLog',
-  'saleLine', 'saleReturn', 'saleReturnLine', 'stockAlert', 'purchase', 'purchaseLine',
+  'saleLine', 'saleReturn', 'saleReturnLine', 'stockAlert', 'stockBatch', 'purchase', 'purchaseLine',
   'purchaseReturn', 'purchaseReturnLine', 'expenseCategory', 'expense', 'itemUnit', 'party', 'partyEntry', 'auditLog',
 ]);
 

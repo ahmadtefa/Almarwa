@@ -113,7 +113,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool seesDrawer = true;
-  final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController();
+  final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController(), vat = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
   Map<String, dynamic>? backupInfo;
@@ -149,7 +149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; logoBytes = decodeLogo(logo); pp = ppl;
     setState(() {
-      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; }
+      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
@@ -279,9 +279,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       LabeledField('التليفون (يظهر على الإيصال)', TextField(controller: phone, decoration: const InputDecoration())),
       LabeledField('سطر آخر الإيصال', TextField(controller: footer, decoration: const InputDecoration())),
       LabeledField('أقصى خصم للكاشير %', TextField(controller: disc, decoration: const InputDecoration())),
+      LabeledField('ضريبة القيمة المضافة % (الأسعار شاملة الضريبة، 0 = مش مسجّل)', TextField(key: const Key('vatPct'), controller: vat, keyboardType: TextInputType.number, decoration: const InputDecoration())),
       const SizedBox(height: 8),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton(key: const Key('saveSettings'), onPressed: () async {
-        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text}));
+        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text, 'vatPct': vat.text}));
         if (r != null && mounted) toast(context, 'اتحفظت الإعدادات.');
       }, child: const Text('حفظ'))),
       const Divider(height: 32),

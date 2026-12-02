@@ -8,8 +8,8 @@ import { fail } from '../common/errors';
 import { activityId as act, runInActivity } from '../common/activity-context';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', AuditLog: 'auditLog' };
+const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', StockBatch: 'stockBatch', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', AuditLog: 'auditLog' };
 const SHARED = ['User', 'Setting'];
 const COUNTERS = ['sale', 'return', 'purchase', 'purchase_return'];
 const counterNames = (a: number) => COUNTERS.map(n => `${n}:${a}`);
@@ -110,7 +110,7 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
     try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
-    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'].includes(t)))
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))

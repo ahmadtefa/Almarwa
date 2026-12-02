@@ -130,6 +130,8 @@ class _StockScreenState extends State<StockScreen> {
     final isW = it['unitType'] == 'WEIGHT';
     final qty = TextEditingController();
     final cost = TextEditingController();
+    final expiry = TextEditingController();
+    final needsExpiry = it['hasExpiry'] == true;
     final withCost = widget.api.can('cost');
     final alertOpen = alertIds.contains(it['id']);
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
@@ -141,6 +143,11 @@ class _StockScreenState extends State<StockScreen> {
           const SizedBox(height: 8),
           TextField(key: const Key('receiveCost'), controller: cost, keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'تكلفة الوحدة (اختياري)', hintText: 'اتركها فاضية وتحتفظ بالتكلفة الحالية')),
+        ],
+        if (needsExpiry) ...[
+          const SizedBox(height: 8),
+          TextField(key: const Key('receiveExpiry'), controller: expiry, keyboardType: TextInputType.datetime,
+            decoration: const InputDecoration(labelText: 'تاريخ صلاحية التشغيلة (سنة-شهر-يوم)', hintText: '2027-01-15', helperText: 'الصنف ده متعلّم «له تاريخ صلاحية»: التاريخ مطلوب.')),
         ],
         if (alertOpen) ...[
           const SizedBox(height: 12),
@@ -169,7 +176,11 @@ class _StockScreenState extends State<StockScreen> {
       if (mounted) toast(context, 'التكلفة غير صحيحة. اكتب التكلفة بالأرقام مثل 7 أو 7.50، أو سيبها فاضية.', error: true);
       return;
     }
-    final body = <String, dynamic>{'itemId': it['id'], 'qty': g, if (c != null) 'costPiasters': c};
+    if (needsExpiry && expiry.text.trim().isEmpty) {
+      if (mounted) toast(context, '«${it['name']}» له تاريخ صلاحية. اكتب تاريخ صلاحية التشغيلة المستلمة.', error: true);
+      return;
+    }
+    final body = <String, dynamic>{'itemId': it['id'], 'qty': g, if (c != null) 'costPiasters': c, if (needsExpiry) 'expiryDate': expiry.text.trim()};
     final r = await guard(context, () => widget.api.post('/stock/receive', body));
     if (r != null) _load();
   }

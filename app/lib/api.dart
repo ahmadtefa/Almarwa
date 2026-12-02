@@ -105,6 +105,7 @@ class Api {
   Future<dynamic> get(String p) => _send('GET', p);
   Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
   Future<dynamic> put(String p, Object b) => _send('PUT', p, b);
+  Future<dynamic> patch(String p, Object b) => _send('PATCH', p, b);
   Future<dynamic> delete(String p) => _send('DELETE', p);
 
   Future<void> login(String u, String p) async {
@@ -114,6 +115,22 @@ class Api {
     perms = _permsFrom(d);
     name = d['name'];
     mustChangePassword = d['mustChangePassword'] == true;
+  }
+
+  /// Quick-switch tiles on the login screen: users the owner gave a PIN (off by default: nobody has one until then).
+  Future<List<dynamic>> switchUsers() async {
+    final r = await get('/auth/switch-users');
+    return r is List ? r : const [];
+  }
+
+  /// PIN quick-switch: the same session shape as a card login.
+  Future<void> switchLogin(int userId, String pin) async {
+    final d = await post('/auth/switch', {'userId': userId, 'pin': pin});
+    token = d['token'];
+    role = d['role'];
+    perms = _permsFrom(d);
+    name = d['name'];
+    mustChangePassword = false;
   }
 
   /// Cashier card: the scanned code is the whole login.

@@ -82,6 +82,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
         ws = TextEditingController(text: it == null || (it['wholesalePricePiasters'] ?? 0) == 0 ? '' : fmtMoney(it['wholesalePricePiasters']).replaceAll(',', '')),
         min = TextEditingController(text: '${it?['minStock'] ?? 0}');
     var weight = it?['unitType'] == 'WEIGHT';
+    var expiry = it?['hasExpiry'] == true;
     int? cat = it?['categoryId'];
     int? supplier = it?['supplierId'];
     List<dynamic>? suppliers; // only for a user who may see suppliers; others leave the item's supplier untouched
@@ -132,6 +133,13 @@ class _ItemsScreenState extends State<ItemsScreen> {
             onChanged: (v) => setD(() => supplier = v),
           ),
           CheckboxListTile(
+            key: const Key('expiryBox'),
+            value: expiry,
+            onChanged: (v) => setD(() => expiry = v ?? false),
+            title: const Text('له تاريخ صلاحية'),
+            subtitle: const Text('الاستلام هيطلب التاريخ، والبيع يطلع الأقرب انتهاء الأول.'),
+          ),
+          CheckboxListTile(
             key: const Key('weightBox'),
             value: weight,
             onChanged: it == null ? (v) => setD(() => weight = v ?? false) : null,
@@ -170,7 +178,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
     if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
     final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
-      'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
+      'hasExpiry': expiry, 'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
       final id = (it?['id'] ?? (r as Map)['id']) as int;

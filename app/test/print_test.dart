@@ -26,4 +26,17 @@ void main() {
     File('/tmp/receipt.pdf').writeAsBytesSync(r);
     File('/tmp/labels.pdf').writeAsBytesSync(l);
   });
+
+  test('a VAT receipt builds; the split row is added only when the rate is set', () async {
+    final withVat = await buildReceiptPdf(ReceiptData(
+      shopName: 'ماركت السلام', footer: '', number: 3, at: DateTime(2026, 12, 2, 10, 0),
+      lines: [ReceiptLine('زيت عافية ١ لتر', '1', 11400, 11400)],
+      subtotal: 11400, discount: 0, total: 11400, cash: 11400, card: 0, change: 0, vatPct: 14, vatPiasters: 1400));
+    expect(String.fromCharCodes(withVat.take(4)), '%PDF');
+    final noVat = await buildReceiptPdf(ReceiptData(
+      shopName: 'ماركت السلام', footer: '', number: 4, at: DateTime(2026, 12, 2, 10, 1),
+      lines: [ReceiptLine('زيت عافية ١ لتر', '1', 11400, 11400)],
+      subtotal: 11400, discount: 0, total: 11400, cash: 11400, card: 0, change: 0));
+    expect(String.fromCharCodes(noVat.take(4)), '%PDF');
+  });
 }

@@ -58,8 +58,8 @@ export class LoyaltyService {
     const { totalPiasters, sinceAt, hasReset } = await this.totalFor(phone);
     const reached = tiers.filter(t => totalPiasters >= t.minPiasters).sort((a, b) => b.minPiasters - a.minPiasters)[0] ?? null;
     const next = tiers.find(t => t.minPiasters > totalPiasters) ?? null;
-    const party = await this.db.party.findFirst({ where: { phone, kind: 'CUSTOMER', active: true }, select: { id: true, name: true } });
-    return { phone, name: party?.name ?? null, partyId: party?.id ?? null, totalPiasters, tier: reached, nextTier: next,
+    const party = await this.db.party.findFirst({ where: { phone, kind: 'CUSTOMER', active: true }, select: { id: true, name: true, discountPct: true } });
+    return { phone, name: party?.name ?? null, partyId: party?.id ?? null, discountPct: party?.discountPct ?? 0, totalPiasters, tier: reached, nextTier: next,
       toNextPiasters: next ? next.minPiasters - totalPiasters : null, sinceAt, hasReset, tiers };
   }
 
@@ -70,7 +70,7 @@ export class LoyaltyService {
     for (const r of rows) {
       const phone = r.loyaltyPhone as string;
       const { totalPiasters, hasReset, sinceAt } = await this.totalFor(phone);
-      const party = await this.db.party.findFirst({ where: { phone, kind: 'CUSTOMER', active: true }, select: { id: true, name: true } });
+      const party = await this.db.party.findFirst({ where: { phone, kind: 'CUSTOMER', active: true }, select: { id: true, name: true, discountPct: true } });
       out.push({ phone, name: party?.name ?? null, partyId: party?.id ?? null, totalPiasters, salesCount: r._count._all, lastSaleAt: r._max.at, hasReset, sinceAt });
     }
     return out.sort((a, b) => b.totalPiasters - a.totalPiasters);

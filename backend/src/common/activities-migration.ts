@@ -17,7 +17,7 @@ export const FIRST_ACTIVITY = 'النشاط الأساسي';
 /** Tables that hold shop data. User and Setting stay shared: one login and one licence for the PC. */
 export const SCOPED_TABLES = [
   'Category', 'Item', 'ItemImage', 'StockMove', 'Shift', 'Sale', 'LoyaltyEvent', 'LoyaltyReset', 'DrawerMove', 'ItemPriceLog',
-  'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockAlert', 'Purchase', 'PurchaseLine',
+  'SaleLine', 'SaleReturn', 'SaleReturnLine', 'StockAlert', 'StockBatch', 'Purchase', 'PurchaseLine',
   'PurchaseReturn', 'PurchaseReturnLine', 'ExpenseCategory', 'Expense', 'ItemUnit', 'Party', 'PartyEntry', 'AuditLog',
 ];
 

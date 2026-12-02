@@ -78,6 +78,36 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   bool searching = false, _lanTried = false;
+  List<dynamic> switchTiles = const [];
+
+  /// The quick-switch tiles appear only when at least one user has a PIN (the feature is off by default).
+  Future<void> _loadSwitchTiles() async {
+    try {
+      final r = await widget.api.switchUsers();
+      if (mounted) setState(() => switchTiles = r);
+    } catch (_) { /* a server without this version just shows no tiles */ }
+  }
+
+  Future<void> _switchTap(Map<String, dynamic> user) async {
+    final pin = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: Text('${user['fullName']}'),
+      content: TextField(key: const Key('pinField'), controller: pin, autofocus: true, keyboardType: TextInputType.number, obscureText: true,
+        decoration: const InputDecoration(labelText: 'الـ PIN'), onSubmitted: (_) => Navigator.pop(ctx, true)),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('pinGo'), onPressed: () => Navigator.pop(ctx, true), child: const Text('دخول'))],
+    ));
+    if (ok != true || !mounted) return;
+    setState(() { busy = true; error = null; });
+    try {
+      widget.api.baseUrl = url.text.trim();
+      await widget.api.switchLogin(user['id'] as int, pin.text.trim());
+      widget.onDone();
+    } on ApiError catch (e) {
+      setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
   String? lanNote;
 
   /// Looks for the server on the shop network and fills + saves its address. Returns it, or null.
@@ -136,6 +166,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     url.text = widget.api.baseUrl;
+    _loadSwitchTiles();
     HardwareKeyboard.instance.addHandler(_key);
     // remember the server address per PC (cashier PCs point at the shop server)
     SharedPreferences.getInstance().then((p) async {
@@ -238,6 +269,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('loginBtn'), onPressed: busy ? null : _login, child: const Text('دخول')),
                 const Padding(padding: EdgeInsets.only(top: 12), child: Text('الكاشير: امسح كارتك بالقارئ للدخول.', textAlign: TextAlign.center)),
+                if (switchTiles.isNotEmpty) ...[
+                  const Padding(padding: EdgeInsets.only(top: 12), child: Text('أو اضغط على اسمك واكتب الـ PIN:', textAlign: TextAlign.center)),
+                  Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+                    for (final t in switchTiles) OutlinedButton(key: Key('switchTile-${t['id']}'), onPressed: busy ? null : () => _switchTap(t as Map<String, dynamic>), child: Text('${t['fullName']}')),
+                  ])),
+                ],
               ] else ...[
                 const Text('لازم تغيّر كلمة المرور قبل ما تبدأ.', textAlign: TextAlign.center),
                 PassField(key: const Key('newpass'), eyeKey: const Key('newpassEye'), controller: newP, label: 'كلمة المرور الجديدة (8 على الأقل)'),

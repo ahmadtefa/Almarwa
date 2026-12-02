@@ -13,7 +13,7 @@ class ReceiptLine {
 class ReceiptData {
   ReceiptData({required this.shopName, required this.footer, required this.number, required this.at, required this.lines,
       required this.subtotal, required this.discount, required this.total, required this.cash, required this.card, required this.change,
-      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.paperKind = 'ROLL', this.reprint = false, this.isReturn = false, this.refSale, this.reason = ''});
+      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.paperKind = 'ROLL', this.reprint = false, this.isReturn = false, this.refSale, this.reason = '', this.vatPct = 0, this.vatPiasters = 0});
   final String shopName, footer, address, phone, cashier, reason;
   final int number, subtotal, discount, total, cash, card, change, paperMm;
   /// ROLL (80/58 mm thermal), A4 or A5.
@@ -23,6 +23,8 @@ class ReceiptData {
   final Uint8List? logo;
   final bool reprint, isReturn;
   final int? refSale;
+  /// VAT snapshot at sale time: the total is tax-inclusive and the receipt shows the split (0 = not registered).
+  final int vatPct, vatPiasters;
 }
 
 Future<pw.ThemeData> _theme() async {
@@ -78,6 +80,7 @@ Future<Uint8List> buildReceiptPdf(ReceiptData r) async {
       pw.Divider(),
       if (!r.isReturn && r.discount > 0) _row('خصم', fmtMoney(r.discount)),
       _row(r.isReturn ? 'المرتجع للعميل' : 'الإجمالي', fmtMoney(r.total), bold: true),
+      if (!r.isReturn && r.vatPct > 0) _row('منها ض.ق.م ${r.vatPct}٪ (الأسعار شاملة)', fmtMoney(r.vatPiasters)),
       if (r.cash > 0) _row(r.isReturn ? 'رُدّ نقدي' : 'نقدي', fmtMoney(r.cash)),
       if (r.card > 0) _row(r.isReturn ? 'رُدّ على الكارت' : 'كارت', fmtMoney(r.card)),
       if (r.change > 0) _row('الباقي', fmtMoney(r.change)),

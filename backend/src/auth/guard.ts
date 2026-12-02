@@ -33,7 +33,7 @@ export class AuthGuard implements CanActivate {
     if (!u || !u.active) fail('الحساب موقوف.', 'اطلب من صاحب المحل يفعّله.', 401);
     req.user.role = u.role;
     req.user.perms = permsOf(u);
-    if (u.mustChangePassword && !this.ref.getAllAndOverride('allowMustChange', h))
+    if (u.mustChangePassword && req.user.pin !== true && !this.ref.getAllAndOverride('allowMustChange', h)) // a PIN session: the PIN itself is the owner's credential
       fail('لازم تغيّر كلمة المرور قبل ما تكمل.', 'افتح «تغيير كلمة المرور» واكتب كلمة جديدة.', 403);
     // expired licence: read-only (viewing, reports, backup, activation still work)
     const path: string = req.path ?? '';

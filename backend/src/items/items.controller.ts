@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Put, Query, R
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { Need, NeedAny } from '../auth/guard';
-import { parseScale, scaleCfg } from '../common/scale';
+import { gramsForPrice, parseScale, scaleCfg } from '../common/scale';
 import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
 import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
@@ -142,7 +142,7 @@ export class ItemsController {
   }
   /** The scale's settings as the owner saved them. */
   private async scaleSettings() {
-    const rows = await this.db.setting.findMany({ where: { key: { in: ['scalePrefix', 'scaleCodeLen', 'scaleWeightLen', 'scaleDecimals'] } } });
+    const rows = await this.db.setting.findMany({ where: { key: { in: ['scalePrefix', 'scaleCodeLen', 'scaleWeightLen', 'scaleDecimals', 'scaleMode'] } } });
     return scaleCfg(Object.fromEntries(rows.map(r => [r.key, r.value])));
   }
   /** Settings screen: type a label's digits and see which item and weight the till would read. */
@@ -150,16 +150,28 @@ export class ItemsController {
     const c = (code ?? '').trim();
     const p = parseScale(c, await this.scaleSettings());
     if (!p) return { ok: false, why: 'الرقم ده مش على شكل ملصق الميزان. لازم 13 رقم وبيبدأ بالبداية اللي في الإعدادات.' };
-    const item = await this.db.item.findFirst({ where: { scaleCode: p.scaleCode, unitType: 'WEIGHT' }, select: { id: true, name: true, active: true } });
-    return { ok: true, scaleCode: p.scaleCode, weightGrams: p.weightGrams, item: item && item.active ? { id: item.id, name: item.name } : null };
+    const item = await this.db.item.findFirst({ where: { scaleCode: p.scaleCode, unitType: 'WEIGHT' }, select: { id: true, name: true, active: true, pricePiasters: true } });
+    const found = item && item.active ? { id: item.id, name: item.name } : null;
+    if (p.weightGrams !== undefined) return { ok: true, scaleCode: p.scaleCode, weightGrams: p.weightGrams, item: found };
+    // a price label: the weight the till will use comes from the item's current kilo price
+    const grams = found ? gramsForPrice(p.pricePiasters ?? 0, item!.pricePiasters) : undefined;
+    return { ok: true, scaleCode: p.scaleCode, pricePiasters: p.pricePiasters, weightGrams: grams, item: found };
   }
   @Get('barcode/:code') async byBarcode(@Param('code') code: string) {
     const scanned = parseScale(code, await this.scaleSettings());
     if (scanned && !(await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } } }))) {
       const w = await this.db.item.findFirst({ where: { scaleCode: scanned.scaleCode, unitType: 'WEIGHT', active: true }, include: { image: IMG, units: UNITS } });
       if (!w) fail(`كود الميزان ${scanned.scaleCode} مش متسجل لأي صنف.`, 'افتح الصنف الموزون في شاشة الأصناف واكتب الكود ده في خانة «كود الميزان».', 409);
-      if (scanned.weightGrams <= 0) fail('الملصق ده وزنه صفر.', 'وزّن الصنف على الميزان واطبع ملصق جديد.', 409);
-      return { ...withV(w), scaleWeightGrams: scanned.weightGrams };
+      if (scanned.weightGrams !== undefined) {
+        if (scanned.weightGrams <= 0) fail('الملصق ده وزنه صفر.', 'وزّن الصنف على الميزان واطبع ملصق جديد.', 409);
+        return { ...withV(w), scaleWeightGrams: scanned.weightGrams };
+      }
+      // a price label: the weight is the price divided by the item's current kilo price
+      if ((scanned.pricePiasters ?? 0) <= 0) fail('الملصق ده سعره صفر.', 'اطبع ملصق جديد من الميزان.', 409);
+      if (w.pricePiasters <= 0) fail(`سعر كيلو «${w.name}» صفر.`, 'افتح كارت الصنف واكتب سعر الكيلو الأول، وبعدين امسح الملصق تاني.', 409);
+      const grams = gramsForPrice(scanned.pricePiasters!, w.pricePiasters);
+      if (grams <= 0) fail('سعر الملصق أقل من سعر جرام واحد.', 'راجع سعر الكيلو في كارت الصنف، أو اطبع ملصق جديد.', 409);
+      return { ...withV(w), scaleWeightGrams: grams };
     }
     let i = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { image: IMG, units: UNITS } });
     if (!i) {
@@ -178,7 +190,7 @@ export class ItemsController {
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     return this.db.item.create({ data: { activityId: act(),  name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock ?? 0, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
+      minStock: b.minStock ?? 0, hasExpiry: b.hasExpiry === true, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
@@ -191,7 +203,7 @@ export class ItemsController {
     const costBefore = b.costPiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { costPiasters: true } });
     const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock, active: b.active, shelf: this.shelf(b.shelf), scaleCode, supplierId } });
+      minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId } });
     const parts: string[] = [];
     if (priceMoved) parts.push(`السعر من ${before!.pricePiasters / 100} لـ ${b.pricePiasters / 100}`);
     if (costBefore && costBefore.costPiasters !== b.costPiasters) parts.push(`التكلفة من ${costBefore.costPiasters / 100} لـ ${b.costPiasters / 100}`);

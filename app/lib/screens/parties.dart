@@ -94,20 +94,46 @@ class _PartiesScreenState extends State<PartiesScreen> {
   }
 
   Future<void> _add() async {
-    final name = TextEditingController(), phone = TextEditingController();
+    final name = TextEditingController(), phone = TextEditingController(), disc = TextEditingController();
     var supplier = isSupplier;
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: Text(isSupplier ? 'مورد جديد' : 'عميل جديد'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('partyName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
-        TextField(controller: phone, decoration: const InputDecoration(labelText: 'التليفون (اختياري)')),
+        TextField(key: const Key('partyPhone'), controller: phone, decoration: const InputDecoration(labelText: 'التليفون (اختياري)')),
+        if (!supplier) TextField(key: const Key('partyDiscount'), controller: disc, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
         if (!isSupplier) CheckboxListTile(key: const Key('partySupplier'), contentPadding: EdgeInsets.zero, value: supplier, onChanged: (v) => setD(() => supplier = v ?? false), title: const Text('ده مورّد (بنشتري منه)')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('partySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/parties', {'name': name.text, 'phone': phone.text, 'kind': supplier ? 'SUPPLIER' : 'CUSTOMER'}));
+    final r = await guard(context, () => widget.api.post('/parties', {'name': name.text, 'phone': phone.text, 'kind': supplier ? 'SUPPLIER' : 'CUSTOMER', if (disc.text.trim().isNotEmpty) 'discountPct': int.tryParse(disc.text.trim()) ?? -1}));
     if (r != null) { await _load(); _open(r['id'] as int); }
+  }
+
+  /// Edit a customer's name, phone or standing discount (suppliers: name and phone).
+  Future<void> _edit() async {
+    final p = st!['party'];
+    final supplier = p['kind'] == 'SUPPLIER';
+    final name = TextEditingController(text: '${p['name']}'), phone = TextEditingController(text: '${p['phone'] ?? ''}'),
+        disc = TextEditingController(text: (p['discountPct'] as int? ?? 0) > 0 ? '${p['discountPct']}' : '');
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true,
+      title: Text('تعديل ${p['name']}'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(key: const Key('editPartyName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
+        TextField(key: const Key('editPartyPhone'), controller: phone, decoration: InputDecoration(labelText: supplier ? 'التليفون (اختياري)' : 'التليفون (اختياري) - بيتحسب عليه الولاء والخصم')),
+        if (!supplier) TextField(key: const Key('editPartyDiscount'), controller: disc, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'صفر أو فاضي = مفيش خصم. بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(key: const Key('editPartySave'), onPressed: () => Navigator.pop(context, true), child: const Text('حفظ'))],
+    ));
+    if (ok != true || !mounted) return;
+    final r = await guard(context, () => widget.api.patch('/parties/${p['id']}', {
+      'name': name.text, 'phone': phone.text,
+      if (!supplier) 'discountPct': disc.text.trim().isEmpty ? 0 : int.tryParse(disc.text.trim()) ?? -1,
+    }));
+    if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }
 
   Future<void> _entry(bool purchase) async {
@@ -181,7 +207,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
             for (final p in shown) ListTile(
               key: Key('party-${p['id']}'), dense: true, selected: s != null && s['party']['id'] == p['id'],
               title: Text(p['name']),
-              subtitle: Text('${p['phone'] ?? ''}${isSupplier ? '' : '  -  اشترى ${fmtMoney(p['purchasesPiasters'] ?? 0)}'}'),
+              subtitle: Text('${p['phone'] ?? ''}${isSupplier ? '' : '  -  اشترى ${fmtMoney(p['purchasesPiasters'] ?? 0)}'}${(p['discountPct'] as int? ?? 0) > 0 ? '  -  خصم ${p['discountPct']}%' : ''}'),
               trailing: Text(fmtMoney(balances[p['id']] ?? 0), key: Key('partyBalance-${p['id']}')),
               onTap: () => _open(p['id'] as int),
             ),
@@ -195,11 +221,13 @@ class _PartiesScreenState extends State<PartiesScreen> {
           Text('${supplier ? 'اشتريناه' : 'اشترى'}: ${fmtMoney(s['boughtPiasters'])}'),
           Text('${supplier ? 'دفعنا' : 'دفع'}: ${fmtMoney(s['paidPiasters'])}'),
           Text('${supplier ? 'علينا' : 'عليه'} (المتبقي): ${fmtMoney(s['remainingPiasters'])}', key: const Key('remaining'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
           if (!supplier) _loyaltyBlock(s),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [
             FilledButton(key: const Key('payEntry'), onPressed: () => _entry(false), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
             if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry(true), child: const Text('بضاعة اتسلمت (آجل)')),
+            OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
           ]),
           const Divider(),
           Expanded(child: ListView(children: [

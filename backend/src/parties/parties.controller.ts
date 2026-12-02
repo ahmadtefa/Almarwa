@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseIntPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { Need, NeedAny } from '../auth/guard';
@@ -15,13 +15,15 @@ export class PartiesController {
    * Everyone who sells can pick a customer; the reports screens list both kinds. Only names come back.
    * sort=value orders customers by what they actually bought, which is the order the owner wants to see.
    */
-  @NeedAny('sell', 'reports') @Get() async list(@Query('kind') kind?: string, @Query('sort') sort?: string, @Query('q') q?: string) {
+  @NeedAny('sell', 'reports') @Get() async list(@Query('kind') kind?: string, @Query('sort') sort?: string, @Query('q') q?: string, @Req() r?: any) {
     const rows = await this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}),
       ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' as const } }, { phone: { contains: q } }] } : {}) },
-      select: { id: true, name: true, phone: true, kind: true }, orderBy: { name: 'asc' } });
+      select: { id: true, name: true, phone: true, kind: true, discountPct: true }, orderBy: { name: 'asc' } });
     const totals = await this.db.sale.groupBy({ by: ['partyId'], where: { status: 'POSTED', partyId: { not: null } }, _sum: { totalPiasters: true } });
     const byId = new Map(totals.map(t => [t.partyId as number, t._sum.totalPiasters ?? 0]));
-    const out = rows.map(r => ({ ...r, purchasesPiasters: byId.get(r.id) ?? 0 }));
+    // the standing discount is an owner setting: the till learns it from the phone lookup, the cashier's list stays names-only
+    const staff = r?.user?.perms?.includes('reports') === true;
+    const out = rows.map(r => ({ ...(staff ? r : { id: r.id, name: r.name, phone: r.phone, kind: r.kind }), purchasesPiasters: byId.get(r.id) ?? 0 }));
     if (sort === 'value') out.sort((a, b) => b.purchasesPiasters - a.purchasesPiasters || a.name.localeCompare(b.name));
     return out;
   }
@@ -35,22 +37,54 @@ export class PartiesController {
     return this.loyalty.reset(p!.phone, r.user.sub, b?.note);
   }
 
-  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string }) {
+  /** A customer discount is a whole percent from 0 to 100; suppliers never have one. */
+  private discountPctOf(b: any, kind: string): number {
+    if (kind === 'SUPPLIER') return 0;
+    if (b?.discountPct === undefined || b.discountPct === null || `${b.discountPct}`.trim?.() === '') return 0;
+    const n = Number(b.discountPct);
+    if (!Number.isInteger(n) || n < 0 || n > 100) fail('نسبة خصم العميل غير صحيحة.', 'اكتب رقم صحيح من 0 لـ 100، أو سيبها فاضية.');
+    return n;
+  }
+
+  /** A customer's phone in one shape, never shared by two active customers. excludeId skips the customer being edited. */
+  private async customerPhone(raw: string | undefined, excludeId?: number): Promise<string | null> {
+    if (!(raw ?? '').trim()) return null;
+    const phone = normalisePhone(raw);
+    if (!phone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
+    const other = await this.db.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { name: true } });
+    if (other) fail(`الرقم ده مسجل للعميل «${other.name}».`, 'افتح العميل ده بدل ما تعمل واحد جديد، أو اكتب رقم تاني.', 409);
+    return phone;
+  }
+
+  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string; discountPct?: number }) {
     const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
     if (await this.db.party.findUnique({ where: { activityId_kind_name: { activityId: act(), kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
     // a phone is stored in ONE shape (the loyalty count is keyed by it), refused when it is junk, and never shared by two customers
     let phone: string | null = null;
     if ((b.phone ?? '').trim() && kind === 'SUPPLIER') phone = b.phone!.trim(); // a supplier may have a landline: kept as typed
-    else if ((b.phone ?? '').trim()) {
-      phone = normalisePhone(b.phone);
-      if (!phone) fail('رقم التليفون غير صحيح.', 'اكتب رقم موبايل مصري 11 رقم يبدأ بـ 01، أو سيب الخانة فاضية.');
-      if (kind === 'CUSTOMER') {
-        const other = await this.db.party.findFirst({ where: { kind: 'CUSTOMER', active: true, phone } , select: { name: true } });
-        if (other) fail(`الرقم ده مسجل للعميل «${other.name}».`, 'افتح العميل ده بدل ما تعمل واحد جديد، أو اكتب رقم تاني.', 409);
-      }
+    else if ((b.phone ?? '').trim()) phone = await this.customerPhone(b.phone);
+    return this.db.party.create({ data: { activityId: act(),  name, kind, phone, discountPct: this.discountPctOf(b, kind) } });
+  }
+
+  /** Edit a customer's name, phone or standing discount (suppliers: name and phone only). */
+  @Need('reports') @Patch(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: { name?: string; phone?: string; discountPct?: number }) {
+    const p = await this.db.party.findUnique({ where: { id } });
+    if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
+    const data: any = {};
+    if (b.name !== undefined) {
+      const name = (b.name ?? '').trim();
+      if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
+      const clash = await this.db.party.findFirst({ where: { activityId: act(), kind: p.kind, name, id: { not: id } } });
+      if (clash) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
+      data.name = name;
     }
-    return this.db.party.create({ data: { activityId: act(),  name, kind, phone } });
+    if (b.phone !== undefined) {
+      data.phone = p.kind === 'SUPPLIER' ? (b.phone ?? '').trim() || null : await this.customerPhone(b.phone, id);
+    }
+    if (b.discountPct !== undefined) data.discountPct = this.discountPctOf(b, p.kind);
+    if (!Object.keys(data).length) fail('مفيش تعديل.', 'غيّر الاسم أو التليفون أو الخصم الأول.');
+    return this.db.party.update({ where: { id }, data });
   }
 
   private async balanceOf(id: number) {

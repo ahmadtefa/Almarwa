@@ -23,6 +23,7 @@ ReceiptData receiptFromSale(Map<String, dynamic> d, ShopInfo shop, {bool reprint
               code: '${l['item']['barcode'] ?? '#${l['item']['id']}'}'),
       ],
       subtotal: d['subtotalPiasters'], discount: d['discountPiasters'], total: d['totalPiasters'], cash: d['cashPiasters'], card: d['cardPiasters'], change: d['changePiasters'],
+      vatPct: d['vatPct'] as int? ?? 0, vatPiasters: d['vatPiasters'] as int? ?? 0,
       reprint: reprint);
 
 /// A return result (POST /sales/:n/return) as a receipt. [lines] are what was returned, already named.

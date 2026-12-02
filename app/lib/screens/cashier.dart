@@ -295,9 +295,11 @@ class _CashierScreenState extends State<CashierScreen> {
 
   Future<void> _pay() async {
     if (cart.isEmpty) return;
-    final total = cart.total;
-    final pay = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => PayDialog(total: total));
+    final pay = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => PayDialog(api: widget.api, subtotal: cart.subtotal, discount: cart.discountPiasters));
     if (pay == null) { _refocus(); return; }
+    // a customer card discount was picked in the dialog: it replaces any manual invoice discount
+    if (pay['discount'] != null) setState(() => cart.discountPiasters = pay['discount'] as int);
+    final total = cart.total;
     final cash = pay['cash'] as int;
     final loyaltyPhone = '${pay['phone'] ?? ''}';
     int card = 0;
@@ -394,7 +396,8 @@ class _CashierScreenState extends State<CashierScreen> {
         number: sale['number'], at: DateTime.now(), reprint: reprint,
         lines: [for (final l in c.lines) ReceiptLine(l.label, fmtQty(l.isWeight, l.qty), l.pricePiasters, l.total, code: l.code)],
         subtotal: sale['subtotalPiasters'], discount: sale['discountPiasters'], total: sale['totalPiasters'],
-        cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters']);
+        cash: sale['cashPiasters'], card: sale['cardPiasters'], change: sale['changePiasters'],
+        vatPct: sale['vatPct'] as int? ?? 0, vatPiasters: sale['vatPiasters'] as int? ?? 0);
       await printReceipt(data, prefs: pp, silent: silent);
     } catch (_) {
       if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وجرّب «طباعة الإيصال» تاني.', error: true);
@@ -954,37 +957,77 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 }
 
-/// Cash payment: quick amounts, live change, Enter confirms.
+/// Cash payment: quick amounts, live change, Enter confirms. A known customer phone applies his standing discount.
 class PayDialog extends StatefulWidget {
-  const PayDialog({super.key, required this.total});
-  final int total;
+  const PayDialog({super.key, required this.api, required this.subtotal, required this.discount});
+  final Api api;
+  /// The invoice before any invoice-level discount, and the manual invoice discount (0 when none).
+  final int subtotal, discount;
   @override
   State<PayDialog> createState() => _PayDialogState();
 }
 
 class _PayDialogState extends State<PayDialog> {
-  late final TextEditingController c = TextEditingController(text: fmtMoney(widget.total).replaceAll(',', ''));
+  late final TextEditingController c = TextEditingController(text: fmtMoney(widget.subtotal - widget.discount).replaceAll(',', ''));
   /// The one optional thing at payment: a phone number. Blank means an ordinary sale and nothing changes.
   final phone = TextEditingController();
   int? get cash => parseMoney(c.text);
+  /// The standing discount of the customer whose phone is typed (null = no card discount on this sale).
+  int? autoDisc, autoPct;
+  String? custName;
+  Timer? _deb;
 
-  void _set(int piasters) => setState(() => c.text = fmtMoney(piasters).replaceAll(',', ''));
+  /// What the customer actually pays: the manual discount stands until a card discount replaces it.
+  int get _effective => widget.subtotal - (autoDisc ?? widget.discount);
 
   @override
-  void dispose() { c.dispose(); phone.dispose(); super.dispose(); }
+  void initState() {
+    super.initState();
+    phone.addListener(_phoneChanged);
+  }
+
+  @override
+  void dispose() { _deb?.cancel(); c.dispose(); phone.dispose(); super.dispose(); }
+
+  void _phoneChanged() {
+    _deb?.cancel();
+    final p = phone.text.trim();
+    if (!RegExp(r'^01\d{9}$').hasMatch(p)) {
+      if (autoDisc != null || custName != null) setState(() { autoDisc = null; autoPct = null; custName = null; });
+      return;
+    }
+    _deb = Timer(const Duration(milliseconds: 350), () => _lookup(p));
+  }
+
+  Future<void> _lookup(String p) async {
+    try {
+      final r = await widget.api.get('/loyalty/phone/$p');
+      if (!mounted || phone.text.trim() != p || r is! Map) return;
+      final pct = r['discountPct'] as int? ?? 0;
+      setState(() {
+        custName = r['name'] as String?;
+        autoPct = pct > 0 ? pct : null;
+        autoDisc = pct > 0 ? ((widget.subtotal * pct + 50) ~/ 100) : null;
+        if (autoDisc != null && cash == widget.subtotal - widget.discount) _set(_effective); // an untouched cash field follows the new total
+      });
+    } catch (_) { /* a lookup hiccup never blocks a sale */ }
+  }
+
+  void _set(int piasters) => setState(() => c.text = fmtMoney(piasters).replaceAll(',', ''));
 
   void _ok() {
     final v = cash;
     if (v == null) return;
-    Navigator.pop(context, {'cash': v, 'phone': phone.text.trim()});
+    Navigator.pop(context, {'cash': v, 'phone': phone.text.trim(), if (autoDisc != null && autoDisc! > 0) 'discount': autoDisc});
   }
 
   @override
   Widget build(BuildContext context) {
     final v = cash;
-    final change = v == null ? null : v - widget.total;
-    return AlertDialog(scrollable: true, 
-      title: Text('الإجمالي ${fmtMoney(widget.total)}'),
+    final total = _effective;
+    final change = v == null ? null : v - total;
+    return AlertDialog(scrollable: true,
+      title: Text('الإجمالي ${fmtMoney(total)}'),
       content: SizedBox(
         width: 380,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -997,11 +1040,14 @@ class _PayDialogState extends State<PayDialog> {
           TextField(
             key: const Key('loyaltyPhone'), controller: phone, keyboardType: TextInputType.phone,
             decoration: const InputDecoration(labelText: 'رقم تليفون العميل (اختياري)', hintText: '01012345678',
-              helperText: 'لو كتبته بتتحسب مشترياته على الرقم ده. سيبها فاضية لو بيع عادي.'),
+              helperText: 'لو كتبته بتتحسب مشترياته على الرقم ده، ولو ليه خصم بيتطبق لوحده. سيبها فاضية لو بيع عادي.'),
           ),
+          if (custName != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(
+            autoDisc != null ? 'العميل: $custName - خصم $autoPct% = ${fmtMoney(autoDisc!)}' : 'العميل: $custName',
+            key: const Key('customerDiscount'), style: TextStyle(fontWeight: FontWeight.bold, color: autoDisc != null ? Brand.money : null))),
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            ActionChip(label: const Text('المبلغ بالضبط'), onPressed: () => _set(widget.total)),
+            ActionChip(label: const Text('المبلغ بالضبط'), onPressed: () => _set(total)),
             for (final n in [50, 100, 200, 500]) ActionChip(label: Text('$n'), onPressed: () => _set(n * 100)),
           ]),
           const SizedBox(height: 14),
@@ -1012,7 +1058,7 @@ class _PayDialogState extends State<PayDialog> {
             Text(fmtMoney(change), key: const Key('changePreview'), style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Brand.money)),
           ] else ...[
             const Text('المتبقي يتحاسب كارت'),
-            Text(fmtMoney(-change), key: const Key('cardRemainder'), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),
+            Text(fmtMoney(-change), key: const Key('cardRemainder'), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),
           ],
         ]),
       ),
@@ -1023,3 +1069,4 @@ class _PayDialogState extends State<PayDialog> {
     );
   }
 }
+

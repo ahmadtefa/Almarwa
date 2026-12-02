@@ -4,7 +4,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
-import { parseScale, scaleCfg } from '../src/common/scale';
+import { gramsForPrice, parseScale, scaleCfg } from '../src/common/scale';
 
 describe('weighing-scale barcodes', () => {
   let app: INestApplication, tok = '';
@@ -49,6 +49,38 @@ describe('weighing-scale barcodes', () => {
     const t = await request(h()).get('/items/scale/test?code=2000123012507').set(A()).expect(200);
     expect(t.body).toMatchObject({ ok: true, scaleCode: '000123', weightGrams: 1250, item: { id: cheese.id } });
     expect((await request(h()).get('/items/scale/test?code=123').set(A()).expect(200)).body.ok).toBe(false);
+  });
+
+  it('price mode: the label carries money and the weight comes from the kilo price', async () => {
+    // pure parsing: 60.00 pounds with 2 decimals
+    const c = scaleCfg({ scaleMode: 'price', scaleDecimals: '2' });
+    expect(parseScale('2000123060009', c)).toEqual({ scaleCode: '000123', pricePiasters: 6000 });
+    expect(parseScale('2000123060009', scaleCfg({ scaleMode: 'price', scaleDecimals: '3' }))!.pricePiasters).toBe(600);
+    // the weight: 60.00 at 300.00/kg = 200 g
+    expect(gramsForPrice(6000, 30000)).toBe(200);
+    expect(gramsForPrice(6000, 0)).toBe(0);
+    // at the till (the cheese with scaleCode 000123 exists from the test above)
+    await request(h()).put('/settings').set(A()).send({ scalePrefix: '2', scaleCodeLen: '6', scaleWeightLen: '5', scaleDecimals: '2', scaleMode: 'price' }).expect(200);
+    try {
+      const r = await request(h()).get('/items/barcode/2000123060009').set(A()).expect(200);
+      expect(r.body.name).toBe('جبنة رومي'); expect(r.body.scaleWeightGrams).toBe(200);
+      // a zero price on the label and a zero kilo price are both refused with the fix
+      const zp = await request(h()).get('/items/barcode/2000123000009').set(A());
+      expect(zp.status).toBe(409); expect(zp.body.what).toContain('سعره صفر');
+      await request(h()).post('/items').set(A()).send({ name: 'صنف ببلاش', unitType: 'WEIGHT', pricePiasters: 0, scaleCode: '000555' }).expect(201);
+      const zk = await request(h()).get('/items/barcode/2000555600009').set(A());
+      expect(zk.status).toBe(409); expect(zk.body.fix).toContain('سعر الكيلو');
+      // the settings probe shows the price and the computed weight
+      const t = await request(h()).get('/items/scale/test?code=2000123060009').set(A()).expect(200);
+      expect(t.body).toMatchObject({ ok: true, scaleCode: '000123', pricePiasters: 6000, weightGrams: 200, item: { name: 'جبنة رومي' } });
+      // the mode value itself is validated
+      const badMode = await request(h()).put('/settings').set(A()).send({ scaleMode: 'banana' });
+      expect(badMode.status).toBe(400); expect(badMode.body.fix).toContain('وزن');
+    } finally {
+      await request(h()).put('/settings').set(A()).send({ scalePrefix: '2', scaleCodeLen: '6', scaleWeightLen: '5', scaleDecimals: '3', scaleMode: 'weight' }).expect(200);
+    }
+    // weight mode is back to the old behaviour
+    expect((await request(h()).get('/items/barcode/2000123012507').set(A()).expect(200)).body.scaleWeightGrams).toBe(1250);
   });
 
   it('a real item whose own barcode starts with the prefix is still found by that barcode', async () => {
