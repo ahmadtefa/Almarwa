@@ -17,6 +17,7 @@ import '../printing_pdf.dart';
 import '../theme.dart';
 import 'ui.dart';
 import 'scale_settings.dart';
+import 'drawer_settings.dart';
 
 /// Shrinks a picked image to at most 384 px wide and returns PNG bytes (small enough for the server and the receipt).
 Future<Uint8List> shrinkLogo(Uint8List bytes) async {
@@ -402,6 +403,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('tierAdd'), onPressed: _addTier,
           icon: const Icon(Icons.add, size: 18), label: const Text('شريحة جديدة'))),
       ]),
+      SettingsCard(Icons.point_of_sale_outlined, 'درج الكاشير', [DrawerSettings(api: widget.api)]),
       SettingsCard(Icons.scale_outlined, 'باركود الميزان', [ScaleSettings(api: widget.api)]),
       const SizedBox(height: 16),
       SettingsCard(Icons.lan_outlined, 'الاتصال بالسيرفر', [

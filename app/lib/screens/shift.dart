@@ -31,6 +31,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
   List<dynamic> others = [];
   bool loaded = false;
   String? result;
+  List<dynamic> moves = [];
   Map<String, dynamic>? sum; // totals of the open shift (null when hidden by the owner or no shift)
 
   @override
@@ -44,7 +45,9 @@ class _ShiftScreenState extends State<ShiftScreen> {
     if (s is Map<String, dynamic>) {
       try { final r = await widget.api.get('/shift/summary'); if (r is Map<String, dynamic> && r['expectedPiasters'] != null) sm = r; } on ApiError catch (_) { /* owner hid it from cashiers: show nothing */ }
     }
-    if (mounted) setState(() { sum = sm; shift = s is Map<String, dynamic> ? s : null; others = o.where((x) => x['id'] != (s is Map ? s['id'] : null)).toList(); loaded = true; });
+    List<dynamic> mv = [];
+    if (s is Map<String, dynamic> && widget.api.can('shifts_all')) { mv = ((await guard(context, () => widget.api.get('/shift/drawer'))) as List?) ?? []; }
+    if (mounted) setState(() { moves = mv; sum = sm; shift = s is Map<String, dynamic> ? s : null; others = o.where((x) => x['id'] != (s is Map ? s['id'] : null)).toList(); loaded = true; });
   }
 
   Future<void> _open() async {
@@ -66,6 +69,24 @@ class _ShiftScreenState extends State<ShiftScreen> {
       lastClose = r;
     }
     _load();
+  }
+
+  Future<void> _move(String kind) async {
+    final isIn = kind == 'IN';
+    final amount = await ask(context, isIn ? 'إيداع في الدرج' : 'سحب من الدرج', label: 'المبلغ', number: true);
+    final v = parseMoney(amount ?? '');
+    if (v == null || v <= 0) { if (amount != null && mounted) toast(context, 'المبلغ غير صحيح. اكتب أرقام أكبر من صفر.', error: true); return; }
+    if (!mounted) return;
+    final why = await ask(context, isIn ? 'سبب الإيداع' : 'سبب السحب', label: isIn ? 'مثلاً: فكة من البنك' : 'مثلاً: سلفة، دفع لمورد');
+    if ((why ?? '').trim().length < 2) { if (why != null && mounted) toast(context, 'السبب مطلوب. اكتب سبب الحركة.', error: true); return; }
+    final r = await guard(context, () => widget.api.post('/shift/drawer', {'kind': kind, 'amountPiasters': v, 'reason': why!.trim()}));
+    if (r != null && mounted) toast(context, isIn ? 'اتسجل الإيداع.' : 'اتسجل السحب.');
+    _load();
+  }
+
+  Future<void> _openDrawer() async {
+    final r = await guard(context, () => widget.api.post('/drawer/open', {}));
+    if (r != null && mounted) toast(context, 'اتفتح الدرج.');
   }
 
   /// The shift figures on paper, from this screen, A4 or A5 as chosen in Settings.
@@ -107,6 +128,8 @@ class _ShiftScreenState extends State<ShiftScreen> {
         row('الفكة اللي فتحت بيها', m['floatPiasters']),
         if ((m['cashRefundsPiasters'] as int) > 0) row('مرتجعات نقدي (خارجة من الدرج)', -(m['cashRefundsPiasters'] as int)),
         if ((m['drawerExpensesPiasters'] as int) > 0) row('مصروفات من الدرج', -(m['drawerExpensesPiasters'] as int)),
+        if (((m['drawerInPiasters'] ?? 0) as num) > 0) row('إيداع في الدرج', (m['drawerInPiasters'] as num).toInt(), key: 'sumDrawerIn'),
+        if (((m['drawerOutPiasters'] ?? 0) as num) > 0) row('سحب من الدرج', -((m['drawerOutPiasters'] as num).toInt()), key: 'sumDrawerOut'),
         if (((m['drawerPurchasesPiasters'] ?? 0) as num) > 0) row('مشتريات من الدرج', -((m['drawerPurchasesPiasters'] as num).toInt())),
         if ((m['customerSupplierCashPiasters'] as int) != 0) row('دفعات عملاء وموردين نقدي', m['customerSupplierCashPiasters']),
         const Divider(),
@@ -119,7 +142,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
   Widget build(BuildContext context) {
     if (!loaded) return const Center(child: CircularProgressIndicator());
     return Center(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         Text(shift == null ? 'مفيش وردية مفتوحة' : 'وردية مفتوحة من ${fmtWhen(shift!['openedAt'])}', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 16),
         if (shift != null && sum != null) _summaryCard(sum!),
@@ -128,6 +151,13 @@ class _ShiftScreenState extends State<ShiftScreen> {
         // shifts (shifts_all) sees the screen without a button that would refuse him.
         if (shift == null && widget.api.can('sell')) FilledButton(key: const Key('openShift'), onPressed: _open, child: const Text('فتح وردية'))
         else if (shift != null) FilledButton(onPressed: _close, child: const Text('قفل الوردية')),
+        if (shift != null && widget.api.can('shifts_all')) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+          OutlinedButton.icon(key: const Key('drawerIn'), onPressed: () => _move('IN'), icon: const Icon(Icons.add), label: const Text('إيداع في الدرج')),
+          OutlinedButton.icon(key: const Key('drawerOut'), onPressed: () => _move('OUT'), icon: const Icon(Icons.remove), label: const Text('سحب من الدرج')),
+          OutlinedButton.icon(key: const Key('drawerOpen'), onPressed: _openDrawer, icon: const Icon(Icons.point_of_sale_outlined), label: const Text('فتح الدرج')),
+        ])),
+        for (final mv in moves)
+          Padding(padding: const EdgeInsets.only(top: 4), child: Text('${mv['kind'] == 'IN' ? 'إيداع' : 'سحب'} ${fmtMoney(mv['amountPiasters'] as int)} - ${mv['reason']}', style: const TextStyle(fontSize: 13))),
         if (result != null) Padding(padding: const EdgeInsets.all(16), child: Text(result!, key: const Key('shiftResult'))),
         for (final o in others)
           Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton(
@@ -142,7 +172,7 @@ class _ShiftScreenState extends State<ShiftScreen> {
             },
             child: Text('قفل وردية ${o['user']?['fullName'] ?? ''} (مفتوحة)'),
           )),
-      ]),
+      ])),
     );
   }
 }

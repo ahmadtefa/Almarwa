@@ -35,6 +35,8 @@ export class ShiftsService {
     const ex = await this.db.expense.aggregate({ where: { shiftId, fromDrawer: true }, _sum: { amountPiasters: true } });
     const pe = await this.db.partyEntry.aggregate({ where: { shiftId }, _sum: { drawerPiasters: true } });
     const dp = await this.db.purchase.aggregate({ where: { shiftId, paySource: 'DRAWER', status: { not: 'VOID' } }, _sum: { paidPiasters: true } });
+    const dm = await this.db.drawerMove.groupBy({ by: ['kind'], where: { shiftId }, _sum: { amountPiasters: true } });
+    const drawerIn = dm.find(x => x.kind === 'IN')?._sum.amountPiasters ?? 0, drawerOut = dm.find(x => x.kind === 'OUT')?._sum.amountPiasters ?? 0;
     const cashSales = (a._sum.cashPiasters ?? 0) - (a._sum.changePiasters ?? 0);
     const refundCash = (r._sum.refundCashPiasters ?? 0) + (r2._sum.refundCashPiasters ?? 0);
     const expenses = ex._sum.amountPiasters ?? 0, party = pe._sum.drawerPiasters ?? 0, drawerPurchases = dp._sum.paidPiasters ?? 0;
@@ -42,7 +44,8 @@ export class ShiftsService {
       shiftId, openedAt: s!.openedAt, floatPiasters: s!.floatPiasters, salesCount: a._count, salesTotalPiasters: a._sum.totalPiasters ?? 0,
       cashSalesPiasters: cashSales, cardSalesPiasters: a._sum.cardPiasters ?? 0, creditSalesPiasters: a._sum.creditPiasters ?? 0,
       cashRefundsPiasters: refundCash, drawerExpensesPiasters: expenses, customerSupplierCashPiasters: party, drawerPurchasesPiasters: drawerPurchases,
-      expectedPiasters: s!.floatPiasters + party - expenses - drawerPurchases + cashSales - refundCash,
+      drawerInPiasters: drawerIn, drawerOutPiasters: drawerOut,
+      expectedPiasters: s!.floatPiasters + drawerIn - drawerOut + party - expenses - drawerPurchases + cashSales - refundCash,
     };
   }
 
@@ -60,4 +63,22 @@ export class ShiftsService {
     if (blind && !(await this.cashierSeesDrawer())) return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
     return { ...closed, summary: sm, differencePiasters: diff, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
   }
+
+  /** Cash added to or taken out of the open shift's drawer with a reason (not a sale, not an expense). */
+  async move(userId: number, kind: unknown, amountPiasters: unknown, reason: unknown) {
+    const s = await this.current(userId);
+    if (!s) fail('مفيش وردية مفتوحة عندك.', 'افتح وردية الأول وبعدين سجّل الإيداع أو السحب.');
+    if (kind !== 'IN' && kind !== 'OUT') fail('نوع الحركة غير صحيح.', 'اختار إيداع أو سحب.');
+    if (typeof amountPiasters !== 'number' || !Number.isInteger(amountPiasters) || amountPiasters <= 0 || amountPiasters > 1_000_000_000_00)
+      fail('المبلغ غير صحيح.', 'اكتب مبلغ أكبر من صفر بالأرقام.');
+    const why = String(reason ?? '').trim();
+    if (why.length < 2) fail('السبب مطلوب.', 'اكتب سبب الإيداع أو السحب (مثلاً: فكة من البنك، سلفة، دفع للمورد).');
+    if (why.length > 200) fail('السبب طويل.', 'اكتبه في أقل من 200 حرف.');
+    if (kind === 'OUT') {
+      const sm = await this.summary(s!.id);
+      if (amountPiasters > sm.expectedPiasters) fail('المبلغ أكبر من اللي المفروض في الدرج.', `المفروض في الدرج دلوقتي ${(sm.expectedPiasters / 100).toFixed(2)}. اكتب مبلغ أقل أو أودع الأول.`, 409);
+    }
+    return this.db.drawerMove.create({ data: { activityId: act(), shiftId: s!.id, userId, kind, amountPiasters, reason: why } });
+  }
+  async moves(shiftId: number) { return this.db.drawerMove.findMany({ where: { shiftId }, orderBy: { id: 'asc' } }); }
 }

@@ -252,6 +252,7 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     if (!mounted) return;
     final soldCart = cart;
+    if (cash > 0) _kickDrawer();
     if (pp.autoPrint) _printSale(sale, soldCart, reprint: false, silent: true);
     await showDialog(
       context: context,
@@ -299,6 +300,11 @@ class _CashierScreenState extends State<CashierScreen> {
         FilledButton(key: const Key('restCredit'), onPressed: pick == null ? null : () => Navigator.pop(ctx, pick), child: const Text('آجل')),
       ],
     )));
+  }
+
+  /// After a cash sale: asks the server to open the drawer (it does nothing unless the owner turned it on). A failure never stops the sale.
+  Future<void> _kickDrawer() async {
+    try { await widget.api.post('/drawer/open', {'auto': true}); } on ApiError catch (e) { if (mounted) toast(context, e.message, error: true); } catch (_) {}
   }
 
   Future<void> _printSale(Map<String, dynamic> sale, Cart c, {required bool reprint, bool silent = false}) async {

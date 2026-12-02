@@ -60,6 +60,7 @@ model Activity {
   sales Sale[]
   loyaltyEvents LoyaltyEvent[]
   loyaltyResets LoyaltyReset[]
+  drawerMoves DrawerMove[]
   saleLines SaleLine[]
   saleReturns SaleReturn[]
   saleReturnLines SaleReturnLine[]
@@ -185,6 +186,23 @@ model Shift {
   expenses         Expense[]
   partyEntries     PartyEntry[]
   purchases        Purchase[]
+  drawerMoves      DrawerMove[]
+  @@unique([activityId, id])
+}
+
+// فلوس بتدخل الدرج أو بتطلع منه من غير ما تكون بيع أو مصروف: بتتحسب في المتوقع في الدرج
+model DrawerMove {
+  id             Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  shiftId        Int
+  shift          Shift    @relation(fields: [activityId, shiftId], references: [activityId, id])
+  userId         Int
+  kind           String   // IN | OUT
+  amountPiasters Int
+  reason         String
+  at             DateTime @default(now())
+  @@index([shiftId])
   @@unique([activityId, id])
 }
 
