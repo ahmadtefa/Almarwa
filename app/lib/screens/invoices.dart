@@ -26,9 +26,9 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     // The customer filter is optional: a user who may see invoices but may not
     // sell (a reports-only accountant) must still get the screen, not a refusal.
     List<dynamic>? c;
-    try { c = (await widget.api.get('/parties?kind=CUSTOMER')) as List?; } catch (_) { /* no customer filter */ }
+    try { c = await widget.api.get('/parties?kind=CUSTOMER') as List; } catch (_) { /* no customer filter */ }
     final i = await guard(context, () => widget.api.get('/items?limit=1000'));
-    if (mounted) setState(() { customers = (c as List?) ?? []; items = (i as List?) ?? []; });
+    if (mounted) setState(() { customers = c ?? []; items = (i as List?) ?? []; });
     widget.api.get('/settings').then((s) { if (mounted && s is Map) shop = ShopInfo.fromSettings(s as Map<String, dynamic>); }).catchError((_) {});
   }
 
