@@ -197,17 +197,22 @@ export class ItemsController {
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
     const supplierId = b.supplierId === undefined ? undefined : await this.supplierOf(b.supplierId);
-    const before = b.pricePiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { pricePiasters: true } });
-    const priceMoved = before !== null && before !== undefined && before.pricePiasters !== b.pricePiasters;
+    // one read of the old values for the audit line: price, cost, min stock and on/off are all sensitive
+    const before = (b.pricePiasters !== undefined || b.costPiasters !== undefined || b.minStock !== undefined || b.active !== undefined)
+      ? await this.db.item.findUnique({ where: { id }, select: { pricePiasters: true, costPiasters: true, minStock: true, active: true } }) : null;
+    const priceMoved = before !== null && b.pricePiasters !== undefined && before.pricePiasters !== b.pricePiasters;
     if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
-    const costBefore = b.costPiasters === undefined ? null : await this.db.item.findUnique({ where: { id }, select: { costPiasters: true } });
+    const costMoved = before !== null && b.costPiasters !== undefined && before.costPiasters !== b.costPiasters;
     const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId } });
     const parts: string[] = [];
     if (priceMoved) parts.push(`السعر من ${before!.pricePiasters / 100} لـ ${b.pricePiasters / 100}`);
-    if (costBefore && costBefore.costPiasters !== b.costPiasters) parts.push(`التكلفة من ${costBefore.costPiasters / 100} لـ ${b.costPiasters / 100}`);
-    if (parts.length) await audit(this.db, { userId: r.user.sub, action: 'item_price', ref: String(id), detail: `«${b.name}»: ${parts.join('، ')}`, amountPiasters: priceMoved ? b.pricePiasters : undefined });
+    if (costMoved) parts.push(`التكلفة من ${before!.costPiasters / 100} لـ ${b.costPiasters / 100}`);
+    if (before && b.minStock !== undefined && before.minStock !== b.minStock) parts.push(`الحد الأدنى من ${before.minStock} لـ ${b.minStock}`);
+    if (before && b.active !== undefined && before.active !== b.active) parts.push(b.active ? 'تشغيل الصنف' : 'إيقاف الصنف');
+    // item_price stays the action for money changes so old filters keep working; anything else sensitive is item_edit
+    if (parts.length) await audit(this.db, { userId: r.user.sub, action: priceMoved || costMoved ? 'item_price' : 'item_edit', ref: String(id), detail: `«${b.name}»: ${parts.join('، ')}`, amountPiasters: priceMoved ? b.pricePiasters : undefined });
     return done;
   }
   /** سجل تغيير السعر لصنف واحد (الأحدث الأول). */

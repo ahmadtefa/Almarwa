@@ -57,6 +57,27 @@ describe('سجل العمليات: sensitive actions are recorded, owner only', 
     expect(none.length).toBe(0);
   });
 
+  it('a min-stock edit is logged as item_edit, never item_price', async () => {
+    const it2 = (await request(h()).post('/items').set(A()).send({ name: 'سكر', pricePiasters: 2000, costPiasters: 1500, minStock: 5 })).body;
+    await request(h()).put(`/items/${it2.id}`).set(A()).send({ name: 'سكر', pricePiasters: 2000, costPiasters: 1500, minStock: 12 }).expect(200);
+    const rows = await db.auditLog.findMany({ where: { action: 'item_edit', ref: String(it2.id) } });
+    expect(rows.length).toBe(1);
+    expect(rows[0].detail).toContain('الحد الأدنى من 5 لـ 12');
+    expect(rows[0].userName).toBeTruthy();
+    // same-price edit: no item_price row for this item
+    expect(await db.auditLog.count({ where: { action: 'item_price', ref: String(it2.id) } })).toBe(0);
+  });
+
+  it('stopping and reactivating an item are each logged', async () => {
+    const it3 = (await request(h()).post('/items').set(A()).send({ name: 'زيت', pricePiasters: 5000, costPiasters: 4000 })).body;
+    await request(h()).put(`/items/${it3.id}`).set(A()).send({ name: 'زيت', pricePiasters: 5000, costPiasters: 4000, active: false }).expect(200);
+    await request(h()).put(`/items/${it3.id}`).set(A()).send({ name: 'زيت', pricePiasters: 5000, costPiasters: 4000, active: true }).expect(200);
+    const rows = await db.auditLog.findMany({ where: { action: 'item_edit', ref: String(it3.id) }, orderBy: { id: 'asc' } });
+    expect(rows.length).toBe(2);
+    expect(rows[0].detail).toContain('إيقاف الصنف');
+    expect(rows[1].detail).toContain('تشغيل الصنف');
+  });
+
   it('a failed login is recorded, and a non-owner cannot read the log', async () => {
     await request(h()).post('/auth/login').send({ username: 'admin', password: 'wrong-pass' }).expect(401);
     const all = (await request(h()).get('/audit?action=login_fail').set(A()).expect(200)).body;
