@@ -135,6 +135,9 @@ void main() {
     // The menu grows as batches add screens; bring the entry into view before
     // tapping it, so a new entry above it cannot push it out of the viewport.
     await t.ensureVisible(find.byKey(const Key('nav-المستخدمون')));
+    // The theme change rebuilds the shell; settle it before the tap, otherwise
+    // the tap can land on the frame from before the scroll.
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('nav-المستخدمون')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('newUser')), findsOneWidget);
