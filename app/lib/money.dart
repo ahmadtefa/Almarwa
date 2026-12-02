@@ -25,6 +25,7 @@ int lineAmount(bool isWeight, int pricePiasters, int qty) =>
 
 /// Invoice/receipt number as the customer knows it: 8 digits, zero padded (00000001).
 /// A longer stored number (old data) shows as it is, never mangled.
+/// Invoice numbers print and display as eight digits (Ahmed's ruling: eight, not ten).
 String fmtInvNo(int n) => n.toString().padLeft(8, '0');
 
 /// Quantity text: pieces as is, weight in kg (250 g -> "0.25").

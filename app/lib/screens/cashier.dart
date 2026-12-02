@@ -441,10 +441,14 @@ class _CashierScreenState extends State<CashierScreen> {
             IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
             if (l.overridePricePiasters != null)
               Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Colors.grey)),
-            InkWell(onTap: widget.api.can('price_edit') ? () => _editPrice(l) : null,
+            InkWell(onTap: () => _priceTap(l),
               child: Text(fmtMoney(l.effectivePricePiasters), style: TextStyle(fontSize: 14, decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null))),
             const Spacer(),
-            Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            InkWell(onTap: () => _lineDiscount(l), child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (l.lineDiscountPiasters > 0)
+                Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+              Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ])),
             IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
           ]),
         ]),
@@ -504,7 +508,7 @@ class _CashierScreenState extends State<CashierScreen> {
                   ]),
                 ),
                 SizedBox(width: _wPrice, child: InkWell(
-                  onTap: widget.api.can('price_edit') ? () => _editPrice(l) : null,
+                  onTap: () => _priceTap(l),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (l.overridePricePiasters != null)
                       Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center,
@@ -513,7 +517,17 @@ class _CashierScreenState extends State<CashierScreen> {
                       style: TextStyle(decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null)),
                   ]),
                 )),
-                SizedBox(width: _wTotal, child: Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                SizedBox(width: _wTotal, child: InkWell(
+                  onTap: () => _lineDiscount(l),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (l.lineDiscountPiasters > 0)
+                      Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+                    Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    if (l.lineDiscountPiasters > 0)
+                      Text('خصم ${fmtMoney(l.lineDiscountPiasters)}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Colors.red)),
+                  ]),
+                )),
                 SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); })),
               ]),
             );
@@ -521,6 +535,60 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
       ),
     ]);
+  }
+
+  /// Tapping the price without the permission used to do nothing at all; say why and what to ask for.
+  void _priceTap(CartLine l) {
+    if (widget.api.can('price_edit')) { _editPrice(l); return; }
+    toast(context, 'تغيير السعر مش متاح ليك. اطلب من صاحب المحل يفعّل لك صلاحية «تغيير السعر أثناء البيع» من شاشة المستخدمين.', error: true);
+  }
+
+  /// Line discount: type the amount or the percent, the other one is computed and shown before saving.
+  Future<void> _lineDiscount(CartLine l) async {
+    final gross = lineAmount(l.isWeight, l.effectivePricePiasters, l.qty);
+    if (gross <= 0) return;
+    final amount = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : fmtMoney(l.lineDiscountPiasters).replaceAll(',', ''));
+    final percent = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : (l.lineDiscountPiasters * 100 / gross).toStringAsFixed(2));
+    var current = LineDiscount(piasters: l.lineDiscountPiasters, percent: l.lineDiscountPiasters * 100 / gross);
+    var byPercent = false;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) {
+      return StatefulBuilder(builder: (ctx, setD) {
+        void recompute({required bool fromPercent}) {
+          byPercent = fromPercent;
+          if (fromPercent) {
+            final p = double.tryParse(percent.text.trim().replaceAll('٫', '.').replaceAll(',', '.'));
+            current = lineDiscountOf(lineGross: gross, percent: p ?? 0);
+            amount.text = current.piasters == 0 ? '' : fmtMoney(current.piasters).replaceAll(',', '');
+          } else {
+            final m = parseMoney(amount.text);
+            current = lineDiscountOf(lineGross: gross, piasters: m ?? 0);
+            percent.text = current.piasters == 0 ? '' : current.percent.toStringAsFixed(2);
+          }
+        }
+        return AlertDialog(scrollable: true,
+          title: Text('خصم على «${l.label}»'),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('إجمالي السطر قبل الخصم: ${fmtMoney(gross)}', key: const Key('lineDiscGross')),
+            const SizedBox(height: 8),
+            TextField(key: const Key('lineDiscAmount'), controller: amount, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'الخصم بالمبلغ'), onChanged: (_) => setD(() => recompute(fromPercent: false))),
+            const SizedBox(height: 8),
+            TextField(key: const Key('lineDiscPercent'), controller: percent, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'أو الخصم بالنسبة المئوية %'), onChanged: (_) => setD(() => recompute(fromPercent: true))),
+            const SizedBox(height: 8),
+            Text('الخصم: ${fmtMoney(current.piasters)}  (${current.percent.toStringAsFixed(2)}%)', key: const Key('lineDiscResult'), style: const TextStyle(fontWeight: FontWeight.bold)),
+            Text('إجمالي السطر بعد الخصم: ${fmtMoney(gross - current.piasters)}', key: const Key('lineDiscAfter')),
+          ]),
+          actions: [
+            if (l.lineDiscountPiasters > 0) TextButton(key: const Key('lineDiscClear'), onPressed: () { current = const LineDiscount(piasters: 0, percent: 0); Navigator.pop(ctx, true); }, child: const Text('امسح الخصم')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(key: const Key('lineDiscSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('تمام')),
+          ]);
+      });
+    });
+    if (ok != true) { _refocus(); return; }
+    setState(() => l.lineDiscountPiasters = current.piasters);
+    _refocus();
   }
 
   /// The small icon-only toggle: this invoice's cost, for a permitted user pricing a discount.

@@ -19,6 +19,25 @@ class CartLine {
   int get total => lineAmount(isWeight, effectivePricePiasters, qty) - lineDiscountPiasters;
 }
 
+/// A line discount typed either as money or as a percent: the other side is computed and both are
+/// shown. The percent is measured on the line before its discount (price x quantity).
+class LineDiscount {
+  const LineDiscount({required this.piasters, required this.percent});
+  final int piasters;
+  final double percent;
+}
+
+LineDiscount lineDiscountOf({required int lineGross, int? piasters, double? percent}) {
+  if (lineGross <= 0) return const LineDiscount(piasters: 0, percent: 0);
+  if (percent != null) {
+    final p = percent.clamp(0, 100).toDouble();
+    final money = (lineGross * p / 100).round().clamp(0, lineGross);
+    return LineDiscount(piasters: money, percent: money * 100 / lineGross);
+  }
+  final money = (piasters ?? 0).clamp(0, lineGross);
+  return LineDiscount(piasters: money, percent: money * 100 / lineGross);
+}
+
 class Cart {
   final List<CartLine> lines = [];
   /// When it was parked (shown in the held list).

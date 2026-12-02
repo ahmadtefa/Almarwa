@@ -7,7 +7,7 @@ export type Perm =
 /** Permissions the owner may tick per user. The rest (users, settings, backup, licence, deleting items) stay with the owner. */
 export const TICKABLE: readonly Perm[] = ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'price_edit', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'purchase', 'void_inv', 'reports', 'shifts_all'];
 
-const OWNER_ALL: readonly Perm[] = [...TICKABLE, 'items_delete', 'users', 'settings', 'backup', 'license', 'owner'];
+export const OWNER_ALL: readonly Perm[] = [...TICKABLE, 'items_delete', 'users', 'settings', 'backup', 'license', 'owner'];
 
 /** Ready-made permissions per user type (owner: everything; manager: running the shop; cashier: selling). */
 export const ROLE_PERMS: Record<Role, readonly Perm[]> = {

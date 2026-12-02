@@ -105,6 +105,15 @@ class Api {
     mustChangePassword = false;
   }
 
+  /// Used by the login screens and by tests: take a session answer as the server sent it.
+  void applySession(Map<String, dynamic> d) {
+    token = '${d['token'] ?? ''}';
+    role = '${d['role'] ?? 'CASHIER'}';
+    perms = _permsFrom(d);
+    name = '${d['name'] ?? ''}';
+    mustChangePassword = d['mustChangePassword'] == true;
+  }
+
   bool get isOwner => role == 'OWNER';
   bool get isManager => role == 'MANAGER';
   bool get canManage => role == 'OWNER' || role == 'MANAGER';
@@ -112,10 +121,16 @@ class Api {
   /// What this user may do (the server decides; the app only hides what would be refused).
   bool can(String perm) => role == 'OWNER' || perms.contains(perm);
 
+  /// Every permission the build ships, in the same set the server ticks. Used only when a login
+  /// answer arrives without a perms list (an older server): a manager must not lose the till's
+  /// price edit or the purchase screens because of a missing field.
+  static const List<String> allTickablePerms = ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'price_edit', 'credit_sale',
+    'cost', 'items_edit', 'stock_manage', 'purchase', 'void_inv', 'reports', 'shifts_all'];
+
   static List<String> _permsFrom(dynamic d) {
     final p = d['perms'];
     if (p is List) return [for (final x in p) '$x'];
-    return d['role'] == 'CASHIER' ? ['sell', 'return'] : ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'reports', 'shifts_all'];
+    return d['role'] == 'CASHIER' ? ['sell', 'return'] : allTickablePerms;
   }
 
   Future<void> changePassword(String oldP, String newP) async {

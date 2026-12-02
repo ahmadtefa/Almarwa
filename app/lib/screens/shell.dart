@@ -128,7 +128,8 @@ class _ShellState extends State<Shell> {
       if (api.can('purchase')) (alertCount > 0 ? 'التنبيهات ($alertCount)' : 'التنبيهات', Icons.notification_important_outlined, AlertsScreen(api: api)),
       if (api.can('reports')) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
       if (api.can('reports')) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
-      if (api.can('reports')) ('العملاء والموردين', Icons.people_alt_outlined, PartiesScreen(api: api)),
+      if (api.can('reports')) ('العملاء', Icons.people_alt_outlined, PartiesScreen(api: api, kind: 'CUSTOMER')),
+      if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(api: api, kind: 'SUPPLIER')),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];
