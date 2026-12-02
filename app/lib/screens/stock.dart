@@ -14,6 +14,8 @@ class StockScreen extends StatefulWidget {
 
 class _StockScreenState extends State<StockScreen> {
   List<dynamic> items = [], low = [];
+  /// Items that already have an open reorder alert (a hand receipt does not close one).
+  Set<int> alertIds = {};
 
   @override
   void initState() { super.initState(); _load(); widget.api.dataVersion.addListener(_reload); }
@@ -26,7 +28,11 @@ class _StockScreenState extends State<StockScreen> {
   Future<void> _load() async {
     final a = await guard(context, () => widget.api.get('/items?limit=1000'));
     final b = await guard(context, () => widget.api.get('/stock/low'));
-    if (mounted) setState(() { items = (a as List?) ?? []; low = (b as List?) ?? []; });
+    if (mounted) setState(() {
+      items = (a as List?) ?? [];
+      low = (b as List?) ?? [];
+      alertIds = {for (final l in low) if (l['alertOpen'] == true) l['id'] as int};
+    });
   }
 
   /// Stocktake: filter by shelf, scan or pick items, type the counted quantities, send once, see the differences.
@@ -118,6 +124,56 @@ class _StockScreenState extends State<StockScreen> {
     }));
   }
 
+  /// Hand receipt: quantity, an optional cost (only for someone who may see cost), and a plain warning
+  /// when the item already has an open reorder alert, because a hand receipt does not close one.
+  Future<void> _receive(Map<String, dynamic> it) async {
+    final isW = it['unitType'] == 'WEIGHT';
+    final qty = TextEditingController();
+    final cost = TextEditingController();
+    final withCost = widget.api.can('cost');
+    final alertOpen = alertIds.contains(it['id']);
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: Text('استلام بضاعة - ${it['name']}'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(key: const Key('receiveQty'), controller: qty, autofocus: true, keyboardType: TextInputType.number,
+          decoration: InputDecoration(labelText: isW ? 'الكمية بالكيلو' : 'الكمية', hintText: isW ? '12.5' : '10')),
+        if (withCost) ...[
+          const SizedBox(height: 8),
+          TextField(key: const Key('receiveCost'), controller: cost, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'تكلفة الوحدة (اختياري)', hintText: 'اتركها فاضية وتحتفظ بالتكلفة الحالية')),
+        ],
+        if (alertOpen) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(8)),
+            child: const Text(
+              'الصنف ده عليه تنبيه «حد الطلب» مفتوح. الاستلام اليدوي بيزوّد الكمية بس، ومش بيقفل التنبيه ولا بيربط البضاعة بفاتورة شراء. '
+              'لو البضاعة جاية من مورد، سجّلها «فاتورة شراء». ولو ده تصحيح للرصيد، استخدم «جرد»، أو «إعدام» لو البضاعة تالفة.',
+              style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('receiveSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('استلم')),
+      ]));
+    if (ok != true) return;
+    final g = isW ? parseGrams(qty.text) : int.tryParse(qty.text.trim());
+    if (g == null || g <= 0) {
+      if (mounted) toast(context, isW ? 'الوزن غير صحيح. اكتب رقم بالكيلو مثل 12.5.' : 'الكمية غير صحيحة. اكتب عدد صحيح أكبر من صفر.', error: true);
+      return;
+    }
+    final c = withCost && cost.text.trim().isNotEmpty ? parseMoney(cost.text) : null;
+    if (withCost && cost.text.trim().isNotEmpty && c == null) {
+      if (mounted) toast(context, 'التكلفة غير صحيحة. اكتب التكلفة بالأرقام مثل 7 أو 7.50، أو سيبها فاضية.', error: true);
+      return;
+    }
+    final body = <String, dynamic>{'itemId': it['id'], 'qty': g, if (c != null) 'costPiasters': c};
+    final r = await guard(context, () => widget.api.post('/stock/receive', body));
+    if (r != null) _load();
+  }
+
   Future<void> _act(Map<String, dynamic> it, String kind) async {
     final title = {'receive': 'استلام بضاعة', 'count': 'جرد (الكمية الفعلية)', 'write-off': 'إعدام'}[kind]!;
     final n = await ask(context, '$title - ${it['name']}', label: (kind == 'count' ? 'الكمية المعدودة' : 'الكمية') + (it['unitType'] == 'WEIGHT' ? ' بالكيلو' : ''), number: it['unitType'] != 'WEIGHT');
@@ -143,12 +199,16 @@ class _StockScreenState extends State<StockScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final owner = widget.api.role == 'OWNER';
+    // each of the three stock actions has its own permission; a user without one never sees its button
+    final canReceive = widget.api.can('stock_receive');
+    final canCount = widget.api.can('stock_count');
+    final canWriteOff = widget.api.can('stock_writeoff');
+    final anyAction = canReceive || canCount || canWriteOff;
     final lowIds = {for (final l in low) l['id']};
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [
-        if (owner) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
+        if (canCount) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
         if (low.isNotEmpty) Container(
           key: const Key('lowBanner'),
           width: double.infinity,
@@ -166,10 +226,10 @@ class _StockScreenState extends State<StockScreen> {
             ListTile(
               title: Text(i['name']),
               subtitle: Text('الرصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${lowIds.contains(i['id']) ? ' - ناقص' : ''}'),
-              trailing: owner ? Wrap(spacing: 4, children: [
-                OutlinedButton(onPressed: () => _act(i as Map<String, dynamic>, 'receive'), child: const Text('استلام')),
-                OutlinedButton(onPressed: () => _act(i as Map<String, dynamic>, 'count'), child: const Text('جرد')),
-                OutlinedButton(onPressed: () => _act(i as Map<String, dynamic>, 'write-off'), child: const Text('إعدام')),
+              trailing: anyAction ? Wrap(spacing: 4, children: [
+                if (canReceive) OutlinedButton(key: Key('receive-${i['id']}'), onPressed: () => _receive(i as Map<String, dynamic>), child: const Text('استلام')),
+                if (canCount) OutlinedButton(key: Key('count-${i['id']}'), onPressed: () => _act(i as Map<String, dynamic>, 'count'), child: const Text('جرد')),
+                if (canWriteOff) OutlinedButton(key: Key('writeoff-${i['id']}'), onPressed: () => _act(i as Map<String, dynamic>, 'write-off'), child: const Text('إعدام')),
               ]) : null,
             ),
         ])),

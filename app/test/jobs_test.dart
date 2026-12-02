@@ -11,18 +11,24 @@ void main() {
       builder: (c, set) => JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
     ))))));
     expect(perms, {'sell', 'return'});
+    await t.ensureVisible(find.byKey(const Key('perm-reports')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('perm-reports')));
     await t.pump();
     expect(perms.contains('reports'), true);
+    await t.ensureVisible(find.byKey(const Key('perm-sell')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('perm-sell')));
     await t.pump();
     expect(perms.contains('sell'), false);
+    await t.ensureVisible(find.byKey(const Key('jobPick')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('jobPick')));
     await t.pumpAndSettle();
     await t.tap(find.text('أمين مخزن').last);
     await t.pumpAndSettle();
     expect(job, 'STOREKEEPER');
-    expect(perms, {'items_edit', 'stock_manage', 'cost'});
+    expect(perms, {'items_edit', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'cost'});
   });
 
   test('server log lines lose colour codes', () {

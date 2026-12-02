@@ -139,7 +139,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   it('cost is not sent to a user without the cost permission, in the card or in the stocktake answer', async () => {
     // a user with stock_manage ticked and cost left off: the screen hides cost, and so must the server
     const c = await request(h()).post('/users').set(auth())
-      .send({ username: 'امين المخزن', password: 'كلمةسر123', fullName: 'أمين', role: 'CASHIER', perms: ['stock_manage'] });
+      .send({ username: 'امين المخزن', password: 'كلمةسر123', fullName: 'أمين', role: 'CASHIER', perms: ['stock_manage', 'stock_count'] });
     expect(c.status).toBe(201);
     await db.user.update({ where: { username: 'امين المخزن' }, data: { mustChangePassword: false } });
     const l = await request(h()).post('/auth/login').send({ username: 'امين المخزن', password: 'كلمةسر123' });
@@ -160,7 +160,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     const cashier = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
     const refused = await request(h()).post('/stock/receive').set({ Authorization: `Bearer ${cashier.body.token}` }).send({ itemId: tea.id, qty: 1 });
     expect(refused.status).toBe(403);
-    expect(refused.body.message).toContain(PERM_LABEL.stock_manage);
+    expect(refused.body.message).toContain(PERM_LABEL.stock_receive);
     expect(refused.body.message).toContain('مالكش صلاحية');
     expect(refused.body.message).not.toMatch(/undefined/);
     for (const p of TICKABLE) expect(PERM_LABEL[p] ?? '').not.toBe('');

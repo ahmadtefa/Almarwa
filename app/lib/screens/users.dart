@@ -11,13 +11,15 @@ const jobLabel = {'CASHIER': 'كاشير', 'ACCOUNTANT': 'محاسب', 'MANAGER'
 const permLabel = {
   'sell': 'البيع والتعليق', 'return': 'مرتجع في الحد المسموح', 'return_unlimited': 'مرتجع بلا حد', 'discount_unlimited': 'خصم بلا حد',
   'credit_sale': 'بيع آجل لعميل', 'cost': 'يشوف التكلفة والربح', 'items_edit': 'الأصناف: إضافة وتعديل', 'stock_manage': 'المخزون: استلام وجرد وتسوية',
+  'stock_receive': 'استلام بدون فاتورة', 'stock_count': 'جرد المخزون', 'stock_writeoff': 'إعدام بدون فاتورة',
+  'price_edit': 'تغيير السعر أثناء البيع', 'purchase': 'فواتير الشراء والموردين', 'void_inv': 'إلغاء فاتورة',
   'reports': 'التقارير والمصروفات والحسابات', 'shifts_all': 'قفل ورديات الكل',
 };
 const jobPresets = <String, List<String>>{
   'CASHIER': ['sell', 'return'],
   'ACCOUNTANT': ['reports', 'cost', 'shifts_all'],
   'MANAGER': ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'reports', 'shifts_all'],
-  'STOREKEEPER': ['items_edit', 'stock_manage', 'cost'],
+  'STOREKEEPER': ['items_edit', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'cost'],
 };
 
 /// Job dropdown, then the ready-made ticks. Picking another job resets the ticks; the owner can still tick or untick.

@@ -3,7 +3,8 @@ import { JOB_PERMS, OWNER_ALL, PERM_LABEL, Perm, ROLE_PERMS, TICKABLE, can, perm
 /** The fresh-install Admin is the owner: he must hold every permission the build ships, now and after any future addition. */
 describe('permissions: the owner holds everything, and every permission has a name and a screen rule', () => {
   const ALL: Perm[] = ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'price_edit', 'credit_sale', 'cost',
-    'items_edit', 'items_delete', 'stock_manage', 'purchase', 'void_inv', 'reports', 'shifts_all', 'users', 'settings', 'backup', 'license', 'owner'];
+    'items_edit', 'items_delete', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'purchase', 'void_inv',
+    'reports', 'shifts_all', 'users', 'settings', 'backup', 'license', 'owner'];
 
   it('the owner is granted every permission the build ships', () => {
     const owner = { role: 'OWNER' as const };

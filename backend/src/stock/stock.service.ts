@@ -93,7 +93,12 @@ export class StockService {
     return this.db.$transaction(tx => this.move(tx, itemId, 'WRITE_OFF', -qty, userId, reason));
   }
   lowStock() {
-    return this.db.$queryRaw`SELECT id, name, stock, "minStock" FROM "Item" WHERE active AND stock <= "minStock" ORDER BY name`;
+    // alertOpen says whether an open reorder alert exists: a hand receipt does not close one, a purchase invoice does
+    // EXISTS, not a join: two open alerts on one item would otherwise list it twice.
+    return this.db.$queryRaw`SELECT i.id, i.name, i.stock, i."minStock",
+        EXISTS (SELECT 1 FROM "StockAlert" a WHERE a."itemId" = i.id AND a."resolvedAt" IS NULL) AS "alertOpen"
+      FROM "Item" i
+      WHERE i.active AND i.stock <= i."minStock" ORDER BY i.name`;
   }
   history(itemId: number) {
     return this.db.stockMove.findMany({ where: { itemId }, orderBy: { at: 'desc' }, take: 100 });
