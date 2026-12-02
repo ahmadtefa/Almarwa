@@ -132,6 +132,9 @@ void main() {
     await t.tap(find.byKey(const Key('themeBtn')));
     await t.pumpAndSettle();
     expect(prefs.dark, isTrue);
+    // The menu grows as batches add screens; bring the entry into view before
+    // tapping it, so a new entry above it cannot push it out of the viewport.
+    await t.ensureVisible(find.byKey(const Key('nav-المستخدمون')));
     await t.tap(find.byKey(const Key('nav-المستخدمون')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('newUser')), findsOneWidget);
