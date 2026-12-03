@@ -8,12 +8,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:printing/printing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../money.dart';
 import '../print_actions.dart';
-import '../printing_pdf.dart';
 import '../theme.dart';
 import 'ui.dart';
 import 'scale_settings.dart';
@@ -118,9 +116,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<dynamic> backups = [];
   Map<String, dynamic>? backupInfo;
   String? logo;
-  PrintPrefs pp = PrintPrefs();
-  List<Printer> printers = [];
-  bool loadingPrinters = false;
   Uint8List? logoBytes;
   String? serverMsg;
   List<LanAddress>? lan; bool scanning = false;
@@ -143,29 +138,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final b = await guard(context, () => widget.api.get('/backup'));
     final bi = await guard(context, () => widget.api.get('/backup/status'));
     final lg = await guard(context, () => widget.api.get('/settings/logo'));
-    final ppl = await PrintPrefs.load();
     String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (_) {}
     if (!mounted) return;
     server.text = su ?? widget.api.baseUrl;
-    logo = lg?['data'] as String?; logoBytes = decodeLogo(logo); pp = ppl;
+    logo = lg?['data'] as String?; logoBytes = decodeLogo(logo);
     setState(() {
       if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
     });
-  }
-
-  /// Asking Windows for the printer list can stall the whole window for many seconds when a
-  /// network or offline printer is installed, so it is done only when the owner asks for it,
-  /// never while this screen opens (opening another menu right after used to look frozen).
-  Future<void> _refreshPrinters() async {
-    setState(() => loadingPrinters = true);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    List<Printer> pl = [];
-    try { pl = await Printing.listPrinters(); } catch (_) {}
-    if (!mounted) return;
-    setState(() { printers = pl; loadingPrinters = false; });
   }
 
   Future<void> _pickLogo() async {
@@ -180,25 +162,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (_) {
       if (mounted) toast(context, 'تعذر قراءة الصورة. اختار ملف PNG أو JPG سليم.', error: true);
     }
-  }
-
-  Future<void> _preview() async {
-    final pp = await PrintPrefs.load();
-    final r = ReceiptData(shopName: shop.text, footer: footer.text, address: addr.text, phone: phone.text, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm, paperKind: pp.paperKind,
-      number: 1, at: DateTime.now(), lines: [ReceiptLine('صنف تجريبي', '1', 1000, 1000, code: '123456')], subtotal: 1000, discount: 0, total: 1000, cash: 1000, card: 0, change: 0);
-    await showPdfPreview(context, 'preview', () => buildReceiptPdf(r));
-  }
-
-  Future<void> _previewLabel() async {
-    final pp = await PrintPrefs.load();
-    await showPdfPreview(context, 'label-preview', () => buildLabelsPdf([LabelItem('صنف تجريبي', '1234567890', 1000, 1)], wmm: pp.labelWmm.toDouble(), hmm: pp.labelHmm.toDouble()));
-  }
-
-  Future<void> _testPrint() async {
-    final now = DateTime.now();
-    final r = ReceiptData(shopName: shop.text, footer: footer.text, address: addr.text, phone: phone.text, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm,
-        number: 0, at: now, lines: [ReceiptLine('صنف تجريبي', '2', 1000, 2000)], subtotal: 2000, discount: 0, total: 2000, cash: 2000, card: 0, change: 0);
-    try { await printReceipt(r, prefs: pp, silent: true); } catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وإنها الطابعة المختارة.', error: true); }
   }
 
   String _licText() {
@@ -229,6 +192,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final r = await guard(context, () => widget.api.post('/backup/restore', {'file': file}, _slow));
     _hideBusy();
     if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }
+  }
+
+  /// فولدر خارجي (فلاشة) للنسخة اليومية: بنختاره من الجهاز ونجرّب الكتابة فيه على طول.
+  Future<void> _pickExternalDir() async {
+    String? dir;
+    try {
+      dir = await FilePicker.platform.getDirectoryPath(dialogTitle: 'اختار فولدر النسخة الاحتياطية (فلاشة)');
+    } catch (_) {
+      if (mounted) toast(context, 'اختيار الفولدر شغال في نسخة ويندوز. من المتصفح استخدم «نسخة احتياطية الآن» وتحفظها في المكان اللي عايزه.', error: true);
+      return;
+    }
+    if (dir == null || !mounted) return;
+    await _setExternalDir(dir);
+  }
+
+  Future<void> _setExternalDir(String dir) async {
+    final r = await guard(context, () => widget.api.put('/settings', {'backupExternalDir': dir}));
+    if (r == null || !mounted) return;
+    if (dir.isEmpty) { toast(context, 'اتشال الفولدر الخارجي. النسخ هتتحفظ على الجهاز بس.'); _load(); return; }
+    // بنجرّب الكتابة فيه على طول: الفلاشة المقفولة أو المش متوصلة تبان من أول مرة
+    final ok = await guard(context, () => widget.api.post('/backup/external-check', {'dir': dir}));
+    if (ok != null && mounted) toast(context, 'تمام: النسخة اليومية هتتنسخ على $dir كمان.');
+    _load();
   }
 
   /// Makes the backup, then asks where to save a copy (the server keeps its own copy too).
@@ -326,72 +312,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (r != null && mounted) setState(() => seesDrawer = v);
       }),
       Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
-      SwitchListTile(key: const Key('autoPrint'), title: const Text('اطبع الإيصال تلقائي بعد كل بيع'), subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. لو اخترت طابعة بتطبع من غير نافذة، ولو مفيش طابعة (أو من المتصفح) بتظهر نافذة الطباعة. أطفيه لو مش عايز طباعة تلقائي.'), value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
-      LabeledField('الطابعة', hint: 'القائمة مش بتتحمل لوحدها عشان البرنامج ما يتعطلش. اضغط «اعرض الطابعات» لما تحتاج تغيّر الطابعة.',
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: DropdownButtonFormField<String?>(
-            key: const Key('printerPick'),
-            isExpanded: true,
-            initialValue: pp.printerUrl,
-            decoration: const InputDecoration(),
-            items: [
-              const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')),
-              if (pp.printerUrl != null && !printers.any((p) => p.url == pp.printerUrl)) DropdownMenuItem(value: pp.printerUrl, child: Text(pp.printerName ?? pp.printerUrl!)),
-              for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name)),
-            ],
-            onChanged: (v) async { setState(() { pp.printerUrl = v; pp.printerName = printers.where((p) => p.url == v).firstOrNull?.name ?? pp.printerName; if (v == null) pp.printerName = null; }); await pp.save(); },
-          )),
-          const SizedBox(width: 8),
-          OutlinedButton.icon(key: const Key('listPrinters'), onPressed: loadingPrinters ? null : _refreshPrinters, icon: loadingPrinters ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.print_outlined), label: Text(loadingPrinters ? 'بندوّر...' : 'اعرض الطابعات')),
-        ])),
-      LabeledField('طابعة الملصقات (الباركود)', hint: 'لو اخترتها، ملصقات الباركود بتتطبع عليها مباشرة من غير نافذة. سيبها «اسأل كل مرة» لو الملصقات على نفس طابعة الإيصالات.',
-        DropdownButtonFormField<String?>(
-          key: const Key('labelPrinterPick'),
-          isExpanded: true,
-          initialValue: pp.labelPrinterUrl,
-          decoration: const InputDecoration(),
-          items: [
-            const DropdownMenuItem(value: null, child: Text('اسأل كل مرة (نافذة الطباعة)')),
-            if (pp.labelPrinterUrl != null && !printers.any((p) => p.url == pp.labelPrinterUrl)) DropdownMenuItem(value: pp.labelPrinterUrl, child: Text(pp.labelPrinterName ?? pp.labelPrinterUrl!)),
-            for (final p in printers) DropdownMenuItem(value: p.url, child: Text(p.name)),
-          ],
-          onChanged: (v) async { setState(() { pp.labelPrinterUrl = v; pp.labelPrinterName = printers.where((p) => p.url == v).firstOrNull?.name ?? pp.labelPrinterName; if (v == null) pp.labelPrinterName = null; }); await pp.save(); },
-        )),
-      const SizedBox(height: 8),
-      Row(children: [
-        const Text('عرض الورق:'),
-        const SizedBox(width: 8),
-        SegmentedButton<String>(key: const Key('paper'), segments: const [ButtonSegment(value: 'ROLL80', label: Text('رول 80')), ButtonSegment(value: 'ROLL58', label: Text('رول 58')), ButtonSegment(value: 'A5', label: Text('A5')), ButtonSegment(value: 'A4', label: Text('A4'))],
-          selected: {pp.paperKind == 'ROLL' ? (pp.paperMm == 58 ? 'ROLL58' : 'ROLL80') : pp.paperKind},
-          onSelectionChanged: (v) async { setState(() { final k = v.first; if (k.startsWith('ROLL')) { pp.paperKind = 'ROLL'; pp.paperMm = k == 'ROLL58' ? 58 : 80; } else { pp.paperKind = k; } }); await pp.save(); }),
-        const SizedBox(width: 24),
-        const Text('عدد النسخ:'),
-        IconButton(icon: const Icon(Icons.remove), onPressed: pp.copies > 1 ? () async { setState(() => pp.copies--); await pp.save(); } : null),
-        Text('${pp.copies}'),
-        IconButton(icon: const Icon(Icons.add), onPressed: pp.copies < 5 ? () async { setState(() => pp.copies++); await pp.save(); } : null),
-      ]),
-      Row(children: [
-        OutlinedButton.icon(key: const Key('testPrint'), onPressed: _testPrint, icon: const Icon(Icons.print), label: const Text('طباعة إيصال تجريبي')),
-        const SizedBox(width: 8),
-        TextButton.icon(key: const Key('testPreview'), onPressed: _preview, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة قبل الطباعة')),
-      ]),
-      const SizedBox(height: 8),
-      LabeledField('مقاس ملصق الباركود (عرض × ارتفاع بالمليمتر)', hint: 'الملصق بيترسم على المقاس ده بالظبط: الاسم فوق، الباركود في النص، السعر تحت.',
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(spacing: 8, children: [
-            for (final sz in const [(50, 30), (40, 25), (60, 40), (100, 50)]) ActionChip(key: Key('labelSize-${sz.$1}x${sz.$2}'), label: Text('${sz.$1}×${sz.$2}'),
-              onPressed: () async { setState(() { pp.labelWmm = sz.$1; pp.labelHmm = sz.$2; }); await pp.save(); }),
-          ]),
-          Row(children: [
-            SizedBox(width: 90, child: TextField(key: const Key('labelW'), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'العرض'), controller: TextEditingController(text: '${pp.labelWmm}'),
-              onSubmitted: (v) async { final n = int.tryParse(v); if (n != null && n >= 20 && n <= 210) { setState(() => pp.labelWmm = n); await pp.save(); } })),
-            const SizedBox(width: 8),
-            SizedBox(width: 90, child: TextField(key: const Key('labelH'), keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الارتفاع'), controller: TextEditingController(text: '${pp.labelHmm}'),
-              onSubmitted: (v) async { final n = int.tryParse(v); if (n != null && n >= 15 && n <= 297) { setState(() => pp.labelHmm = n); await pp.save(); } })),
-            const SizedBox(width: 8),
-            TextButton.icon(key: const Key('labelPreview'), onPressed: _previewLabel, icon: const Icon(Icons.visibility_outlined), label: const Text('معاينة الملصق')),
-          ]),
-        ])),
+      const Text('طابعة الفواتير، طابعة ملصقات الباركود، ورق الإيصال، ومقاس الملصق: كلها بقت في قايمة «الطباعة» في القائمة الرئيسية.', key: Key('printingMoved')),
       const SizedBox(height: 16),
       SettingsCard(Icons.storefront_outlined, 'الأنشطة', [
         const Text('كل نشاط محل لوحده: أصنافه وفواتيره وعملاؤه ووردياته ونسخه الاحتياطية. لو عندك نشاط واحد بس مش هتشوف قائمة تبديل.', style: TextStyle(fontSize: 12)),
@@ -470,7 +391,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 32),
       Text('النسخ الاحتياطي', style: Theme.of(context).textTheme.titleMedium),
       const Text('بيتعمل نسخة تلقائي مرة كل يوم، وبنحتفظ بآخر 7 نسخ تلقائية وآخر 7 نسخ يدوية.'),
-      if (backupInfo != null) SelectableText('مكان النسخ على الجهاز: ${backupInfo!['folder']}  (انسخ الفولدر ده على فلاشة من وقت لتاني)'),
+      if (backupInfo != null) SelectableText('مكان النسخ على الجهاز: ${backupInfo!['folder']}'),
+      const SizedBox(height: 8),
+      const Text('نسخة يومية على فلاشة أو فولدر خارجي (اختياري)', style: TextStyle(fontWeight: FontWeight.bold)),
+      Text('${backupInfo?['externalDir'] ?? ''}'.isEmpty
+          ? 'مش متظبط: النسخ بتتحفظ على الجهاز بس.'
+          : 'الفولدر الخارجي: ${backupInfo!['externalDir']}',
+        key: const Key('extDirText'), style: const TextStyle(fontSize: 13)),
+      if (backupInfo?['lastExternalError'] != null)
+        Text('${backupInfo!['lastExternalError']}', key: const Key('extDirError'), style: const TextStyle(color: Colors.red)),
+      Row(children: [
+        OutlinedButton.icon(key: const Key('pickExtDir'), icon: const Icon(Icons.usb), onPressed: _pickExternalDir, label: const Text('اختار الفولدر')),
+        const SizedBox(width: 8),
+        if ('${backupInfo?['externalDir'] ?? ''}'.isNotEmpty)
+          TextButton(key: const Key('clearExtDir'), onPressed: () => _setExternalDir(''), child: const Text('شيل')),
+      ]),
       if (backupInfo?['lastError'] != null) Text('آخر نسخة تلقائية فشلت: ${backupInfo!['lastError']}. اتأكد من مساحة القرص وجرّب «نسخة احتياطية الآن».', style: const TextStyle(color: Colors.red)),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('backupNow'), icon: const Icon(Icons.save_alt), onPressed: _backupNow, label: const Text('نسخة احتياطية الآن'))),
       Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('restoreFromFile'), icon: const Icon(Icons.folder_open), onPressed: _pickBackup, label: const Text('استرجاع من ملف...'))),

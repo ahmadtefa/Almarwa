@@ -45,9 +45,14 @@ class _AlertsScreenState extends State<AlertsScreen> {
   @override
   Widget build(BuildContext context) {
     if (busy) return const Center(child: CircularProgressIndicator());
+    final shortages = open.where(_isOut).toList();
+    final lows = open.where((a) => !_isOut(a)).toList();
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
       Row(children: [
-        Expanded(child: Text('أصناف وصلت لحد الطلب ومحتاجة تتطلب من المورد', style: Theme.of(context).textTheme.titleMedium)),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('مركز التنبيهات', style: Theme.of(context).textTheme.titleMedium),
+          Text('نواقص ${shortages.length}  -  وصلت حد الطلب ${lows.length}', key: const Key('alertsCounts'), style: Theme.of(context).textTheme.bodySmall),
+        ])),
         TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
           icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
       ]),
@@ -74,7 +79,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         const SizedBox(height: 4),
       ],
       const SizedBox(height: 8),
-      Expanded(child: showHistory ? _historyView() : _openView()),
+      Expanded(child: showHistory ? _historyView() : _openView(shortages, lows)),
     ]));
   }
 
@@ -98,12 +103,45 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
-  Widget _openView() {
-    if (open.isEmpty) return const Center(child: Text('مفيش أصناف محتاجة تتطلب دلوقتي.', key: Key('emptyAlerts')));
+  /// A shortage is an item that ran out (stock zero or less); everything else here reached its reorder point.
+  static bool _isOut(dynamic a) {
+    final k = a['kind'];
+    if (k != null) return '$k' == 'OUT';
+    return ((a['stock'] as num?) ?? 0) <= 0;
+  }
+
+  Widget _sectionTitle(String text, int n, Key key, IconData icon, Color color) => Padding(
+    padding: const EdgeInsets.only(top: 10, bottom: 4),
+    child: Row(key: key, children: [
+      Icon(icon, size: 18, color: color), const SizedBox(width: 6),
+      Expanded(child: Text('$text ($n)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: color))),
+    ]),
+  );
+
+  /// صنف خلص: مفيش منه حاجة على الرف. يتقفل بالاستلام (أو بالإخفاء لو الصنف اتوقف).
+  Widget _shortageCard(dynamic a) => Card(child: ListTile(
+    key: Key('out-${a['item']['id']}'),
+    leading: const Icon(Icons.remove_shopping_cart_outlined, color: Colors.red),
+    title: Text('${a['item']['name']}'),
+    subtitle: Text('خلص من المخزون (الرصيد ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['stock'])})'
+      '${a['supplierName'] != null ? '  -  المورد: ${a['supplierName']}' : ''}'
+      '\nاطلب: ${fmtQty(a['item']['unitType'] == 'WEIGHT', a['suggestedQty'])}${a['item']['unitType'] == 'WEIGHT' ? ' كجم' : ''}${a['item']['shelf'] != null ? '  -  ${a['item']['shelf']}' : ''}'),
+    isThreeLine: true,
+    trailing: a['id'] != null ? TextButton(key: Key('dismiss-${a['id']}'), onPressed: () => _dismiss(a), child: const Text('إخفاء بسبب')) : null,
+  ));
+
+  Widget _openView(List<dynamic> shortages, List<dynamic> lows) {
+    if (open.isEmpty) return const Center(child: Text('مفيش تنبيهات دلوقتي.', key: Key('emptyAlerts')));
     // grouped by the usual supplier: one list per supplier to copy or print
     final groups = <String, List<dynamic>>{};
-    for (final a in open) { groups.putIfAbsent('${a['supplierName'] ?? 'من غير مورد'}', () => []).add(a); }
+    for (final a in lows) { groups.putIfAbsent('${a['supplierName'] ?? 'من غير مورد'}', () => []).add(a); }
     return ListView(children: [
+      if (shortages.isNotEmpty) ...[
+        _sectionTitle('نواقص: أصناف خلصت من المخزون', shortages.length, const Key('section-out'), Icons.remove_shopping_cart_outlined, Colors.red),
+        for (final a in shortages) _shortageCard(a),
+      ],
+      if (lows.isNotEmpty)
+        _sectionTitle('وصلت حد الطلب', lows.length, const Key('section-low'), Icons.trending_down, Colors.orange),
       for (final g in groups.entries) ...[
         Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
           Expanded(child: Text('${g.key} (${g.value.length})', key: Key('group-${g.key}'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),

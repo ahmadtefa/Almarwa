@@ -4,7 +4,7 @@ import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
 import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
 
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatPct: '0', ...SCALE_DEFAULTS };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatPct: '0', backupExternalDir: '', ...SCALE_DEFAULTS };
 
 @Controller('settings')
 export class SettingsController {
@@ -26,6 +26,7 @@ export class SettingsController {
     if (b.drawerAutoOpen !== undefined && !['0', '1'].includes(String(b.drawerAutoOpen))) fail('اختيار «افتح الدرج بعد البيع النقدي» غير صحيح.', 'افتح الخيار أو اقفله من الإعدادات.');
     if (b.drawerPrinter !== undefined && String(b.drawerPrinter).length > 120) fail('اسم الطابعة طويل.', 'اكتب اسم الطابعة زي ما هو ظاهر في ويندوز.');
     if (b.minMarginPct !== undefined && !(Number.isInteger(Number(b.minMarginPct)) && Number(b.minMarginPct) >= 0 && Number(b.minMarginPct) <= 90)) fail('أقل هامش ربح غير صحيح.', 'اكتب رقم صحيح من 0 إلى 90 (0 = من غير تنبيه).');
+    if (b.backupExternalDir !== undefined && String(b.backupExternalDir).length > 400) fail('مسار الفولدر الخارجي طويل.', 'اختار الفولدر من زر «اختار الفولدر» بدل ما تكتب المسار بإيدك.');
     if (b.vatPct !== undefined && !(Number.isInteger(Number(b.vatPct)) && Number(b.vatPct) >= 0 && Number(b.vatPct) <= 99)) fail('نسبة الضريبة غير صحيحة.', 'اكتب رقم صحيح من 0 إلى 99 (0 = مش مسجّل في الضريبة).');
     checkScaleSettings(b, await this.get());
     for (const k of Object.keys(DEFAULTS))

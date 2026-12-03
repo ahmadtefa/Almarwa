@@ -111,7 +111,7 @@ class _UsersScreenState extends State<UsersScreen> {
         PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
         const SizedBox(height: 4),
         TextField(key: const Key('userPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: InputDecoration(
-          labelText: 'PIN دخول سريع (4-8 أرقام)',
+          labelText: 'PIN دخول سريع (3-8 أرقام)',
           helperText: hasPin ? 'معمول. اكتب أرقام عشان تغيّره، أو اضغط إلغاء.' : 'سيبه فاضي = من غير PIN.',
           suffixIcon: hasPin ? IconButton(tooltip: 'إلغاء الـ PIN', icon: const Icon(Icons.clear), onPressed: () { pin.clear(); set(() => hasPin = false); }) : null)),
       ]))),

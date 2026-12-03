@@ -51,6 +51,16 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
       return ReportTable('المبيعات حسب الكاشير', ['الكاشير', 'الفواتير', 'المبيعات', 'مرتجعات (عدد)', 'مرتجعات (قيمة)'], [
         for (final r in rows) [r['name'], '${r['count']}', _m(r['totalPiasters']), '${r['returnsCount']}', _m(r['returnsPiasters'])],
       ]);
+    case 'close':
+      final t = d['totals'] as Map<String, dynamic>;
+      final openShifts = (d['openShifts'] as num?)?.toInt() ?? 0;
+      return ReportTable('إقفال الكاشير اليومي', ['الكاشير', 'ورديات', 'فواتير', 'المبيعات', 'نقدي', 'كارت', 'آجل', 'مرتجع', 'المتوقع', 'المعدود', 'الفرق'], [
+        for (final r in rows) [r['name'], '${r['shifts']}', '${r['count']}', _m(r['salesPiasters']), _m(r['cashPiasters']), _m(r['cardPiasters']), _m(r['creditPiasters']), _m(r['returnsPiasters']),
+          '${r['shifts']}' == '0' ? '-' : _m(r['expectedPiasters']), ((r['openShifts'] as num?) ?? 0) > 0 ? 'مفتوحة' : _m(r['countedPiasters']), ((r['openShifts'] as num?) ?? 0) > 0 ? '-' : _m(r['differencePiasters'])],
+      ], totals: ['الإجمالي', '${t['shifts']}', '${t['count']}', _m(t['salesPiasters']), _m(t['cashPiasters']), _m(t['cardPiasters']), _m(t['creditPiasters']), _m(t['returnsPiasters']),
+          _m(t['expectedPiasters']), _m(t['countedPiasters']), _m(t['differencePiasters'])],
+        notes: ['الفرق بالموجب زيادة في الدرج، وبالسالب عجز. الكاشير بيعدّ الدرج من غير ما يشوف المتوقع.',
+          if (openShifts > 0) 'فيه $openShifts وردية لسه مفتوحة: المعدود والفرق بيظهروا بعد ما تتقفل.']);
     case 'shifts':
       return ReportTable('الورديات', ['رقم', 'الكاشير', 'فتح', 'قفل', 'الفكة', 'المبيعات', 'المتوقع', 'المعدود', 'الفرق'], [
         for (final r in rows) ['${r['id']}', r['cashier'], _dt(r['openedAt']), r['closedAt'] == null ? 'مفتوحة' : _dt(r['closedAt']), _m(r['floatPiasters']), _m(r['salesPiasters']),
@@ -97,7 +107,7 @@ ReportTable tableFor(String tab, Map<String, dynamic> d) {
   return ReportTable('', [], []);
 }
 
-const _tabs = [('day', 'حسب اليوم'), ('pnl', 'الشهر'), ('item', 'حسب الصنف'), ('dead', 'الراكد'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('returns', 'المرتجعات'), ('balances', 'الأرصدة'), ('stock', 'المخزون والنواقص'), ('expiry', 'الصلاحية')];
+const _tabs = [('day', 'حسب اليوم'), ('pnl', 'الشهر'), ('item', 'حسب الصنف'), ('dead', 'الراكد'), ('cashier', 'حسب الكاشير'), ('shifts', 'الورديات'), ('close', 'إقفال الكاشير'), ('returns', 'المرتجعات'), ('balances', 'الأرصدة'), ('stock', 'المخزون والنواقص'), ('expiry', 'الصلاحية')];
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key, required this.api});
@@ -129,6 +139,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _load() async {
     setState(() => busy = true);
     final path = tab == 'expiry' ? '/stock/expiring?days=30'
+      : tab == 'close' ? '/reports/cashier-day?date=${dayText(from)}'
       : tab == 'stock' ? '/reports/stock'
       : tab == 'pnl' ? '/reports/pnl?month=$month'
       : tab == 'balances' ? '/parties/balances'
@@ -155,7 +166,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     _load();
   }
 
-  String get period => tab == 'stock' || tab == 'expiry' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
+  String get period => tab == 'close' ? 'يوم ${dayText(from)}' : tab == 'stock' || tab == 'expiry' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
 
   // تصدير التقرير: إكسل حقيقي (.xlsx) أو ملف PDF - الاتنين بسطر الإجمالي فوق (أحمد ٢١:٠٤)
   Future<void> _excel(ReportTable t) => saveExportFile(context, title: 'حفظ التقرير إكسل', fileName: 'تقرير-${dayText(from)}-${dayText(to)}.xlsx', bytes: buildXlsx(sheetName: t.title, headers: t.headers, rows: t.rows, totals: t.totals), ext: 'xlsx', saved: 'اتحفظ التقرير. افتحه بالإكسل.');
@@ -186,7 +197,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           IconButton(key: const Key('monthNext'), icon: const Icon(Icons.chevron_left), onPressed: () => _shiftMonth(1)),
         ] else if (tab != 'stock' && tab != 'balances' && tab != 'expiry') ...[
           OutlinedButton.icon(key: const Key('fromBtn'), onPressed: () => _pick(true), icon: const Icon(Icons.event), label: Text('من ${dayText(from)}')),
-          OutlinedButton.icon(key: const Key('toBtn'), onPressed: () => _pick(false), icon: const Icon(Icons.event), label: Text('إلى ${dayText(to)}')),
+          if (tab != 'close') OutlinedButton.icon(key: const Key('toBtn'), onPressed: () => _pick(false), icon: const Icon(Icons.event), label: Text('إلى ${dayText(to)}')),
         ],
         if (tab != 'pnl' && tab != 'stock' && tab != 'balances' && tab != 'expiry') ...[
           ActionChip(key: const Key('pToday'), label: const Text('النهارده'), onPressed: () => _preset(today, today)),

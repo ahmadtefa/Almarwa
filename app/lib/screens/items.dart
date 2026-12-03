@@ -146,7 +146,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
             ])),
           ]),
           TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
-          TextField(controller: bc, decoration: const InputDecoration(labelText: 'الباركود (اختياري)')),
+          TextField(controller: bc, decoration: const InputDecoration(labelText: 'الباركود (اختياري - أي طول، حتى 4 أرقام)')),
           DropdownButtonFormField<int?>(
             initialValue: cat,
             decoration: const InputDecoration(labelText: 'التصنيف'),

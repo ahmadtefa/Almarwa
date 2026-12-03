@@ -114,7 +114,7 @@ export class AuthService implements OnModuleInit {
     if (b.pin !== undefined) {
       const pin = String(b.pin).trim();
       if (pin === '') data.pinHash = null;
-      else if (!/^\d{4,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 4 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية علشان تشيله.');
+      else if (!/^\d{3,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 3 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية علشان تشيله.');
       else data.pinHash = await bcrypt.hash(pin, 10);
     }
     await this.db.user.update({ where: { id }, data });

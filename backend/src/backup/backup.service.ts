@@ -1,5 +1,5 @@
 import { HttpException, Injectable, OnModuleInit } from '@nestjs/common';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -25,6 +25,9 @@ const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / bef
 export class BackupService implements OnModuleInit {
   constructor(private db: PrismaService) {}
   lastError: string | null = null;
+  /** آخر نتيجة للنسخ على الفولدر الخارجي (فلاشة): رسالة عربية لو فشلت، أو وقت آخر نجاح. */
+  lastExternalError: string | null = null;
+  lastExternalOkAt: string | null = null;
   dir() {
     const d = process.env.BACKUP_DIR ?? join(process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa'), 'backups');
     mkdirSync(d, { recursive: true });
@@ -44,7 +47,53 @@ export class BackupService implements OnModuleInit {
       .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
-  status() { return { folder: this.dir(), lastError: this.lastError, keep: KEEP, daily: true }; }
+  async status() {
+    let external = '';
+    try { external = await this.externalDir(); } catch { /* no shop open yet */ }
+    return { folder: this.dir(), lastError: this.lastError, keep: KEEP, daily: true, externalDir: external,
+      lastExternalError: this.lastExternalError, lastExternalOkAt: this.lastExternalOkAt };
+  }
+
+  /** الفولدر الخارجي اللي صاحب المحل اختاره (فلاشة عادةً). فاضي = النسخ الخارجي مقفول. */
+  async externalDir(): Promise<string> {
+    const r = await this.db.setting.findUnique({ where: { key: 'backupExternalDir' } });
+    return (r?.value ?? '').trim();
+  }
+
+  /** نسخة على الفولدر الخارجي بعد كل نسخة عادية. فلاشة مش متوصلة = تنبيه عربي، مش فشل للنسخة نفسها. */
+  private async copyOut(name: string) {
+    let dir = '';
+    try { dir = await this.externalDir(); } catch { return; }
+    if (!dir) { this.lastExternalError = null; return; }
+    const src = join(this.dir(), name);
+    try {
+      if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+        this.lastExternalError = `الفولدر «${dir}» مش موجود (الفلاشة مش متوصلة؟). وصّلها أو اختار فولدر تاني من الإعدادات.`;
+        return;
+      }
+      const to = join(dir, name);
+      copyFileSync(src, to);
+      if (statSync(to).size !== statSync(src).size) throw new Error('copy size mismatch');
+      this.lastExternalOkAt = new Date().toISOString();
+      this.lastExternalError = null;
+      // الفولدر الخارجي ميفضلش يتملي: آخر 30 نسخة بس
+      const olds = readdirSync(dir).filter(f => /^almarwa-.*\.json\.gz$/.test(f))
+        .map(f => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
+      for (const o of olds.slice(30)) unlinkSync(join(dir, o.f));
+    } catch {
+      this.lastExternalError = `مقدرناش نكتب النسخة على «${dir}». اتأكد إن الفلاشة متوصلة ومش مقفولة للكتابة، أو اختار فولدر تاني من الإعدادات.`;
+    }
+  }
+
+  /** يتأكد إن الفولدر الخارجي موجود والكتابة فيه شغالة، قبل ما صاحب المحل يعتمد عليه. */
+  async checkExternal(dir?: string) {
+    const d = (dir ?? (await this.externalDir())).trim();
+    if (!d) fail('مفيش فولدر خارجي متظبط.', 'اختار الفولدر اللي عايز النسخة اليومية تتنسخ فيه (فلاشة مثلًا).');
+    if (!existsSync(d) || !statSync(d).isDirectory()) fail(`الفولدر «${d}» مش موجود.`, 'وصّل الفلاشة الأول (أو اعمل الفولدر)، وبعدين اختاره من الإعدادات تاني.', 409);
+    try { const t = join(d, '.almarwa-write-test'); writeFileSync(t, 'ok'); unlinkSync(t); }
+    catch { fail(`مقدرناش نكتب في «${d}».`, 'الفلاشة مقفولة للكتابة أو عليها حماية. شيل الحماية أو اختار فولدر تاني.', 409); }
+    return { ok: true, dir: d };
+  }
 
   /** Once a day: if no automatic copy was made today (shop's local date), make one. Checked hourly, so a PC that was off at night still gets today's copy. */
   async autoIfDue() {
@@ -80,7 +129,8 @@ export class BackupService implements OnModuleInit {
     const ok = TABLES.every(t => back.data[t]?.length === snap.data[t].length);
     if (!ok) { unlinkSync(path); fail('النسخة الاحتياطية طلعت ناقصة.', 'اتأكد من مساحة القرص الفاضية وجرّب تاني. النسخ القديمة لسه موجودة.', 500); }
     for (const kind of [true, false]) for (const old of this.list().filter(f => f.auto === kind).slice(KEEP)) unlinkSync(join(this.dir(), old.file));
-    return { file: name, bytes: statSync(path).size, rows: Object.fromEntries(TABLES.map(t => [t, snap.data[t].length])) };
+    await this.copyOut(name); // نسخة على الفلاشة لو صاحب المحل ظابطها
+    return { file: name, bytes: statSync(path).size, rows: Object.fromEntries(TABLES.map(t => [t, snap.data[t].length])), externalError: this.lastExternalError };
   }
 
   /** Saves a backup file picked from disk (base64 of the .json.gz) into the backups folder so it can be restored like any other copy. */

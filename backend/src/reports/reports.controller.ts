@@ -139,6 +139,38 @@ export class ReportsController {
       differencePiasters: s.countedPiasters === null || s.expectedPiasters === null ? null : s.countedPiasters - s.expectedPiasters })) };
   }
 
+  /**
+   * إقفال الكاشير اليومي: يوم واحد، ولكل كاشير مبيعاته ونقديته وآجله ومرتجعه،
+   * والدرج: المتوقع والمعدود والفرق (بالموجب زيادة، بالسالب عجز).
+   */
+  @Need('reports') @Get('cashier-day') async cashierDay(@Query('date') date?: string) {
+    const q = range(date, date);
+    const { sales, returns } = await this.load(q);
+    const users = await this.db.user.findMany({ select: { id: true, fullName: true } });
+    const name = new Map(users.map(u => [u.id, u.fullName]));
+    const shifts = await this.db.shift.findMany({ where: { openedAt: { gte: q.start, lt: q.end } }, orderBy: { id: 'asc' } });
+    const m = new Map<number, any>();
+    const row = (id: number) => { if (!m.has(id)) m.set(id, { userId: id, name: name.get(id) ?? '-', shifts: 0, openShifts: 0, count: 0,
+      salesPiasters: 0, cashPiasters: 0, cardPiasters: 0, creditPiasters: 0, returnsPiasters: 0, expectedPiasters: 0, countedPiasters: 0, differencePiasters: 0 }); return m.get(id); };
+    for (const s of shifts) {
+      const r = row(s.userId); r.shifts++;
+      if (s.closedAt == null) r.openShifts++;
+      if (s.expectedPiasters != null) r.expectedPiasters += s.expectedPiasters;
+      if (s.countedPiasters != null) { r.countedPiasters += s.countedPiasters; r.differencePiasters += s.countedPiasters - (s.expectedPiasters ?? 0); }
+    }
+    for (const s of sales) {
+      const r = row(s.userId); r.count++; r.salesPiasters += s.totalPiasters;
+      const cash = s.cashPiasters - s.changePiasters;
+      r.cashPiasters += cash; r.cardPiasters += s.cardPiasters; r.creditPiasters += s.totalPiasters - cash - s.cardPiasters;
+    }
+    for (const x of returns) row(x.userId).returnsPiasters += x.refundTotalPiasters;
+    const rows = [...m.values()].sort((a, b) => b.salesPiasters - a.salesPiasters);
+    const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
+    return { date: q.from, openShifts: sum('openShifts'), rows,
+      totals: { shifts: sum('shifts'), count: sum('count'), salesPiasters: sum('salesPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
+        creditPiasters: sum('creditPiasters'), returnsPiasters: sum('returnsPiasters'), expectedPiasters: sum('expectedPiasters'), countedPiasters: sum('countedPiasters'), differencePiasters: sum('differencePiasters') } };
+  }
+
   @Need('reports') @Get('returns') async returnsReport(@Query('from') from?: string, @Query('to') to?: string) {
     const q = range(from, to), { returns } = await this.load(q);
     const users = await this.db.user.findMany({ select: { id: true, fullName: true } });

@@ -15,15 +15,34 @@ export class AlertsController {
     for (const a of rows) {
       const last = await this.db.purchaseLine.findFirst({ where: { itemId: a.itemId, purchase: { supplierId: { not: null } } }, orderBy: { id: 'desc' }, select: { purchase: { select: { supplier: { select: { name: true } } } } } });
       const target = a.item.minStock * 2; // suggested: refill up to twice the reorder point
-      out.push({ id: a.id, createdAt: a.createdAt, item: { id: a.item.id, name: a.item.name, unitType: a.item.unitType, barcode: a.item.barcode, shelf: a.item.shelf },
+      out.push({ id: a.id, createdAt: a.createdAt, kind: a.item.stock <= 0 ? 'OUT' : 'LOW', item: { id: a.item.id, name: a.item.name, unitType: a.item.unitType, barcode: a.item.barcode, shelf: a.item.shelf },
         stock: a.item.stock, minStock: a.item.minStock, suggestedQty: Math.max(target - a.item.stock, 1), supplierId: a.item.supplierId ?? null, supplierName: (a.item.supplierId != null ? sup.get(a.item.supplierId) : null) ?? last?.purchase.supplier?.name ?? null });
     }
     return out;
   }
 
+  /** التنبيهات مقسومة نوعين: OUT = صنف خلص من المخزون (نواقص)، LOW = وصل حد الطلب لسه فيه منه. */
   @Get() async open() {
-    const rows = await this.db.stockAlert.findMany({ where: { resolvedAt: null }, orderBy: { createdAt: 'asc' }, include: { item: true } });
-    return { count: rows.length, rows: await this.withDetails(rows) };
+    const alerts = await this.db.stockAlert.findMany({ where: { resolvedAt: null }, orderBy: { createdAt: 'asc' }, include: { item: true } });
+    const rows = await this.withDetails(alerts);
+    // صنف كان في المحل وخلص ومفيش عليه تنبيه مفتوح (مثال: حد الطلب صفر) لسه لازم يظهر في النواقص عشان يتعمّر.
+    // الصنف اللي لسه ما دخلش المخزن أصلاً مش «ناقص»: بيتجاهل لحد أول استلام.
+    const gone = await this.db.item.findMany({
+      where: { active: true, stock: { lte: 0 }, alerts: { none: { resolvedAt: null } } },
+      select: { id: true, name: true, unitType: true, barcode: true, shelf: true, stock: true, minStock: true, supplierId: true },
+      orderBy: { name: 'asc' }, take: 500,
+    });
+    const moved = gone.length ? new Set((await this.db.stockMove.findMany({ where: { itemId: { in: gone.map(g => g.id) } }, select: { itemId: true }, distinct: ['itemId'] })).map(m => m.itemId)) : new Set<number>();
+    const bare = gone.filter(g => moved.has(g.id));
+    const supIds = [...new Set(bare.map(b => b.supplierId).filter((x): x is number => x != null))];
+    const sup = new Map((supIds.length ? await this.db.party.findMany({ where: { id: { in: supIds } }, select: { id: true, name: true } }) : []).map(p => [p.id, p.name]));
+    const extra = bare.map(it => ({ id: null, createdAt: null, kind: 'OUT',
+      item: { id: it.id, name: it.name, unitType: it.unitType, barcode: it.barcode, shelf: it.shelf },
+      stock: it.stock, minStock: it.minStock, suggestedQty: Math.max(it.minStock * 2 - it.stock, 1),
+      supplierId: it.supplierId ?? null, supplierName: it.supplierId != null ? sup.get(it.supplierId) ?? null : null }));
+    const all = [...rows, ...extra];
+    const out = all.filter(r => r.kind === 'OUT').length;
+    return { count: all.length, counts: { out, low: all.length - out }, rows: all };
   }
 
   /** Closed alerts: ordered (with the purchase number) or dismissed (with who, when and why). */

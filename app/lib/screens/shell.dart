@@ -12,6 +12,7 @@ import 'stock.dart';
 import 'shift.dart';
 import 'reports.dart';
 import 'settings.dart';
+import 'printing_screen.dart';
 import 'audit.dart';
 import 'activation.dart';
 import 'users.dart';
@@ -164,10 +165,13 @@ class _ShellState extends State<Shell> {
         onSkip: lic!['mode'] == 'expired' ? null : () => setState(() => showAct = false));
     }
 
+    // مكان صفحة التنبيهات في القايمة، عشان زر «افتح التنبيهات» في المخزون يودّي عليها
+    var alertsIdx = -1;
     final pages = <(String, IconData, Widget)>[
       if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
       if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
-      if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api)),
+      if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api,
+        onOpenAlerts: () { if (alertsIdx >= 0 && mounted) setState(() => i = alertsIdx); })),
       if (api.can('sell') || api.can('shifts_all')) ('الوردية', Icons.access_time, ShiftScreen(api: api)),
       if (api.can('purchase')) ('الشراء', Icons.shopping_cart_outlined, PurchasesScreen(api: api)),
       if (api.can('reports')) ('فواتير البيع', Icons.receipt_long, InvoicesScreen(api: api)),
@@ -179,8 +183,10 @@ class _ShellState extends State<Shell> {
       if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(key: const ValueKey('parties-SUPPLIER'), api: api, kind: 'SUPPLIER')),
       if (owner) ('سجل العمليات', Icons.fact_check_outlined, AuditScreen(api: api)),
       if (owner) ('المستخدمون', Icons.group, UsersScreen(api: api)),
+      if (owner) ('الطباعة', Icons.print_outlined, PrintingScreen(api: api)),
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];
+    alertsIdx = pages.indexWhere((p) => p.$1.startsWith('التنبيهات'));
     if (i >= pages.length) i = 0;
     final pr = widget.prefs;
     const rail = Brand.navy;

@@ -6,8 +6,10 @@ import '../printing_pdf.dart';
 import 'ui.dart';
 
 class StockScreen extends StatefulWidget {
-  const StockScreen({super.key, required this.api});
+  const StockScreen({super.key, required this.api, this.onOpenAlerts});
   final Api api;
+  /// يفتح مركز التنبيهات من غير ما يلف في القايمة. null لو الشاشة مش جوّه البرنامج الكامل.
+  final VoidCallback? onOpenAlerts;
   @override
   State<StockScreen> createState() => _StockScreenState();
 }
@@ -220,16 +222,20 @@ class _StockScreenState extends State<StockScreen> {
       padding: const EdgeInsets.all(12),
       child: Column(children: [
         if (canCount) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
+        // سطر قصير بدل حيطة الأسماء: العدد بس، والتفاصيل في مركز التنبيهات
         if (low.isNotEmpty) Container(
           key: const Key('lowBanner'),
           width: double.infinity,
           margin: const EdgeInsets.only(top: 8, bottom: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(color: Colors.orange.shade100, borderRadius: BorderRadius.circular(8)),
           child: Row(children: [
             const Icon(Icons.warning_amber_rounded, size: 18, color: Colors.black54),
             const SizedBox(width: 8),
-            Expanded(child: Text('أصناف تحت حد الطلب: ${low.map((l) => l['name']).join('، ')}')),
+            Expanded(child: Text('نواقص: ${low.where((l) => ((l['stock'] as num?) ?? 0) <= 0).length}  -  تحت حد الطلب: ${low.where((l) => ((l['stock'] as num?) ?? 0) > 0).length}',
+              key: const Key('lowBannerCounts'))),
+            if (widget.onOpenAlerts != null && widget.api.can('purchase'))
+              TextButton(key: const Key('openAlertsFromStock'), onPressed: widget.onOpenAlerts, child: const Text('افتح التنبيهات')),
           ]),
         ),
         Expanded(child: ListView(children: [

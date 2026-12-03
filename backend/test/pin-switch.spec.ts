@@ -22,11 +22,13 @@ describe('PIN quick-switch (item 13, off by default: only users the owner gave a
   });
   afterAll(async () => { await app.close(); });
 
-  it('the owner sets and clears the PIN from the user edit, validated 4-8 digits', async () => {
+  it('the owner sets and clears the PIN from the user edit, validated 3-8 digits', async () => {
     for (const bad of ['12', '123456789', '12a4']) {
       const r = await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: bad });
-      expect(r.status).toBe(400); expect(r.body.fix).toContain('من 4 لـ 8');
+      expect(r.status).toBe(400); expect(r.body.fix).toContain('من 3 لـ 8');
     }
+    // a short PIN is fine now: three digits is the floor
+    await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: '123' }).expect(200);
     const ok = await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: '4321' }).expect(200);
     expect(ok.body.hasPin).toBe(true);
     expect((ok.body as any).pinHash).toBeUndefined();

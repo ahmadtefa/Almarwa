@@ -39,7 +39,7 @@ void main() {
     expect(next.top - fieldBox.bottom, greaterThanOrEqualTo(8), reason: 'fields have space between them');
   });
 
-  testWidgets('Settings: the printer list is not requested until the owner asks', (t) async {
+  testWidgets('Settings: الطباعة اتنقلت لقايمة «الطباعة»، مفيش اختيار طابعة هنا', (t) async {
     SharedPreferences.setMockInitialValues({});
     t.view.physicalSize = const Size(1366, 1400); t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -47,9 +47,11 @@ void main() {
     await t.pumpWidget(MaterialApp(locale: const Locale('ar'), supportedLocales: const [Locale('ar')], localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Scaffold(body: SettingsScreen(api: api))));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.byKey(const Key('listPrinters')), 300, scrollable: find.byType(Scrollable).first);
-    expect(find.byKey(const Key('listPrinters')), findsOneWidget);
-    expect(find.text('اعرض الطابعات'), findsOneWidget);
+    await t.scrollUntilVisible(find.byKey(const Key('printingMoved')), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.byKey(const Key('printingMoved')), findsOneWidget);
+    expect(find.textContaining('قايمة «الطباعة»'), findsOneWidget);
+    expect(find.byKey(const Key('printerPick')), findsNothing);
+    expect(find.byKey(const Key('labelPrinterPick')), findsNothing);
     expect(t.takeException(), isNull);
   });
 }
