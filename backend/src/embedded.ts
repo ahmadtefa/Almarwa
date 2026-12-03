@@ -45,6 +45,24 @@ async function dbHasData(port: number, password: string): Promise<boolean> {
 }
 
 /**
+ * A private PostgreSQL that is already running on this data folder, read from postmaster.pid
+ * (line 1 = pid, line 4 = port). Used after an upgrade: the previous install's database can still be running,
+ * and a second one on the same folder always fails, which leaves the app with no server.
+ */
+export function runningPostmaster(pgDir: string): { pid: number; port: number } | null {
+  try {
+    const f = join(pgDir, 'postmaster.pid');
+    if (!existsSync(f)) return null;
+    const lines = readFileSync(f, 'utf8').split(/\r?\n/);
+    const pid = Number(lines[0]);
+    const port = Number(lines[3]);
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port) || port < 1024 || port > 65535) return null;
+    try { process.kill(pid, 0); } catch { return null; } // pid file left behind by a database that is not running
+    return { pid, port };
+  } catch { return null; }
+}
+
+/**
  * Single-install mode: when DATABASE_URL is not set, run a private PostgreSQL
  * (npm "embedded-postgres") inside the data folder and apply the schema.
  * Called once, from the primary process only.
@@ -60,9 +78,15 @@ export async function ensureDatabase(): Promise<void> {
     const tmp = join(dataDir, 'tmp');
     mkdirSync(tmp, { recursive: true });
     process.env.TEMP = tmp; process.env.TMP = tmp; process.env.TMPDIR = tmp;
-    // own private port range (never 5432, which a shared PostgreSQL such as KAYAN's may use); a busy port is skipped
-    const port = await resolvePort({ name: 'قاعدة البيانات', envName: 'ALMARWA_PG_PORT', env: process.env.ALMARWA_PG_PORT, start: 55432, count: 20 });
     const password = process.env.ALMARWA_PG_PASSWORD ?? 'almarwa-local';
+    const fresh = !existsSync(join(pgDir, 'PG_VERSION'));
+    // An upgrade can leave the previous install's database running (its files were in use, or it runs under another
+    // Windows account). Start on top of it: a second PostgreSQL on the same folder always fails, and then the app has
+    // no server at all. Only a database that answers with our own user and password is reused.
+    const running = fresh ? null : runningPostmaster(pgDir);
+    const reuse = running && (await dbEncoding(running.port, password)) ? running.port : null;
+    // own private port range (never 5432, which a shared PostgreSQL such as KAYAN's may use); a busy port is skipped
+    const port = reuse ?? await resolvePort({ name: 'قاعدة البيانات', envName: 'ALMARWA_PG_PORT', env: process.env.ALMARWA_PG_PORT, start: 55432, count: 20 });
     // embedded-postgres is ESM-only; a real dynamic import survives the CommonJS build
     tolerateRefusedChmodOnWindows();
     const esmImport = new Function('m', 'return import(m)') as (m: string) => Promise<any>;
@@ -70,18 +94,20 @@ export async function ensureDatabase(): Promise<void> {
     // UTF8 always: the Windows locale may pick WIN1252/1256, which cannot store every Arabic letter. Locale C = plain, predictable ordering.
     const make = () => new EmbeddedPostgres({ databaseDir: pgDir, user: 'almarwa', password, port, persistent: true, initdbFlags: ['--encoding=UTF8', '--locale=C'] });
     let pg = make();
-    let fresh = !existsSync(join(pgDir, 'PG_VERSION'));
     const step = async (what: string, f: () => Promise<unknown>) => {
       try { await f(); } catch (e: any) {
         const detail = e instanceof Error ? e.message : (e === undefined || e === null ? '' : typeof e === 'string' ? e : JSON.stringify(e));
         throw new Error(`فشل ${what} لقاعدة البيانات: ${detail || 'بدون تفاصيل'}. لو الرسالة بتقول إن التشغيل بصلاحيات Administrator مش مسموح، شغّل البرنامج من حساب ويندوز عادي. وشوف إن فيه مساحة فاضية على القرص.`);
       }
     };
-    stamp(fresh ? 'تجهيز قاعدة بيانات جديدة (أول مرة، ممكن ياخد دقيقة أو أكتر)...' : 'تشغيل قاعدة البيانات...');
-    if (fresh) await step('تجهيز', () => pg.initialise());
-    await step('تشغيل', () => pg.start());
-    if (fresh) await pg.createDatabase('almarwa');
+    if (reuse) stamp('قاعدة البيانات شغالة من نسخة سابقة على نفس المجلد، هنكمل عليها من غير ما نشغّل واحدة تانية.');
     else {
+      stamp(fresh ? 'تجهيز قاعدة بيانات جديدة (أول مرة، ممكن ياخد دقيقة أو أكتر)...' : 'تشغيل قاعدة البيانات...');
+      if (fresh) await step('تجهيز', () => pg.initialise());
+      await step('تشغيل', () => pg.start());
+    }
+    if (fresh) await pg.createDatabase('almarwa');
+    else if (!reuse) {
       // a data folder made by an older start may use a non-UTF8 encoding: reset it if empty, otherwise explain clearly
       const enc = await dbEncoding(port, password);
       if (enc && enc !== 'UTF8') {
@@ -99,15 +125,17 @@ export async function ensureDatabase(): Promise<void> {
         await step('تجهيز', () => pg.initialise());
         await step('تشغيل', () => pg.start());
         await pg.createDatabase('almarwa');
-        fresh = true;
       }
     }
     stamp('قاعدة البيانات شغالة.');
     process.env.DATABASE_URL = `postgresql://almarwa:${password}@localhost:${port}/almarwa`;
     process.env.ALMARWA_DATA = dataDir;
-    const stop = async () => { try { await pg.stop(); } finally { process.exit(0); } };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
+    if (!reuse) {
+      // only a database we started is ours to stop; one left by the previous install keeps running for the next start
+      const stop = async () => { try { await pg.stop(); } finally { process.exit(0); } };
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+    }
   }
   // per-install random signing secret, kept in the data folder (never a shared default)
   if (!process.env.JWT_SECRET) {
