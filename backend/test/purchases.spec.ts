@@ -134,6 +134,21 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     expect(r.body.salesLines[0].saleNumber).toBe(2);
     expect(r.body.salesLines[0].seller).toBe('صاحب المحل');
     expect(typeof r.body.item.costPiasters).toBe('number'); // the owner may see cost
+    const purMove = r.body.moves.find((m: any) => m.type === 'PURCHASE');
+    expect(purMove.party).toBe('مورد الشاي'); // اسم المورد جاي مع حركة الشراء عشان البحث بالاسم
+    expect(typeof r.body.salesLines[0].customer).toBe('string');
+  });
+
+  it('item card: the customer name comes with the sale row, so the card can be searched by name', async () => {
+    const tea = (await db.item.findFirst({ where: { name: 'شاي' } }))!;
+    const cust = (await request(h()).post('/parties').set(auth()).send({ name: 'أستاذة سامية', kind: 'CUSTOMER' })).body;
+    // بنربط عميل بفاتورة مدفوعة موجودة (بدون ما نغيّر مخزون ولا أرصدة) ونتأكد إن اسمه جاي مع سطر البيع
+    const sale2 = (await db.sale.findFirst({ where: { number: 2 } }))!;
+    await db.sale.update({ where: { id: sale2.id }, data: { partyId: cust.id } });
+    const card = await request(h()).get(`/items/${tea.id}/card`).set(auth());
+    const row = card.body.salesLines.find((l: any) => l.saleNumber === 2);
+    expect(row.customer).toBe('أستاذة سامية');
+    expect(row.seller).toBeTruthy();
   });
 
   it('cost is not sent to a user without the cost permission, in the card or in the stocktake answer', async () => {

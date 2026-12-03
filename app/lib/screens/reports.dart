@@ -1,9 +1,5 @@
 import '../shop_brand.dart';
 import '../scroll_area.dart';
-import 'dart:convert';
-import 'dart:io' show File;
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import '../api.dart';
@@ -11,6 +7,7 @@ import '../money.dart';
 import '../print_actions.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../printing_pdf.dart';
+import '../exporter.dart';
 import 'ui.dart';
 
 String dayText(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -27,7 +24,8 @@ class ReportTable {
 
 String csvOf(ReportTable t) {
   String q(String v) => '"${v.replaceAll('"', '""')}"';
-  final lines = [t.headers.map(q).join(','), for (final r in t.rows) r.map(q).join(','), if (t.totals != null) t.totals!.map(q).join(',')];
+  // the total first (أحمد: يشوفه من غير ما ينزّل)، and once more at the bottom out of habit
+  final lines = [t.headers.map(q).join(','), if (t.totals != null) t.totals!.map(q).join(','), for (final r in t.rows) r.map(q).join(','), if (t.totals != null) t.totals!.map(q).join(',')];
   return '\uFEFF${lines.join('\r\n')}\r\n'; // BOM so Excel reads Arabic
 }
 
@@ -159,15 +157,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   String get period => tab == 'stock' || tab == 'expiry' ? 'الآن' : tab == 'pnl' ? 'شهر $month' : tab == 'balances' ? 'حتى النهارده' : 'من ${dayText(from)} إلى ${dayText(to)}';
 
-  Future<void> _csv(ReportTable t) async {
-    try {
-      final bytes = utf8.encode(csvOf(t));
-      final path = await FilePicker.platform.saveFile(dialogTitle: 'حفظ التقرير', fileName: 'تقرير-${dayText(from)}-${dayText(to)}.csv', bytes: kIsWeb ? bytes : null, type: FileType.custom, allowedExtensions: ['csv']);
-      if (path != null && !kIsWeb) await File(path).writeAsBytes(bytes);
-      if (path != null && mounted) toast(context, 'اتحفظ التقرير. افتحه بالإكسل.');
-    } catch (_) {
-      if (mounted) toast(context, 'تعذر حفظ الملف. اختار مكان تاني وجرّب تاني.', error: true);
-    }
+  // تصدير التقرير: إكسل حقيقي (.xlsx) أو ملف PDF - الاتنين بسطر الإجمالي فوق (أحمد ٢١:٠٤)
+  Future<void> _excel(ReportTable t) => saveExportFile(context, title: 'حفظ التقرير إكسل', fileName: 'تقرير-${dayText(from)}-${dayText(to)}.xlsx', bytes: buildXlsx(sheetName: t.title, headers: t.headers, rows: t.rows, totals: t.totals), ext: 'xlsx', saved: 'اتحفظ التقرير. افتحه بالإكسل.');
+
+  Future<void> _pdf(ReportTable t) async {
+    final bytes = await buildTablePdf(shop: shopName, logo: decodeLogo(logo), title: t.title, period: period, headers: t.headers, rows: t.rows, totals: t.totals);
+    if (mounted) await saveExportFile(context, title: 'حفظ التقرير PDF', fileName: 'تقرير-${dayText(from)}-${dayText(to)}.pdf', bytes: bytes, ext: 'pdf', saved: 'اتحفظ التقرير PDF.');
   }
 
   Future<void> _print(ReportTable t) async {
@@ -206,7 +201,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
               onSelected: (_) { setState(() { priceFilter = f.$1; data = null; }); _load(); }),
         ],
         if (t != null) ...[
-          OutlinedButton.icon(key: const Key('exportCsv'), onPressed: () => _csv(t), icon: const Icon(Icons.table_view), label: const Text('تصدير إكسل')),
+          OutlinedButton.icon(key: const Key('exportExcel'), onPressed: () => _excel(t), icon: const Icon(Icons.table_view), label: const Text('إكسل')),
+          OutlinedButton.icon(key: const Key('exportPdf'), onPressed: () => _pdf(t), icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('PDF')),
           OutlinedButton.icon(key: const Key('printReport'), onPressed: () => _print(t), icon: const Icon(Icons.print), label: const Text('طباعة')),
         ],
       ]),
@@ -278,6 +274,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
         key: const Key('reportTable'),
         columns: [for (final h in t.headers) DataColumn(label: Text(h, style: const TextStyle(fontWeight: FontWeight.bold)))],
         rows: [
+          // الإجمالي أول صف: بلون مختلف وخط أكبر شوية، قبل أي سكرول
+          if (t.totals != null) DataRow(color: WidgetStatePropertyAll(Theme.of(context).colorScheme.primaryContainer), cells: [for (final c in t.totals!) DataCell(Text(c, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)))]),
           for (final r in t.rows) DataRow(cells: [for (final c in r) DataCell(Text(c))]),
           if (t.totals != null) DataRow(color: WidgetStatePropertyAll(Theme.of(context).colorScheme.primaryContainer), cells: [for (final c in t.totals!) DataCell(Text(c, style: const TextStyle(fontWeight: FontWeight.bold)))]),
         ],

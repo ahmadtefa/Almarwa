@@ -377,7 +377,8 @@ export class SalesService {
     const back = new Map<number, number>();
     for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);
     const { returns, passwordHash, ...rest } = s as any;
-    return { ...rest, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
+    // paidPiasters = what the customer actually paid toward the bill (the invoice screen and the receipt read it)
+    return { ...rest, paidPiasters: s.totalPiasters - s.creditPiasters, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
   }
 
   /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */

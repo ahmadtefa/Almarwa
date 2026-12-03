@@ -298,9 +298,23 @@ export class ItemsController {
     const moves = await this.db.stockMove.findMany({ where: { itemId: id, at: { gte: start, lt: end } }, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: 500 });
     // running balance: walk back from the current stock
     let bal = it.stock;
-    const rows = moves.map(m => { const r = { at: m.at, type: m.type, qty: m.qty, note: m.note, balance: bal }; bal -= m.qty; return r; });
+    const rows = moves.map(m => { const r = { at: m.at, type: m.type, qty: m.qty, note: m.note, refSaleId: m.refSaleId, party: '', balance: bal }; bal -= m.qty; return r; });
+    // اسم العميل على حركة البيع واسم المورد على حركة الشراء، عشان كارت الصنف يتفلتر بالاسم
+    const saleIds = [...new Set(rows.map(r => r.refSaleId).filter((v): v is number => v != null))];
+    if (saleIds.length) {
+      const ss = await this.db.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, party: { select: { name: true } } } });
+      const byId = new Map(ss.map(s => [s.id, s.party?.name ?? '']));
+      for (const r of rows) if (r.refSaleId != null) r.party = byId.get(r.refSaleId) ?? '';
+    }
+    const purNo = (note?: string | null) => Number(/فاتورة شراء\s+(\d+)/.exec(note ?? '')?.[1] ?? 0);
+    const purNums = [...new Set(rows.map(r => purNo(r.note)).filter(n => n > 0))];
+    if (purNums.length) {
+      const pp = await this.db.purchase.findMany({ where: { number: { in: purNums } }, select: { number: true, supplier: { select: { name: true } } } });
+      const byNo = new Map(pp.map(p => [p.number, p.supplier?.name ?? '']));
+      for (const r of rows) { const n = purNo(r.note); if (n) r.party = byNo.get(n) ?? ''; }
+    }
     const sales = await this.db.saleLine.findMany({ where: { itemId: id, sale: { at: { gte: start, lt: end }, status: { not: 'VOID' } } }, orderBy: [{ sale: { number: 'desc' } }],
-      include: { sale: { select: { number: true, at: true, discountPiasters: true, subtotalPiasters: true, user: { select: { fullName: true } } } } } });
+      include: { sale: { select: { number: true, at: true, discountPiasters: true, subtotalPiasters: true, party: { select: { name: true } }, user: { select: { fullName: true } } } } } });
     const w = it.unitType === 'WEIGHT';
     const soldQty = sales.reduce((a, l) => a + l.qty * l.unitFactor, 0);
     const salesPiasters = sales.reduce((a, l) => a + (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters, 0);
@@ -315,7 +329,7 @@ export class ItemsController {
       // every sale of this item in the period, with who sold it (empty when the row has no seller, e.g. very old data)
       salesLines: sales.map(l => ({ saleNumber: l.sale.number, at: l.sale.at, qty: l.qty * l.unitFactor,
         amountPiasters: (w ? Math.round((l.unitPricePiasters * l.qty) / 1000) : l.unitPricePiasters * l.qty) - l.lineDiscountPiasters,
-        seller: l.sale.user?.fullName ?? '' })),
+        seller: l.sale.user?.fullName ?? '', customer: l.sale.party?.name ?? '' })),
       totals: { soldQty, salesPiasters, costPiasters, profitPiasters: salesPiasters - costPiasters, purchasedQty: purchased.reduce((a, l) => a + l.qty, 0), purchasedPiasters: purchased.reduce((a, l) => a + l.amountPiasters, 0) } };
   }
   /** سعر الجملة: صفر يعني الصنف مالوش سعر جملة، والبيع بالجملة بيرجع لسعر القطاعي. */

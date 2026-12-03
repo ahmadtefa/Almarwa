@@ -38,12 +38,26 @@ describe('Almarwa lite backend', () => {
     expect(over.status).toBe(400); expect(over.body.what).toContain('شاي');
     const s = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: item.id, qty: 2 }], cashPiasters: 2500 });
     expect(s.status).toBe(201); expect(s.body.number).toBe(1); expect(s.body.changePiasters).toBe(500);
+    // the invoice screen reads المدفوع from the detail call: total 2000, nothing on credit
+    const detail = await request(h).get('/sales/1').set(auth());
+    expect(detail.status).toBe(200); expect(detail.body.paidPiasters).toBe(2000);
     expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(3);
     await request(h).post('/sales/1/return').set(auth()).expect(201);
     await request(h).post('/sales/1/return').set(auth()).expect(400);
     expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(5);
     const c = await request(h).post('/shift/close').set(auth()).send({ countedPiasters: 5000 }); // 5000 float + 2000 net cash kept - 2000 cash refunded
     expect(c.body.expectedPiasters).toBe(5000); expect(c.body.differencePiasters).toBe(0);
+  });
+  it('invoice detail: paidPiasters = total - credit on a part-paid sale', async () => {
+    const h = app.getHttpServer();
+    await request(h).post('/shift/open').set(auth()).send({ floatPiasters: 0 });
+    const item = (await request(h).post('/items').set(auth()).send({ name: 'زيت', pricePiasters: 1000 })).body;
+    await request(h).post('/stock/receive').set(auth()).send({ itemId: item.id, qty: 5 });
+    const cust = (await request(h).post('/parties').set(auth()).send({ name: 'عميل آجل', kind: 'CUSTOMER' })).body;
+    const s = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: item.id, qty: 2 }], cashPiasters: 500, partyId: cust.id });
+    expect(s.status).toBe(201); expect(s.body.creditPiasters).toBe(1500);
+    const d = await request(h).get(`/sales/${s.body.number}`).set(auth());
+    expect(d.body.totalPiasters).toBe(2000); expect(d.body.paidPiasters).toBe(500);
   });
   it('concurrent sales never oversell and numbers are gapless', async () => {
     const h = app.getHttpServer();

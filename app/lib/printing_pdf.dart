@@ -167,8 +167,10 @@ Future<Uint8List> buildTablePdf({required String shop, Uint8List? logo, required
       pw.SizedBox(height: 8),
     ]),
     build: (_) => [
+      // the total is the first data row and wears the header's grey+bold (headerCount 2), and repeats at the bottom
       pw.TableHelper.fromTextArray(
-        headers: headers, data: [...rows, if (totals != null) totals],
+        headers: headers, data: [if (totals != null) totals, ...rows, if (totals != null) totals],
+        headerCount: totals != null ? 2 : 1,
         cellStyle: const pw.TextStyle(fontSize: 9), headerStyle: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
         headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300), cellAlignment: pw.Alignment.center,
         border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.4),

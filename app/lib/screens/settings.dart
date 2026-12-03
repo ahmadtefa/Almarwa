@@ -208,24 +208,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return '$m - $left - عدد المستخدمين ${lic!['seats']}';
   }
 
+  /// Restore/backup replace the whole shop: on a slow PC that takes minutes, way past the normal 15-second call limit.
+  static const _slow = Duration(minutes: 10);
+
+  /// Blocks the screen with a spinner while the server works, so a long restore never looks like a dead server.
+  void _showBusy(String msg) {
+    showDialog(context: context, barrierDismissible: false, builder: (_) => PopScope(canPop: false, child: AlertDialog(
+      content: Row(children: [const CircularProgressIndicator(), const SizedBox(width: 16), Expanded(child: Text(msg))]))));
+  }
+
+  void _hideBusy() { if (mounted) Navigator.of(context, rootNavigator: true).pop(); }
+
   Future<void> _restore(String file, String title) async {
     final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true, 
       title: const Text('استرجاع نسخة'),
       content: Text('هترجّع بيانات المحل زي ما كانت وقت: $title.\nأي بيع أو تعديل بعد الوقت ده هيتشال. وبنعمل نسخة من الحالي قبلها عشان تقدر ترجع لها.\nتكمل؟'),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(key: const Key('confirmRestore'), onPressed: () => Navigator.pop(context, true), child: const Text('أيوه، استرجع'))]));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/backup/restore', {'file': file}));
+    _showBusy('جاري الاسترجاع... ممكن ياخد كام دقيقة لو النسخة كبيرة أو الجهاز بطيء. متقفلش البرنامج.');
+    final r = await guard(context, () => widget.api.post('/backup/restore', {'file': file}, _slow));
+    _hideBusy();
     if (r != null && mounted) { toast(context, 'اتسترجعت النسخة.'); _load(); }
   }
 
   /// Makes the backup, then asks where to save a copy (the server keeps its own copy too).
   Future<void> _backupNow() async {
-    final r = await guard(context, () => widget.api.post('/backup/now'));
+    _showBusy('جاري عمل النسخة الاحتياطية... ممكن تاخد دقيقة لو البيانات كبيرة.');
+    final r = await guard(context, () => widget.api.post('/backup/now', null, _slow));
+    _hideBusy();
     if (r == null || !mounted) return;
     _load();
     final file = (r as Map)['file'] as String;
     try {
-      final got = await widget.api.get('/backup/file/$file');
+      final got = await widget.api.get('/backup/file/$file', timeout: _slow);
       final bytes = base64Decode((got as Map)['data'] as String);
       final path = await FilePicker.platform.saveFile(dialogTitle: 'اختار مكان حفظ النسخة الاحتياطية', fileName: file, bytes: kIsWeb ? bytes : null);
       if (path == null) { if (mounted) toast(context, 'اتعملت نسخة احتياطية على الجهاز، ومحفظتش نسخة في مكان تاني.'); return; }
@@ -242,7 +257,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final bytes = f?.files.single.bytes;
     if (f == null || !mounted) return;
     if (bytes == null) { toast(context, 'مقدرناش نقرا الملف ده. اختار الملف تاني أو انسخه على سطح المكتب وجرّب.', error: true); return; }
-    final r = await guard(context, () => widget.api.post('/backup/import', {'data': base64Encode(bytes)}));
+    _showBusy('جاري رفع الملف...');
+    final r = await guard(context, () => widget.api.post('/backup/import', {'data': base64Encode(bytes)}, _slow));
+    _hideBusy();
     if (r == null || !mounted) return;
     await _restore((r as Map)['file'] as String, f.files.single.name);
   }

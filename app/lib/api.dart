@@ -18,7 +18,9 @@ class ApiError implements Exception {
 bool isOfflineError(Object e) => e is ApiError && e.status == 0;
 
 class Api {
-  Api(this.baseUrl, {http.Client? client}) : _c = client ?? http.Client();
+  Api(this.baseUrl, {http.Client? client, this.defaultTimeout = const Duration(seconds: 15)}) : _c = client ?? http.Client();
+  /// Ordinary calls fail after this long. Backup/restore calls pass their own, much longer, timeout.
+  final Duration defaultTimeout;
   String baseUrl;
   final http.Client _c;
   final ItemImages images = ItemImages();
@@ -64,13 +66,13 @@ class Api {
     dataVersion.value++;
   }
 
-  Future<dynamic> _send(String method, String path, [Object? body]) async {
+  Future<dynamic> _send(String method, String path, [Object? body, Duration? timeout]) async {
     final uri = Uri.parse('$baseUrl$path');
     http.Response r;
     try {
       final req = http.Request(method, uri)..headers.addAll(_h);
       if (body != null) req.body = jsonEncode(body);
-      r = await http.Response.fromStream(await _c.send(req).timeout(const Duration(seconds: 15)));
+      r = await http.Response.fromStream(await _c.send(req).timeout(timeout ?? defaultTimeout));
     } catch (_) {
       throw ApiError('تعذر الاتصال بالسيرفر. تأكد إن السيرفر شغال وإن عنوانه صحيح (زرار الترس فوق في شاشة الدخول).', 0);
     }
@@ -102,8 +104,9 @@ class Api {
     try { final r = await _c.get(Uri.parse('$base/ping')).timeout(const Duration(seconds: 3)); return r.statusCode < 500; } catch (_) { return false; }
   }
 
-  Future<dynamic> get(String p) => _send('GET', p);
-  Future<dynamic> post(String p, [Object? b]) => _send('POST', p, b ?? {});
+  /// Slow operations (backup/restore on a weak PC can take minutes) pass a longer [timeout].
+  Future<dynamic> get(String p, {Duration? timeout}) => _send('GET', p, null, timeout);
+  Future<dynamic> post(String p, [Object? b, Duration? timeout]) => _send('POST', p, b ?? {}, timeout);
   Future<dynamic> put(String p, Object b) => _send('PUT', p, b);
   Future<dynamic> patch(String p, Object b) => _send('PATCH', p, b);
   Future<dynamic> delete(String p) => _send('DELETE', p);

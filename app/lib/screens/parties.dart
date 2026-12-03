@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../exporter.dart';
 import '../money.dart';
+import '../print_actions.dart';
+import '../printing_pdf.dart';
 import 'ui.dart';
 
 /// Optional customer / supplier accounts: statement (bought, paid, remaining) and one small payment form. Owner and manager.
@@ -25,9 +30,40 @@ class _PartiesScreenState extends State<PartiesScreen> {
   Map<String, dynamic>? loyalty; // the opened customer's loyalty summary
   bool get isSupplier => widget.kind == 'SUPPLIER';
   String get kindWord => isSupplier ? 'مورد' : 'عميل';
+  String shopName = '';
+  String? logo;
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    _load();
+    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['shopName']}'); }).catchError((_) {});
+    widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
+  }
+
+  /// نسخة احتياطية من العملاء/الموردين زي الأصناف بالظبط: CSV أو إكسل أو PDF (أحمد ٢١:٠٥)
+  List<String> get _exportHeaders => isSupplier
+      ? ['الاسم', 'التليفون', 'المتبقي علينا (جنيه)']
+      : ['الاسم', 'التليفون', 'إجمالي المشتريات (جنيه)', 'الخصم %', 'المتبقي عليه (جنيه)'];
+
+  List<List<String>> _exportRows() => [
+        for (final p in shown)
+          isSupplier
+              ? ['${p['name']}', '${p['phone'] ?? ''}', ((balances[p['id']] ?? 0) / 100).toStringAsFixed(2)]
+              : ['${p['name']}', '${p['phone'] ?? ''}', (((p['purchasesPiasters'] as num?) ?? 0) / 100).toStringAsFixed(2), '${p['discountPct'] ?? 0}', ((balances[p['id']] ?? 0) / 100).toStringAsFixed(2)],
+      ];
+
+  Future<void> _export(String kind) async {
+    final title = isSupplier ? 'الموردون' : 'العملاء';
+    if (kind == 'csv') {
+      await saveExportFile(context, title: 'حفظ $title', fileName: '$title.csv', bytes: utf8.encode(csvOfRows(_exportHeaders, _exportRows())), ext: 'csv', saved: 'اتحفظت نسخة $title. افتحها بالإكسل.');
+    } else if (kind == 'xlsx') {
+      await saveExportFile(context, title: 'حفظ $title إكسل', fileName: '$title.xlsx', bytes: buildXlsx(sheetName: title, headers: _exportHeaders, rows: _exportRows()), ext: 'xlsx', saved: 'اتحفظت نسخة $title. افتحها بالإكسل.');
+    } else {
+      final bytes = await buildTablePdf(shop: shopName, logo: decodeLogo(logo), title: title, period: 'الآن', headers: _exportHeaders, rows: _exportRows());
+      if (mounted) await saveExportFile(context, title: 'حفظ $title PDF', fileName: '$title.pdf', bytes: bytes, ext: 'pdf', saved: 'اتحفظت نسخة $title.');
+    }
+  }
 
   Future<void> _load() async {
     final r = await guard(context, () => widget.api.get('/parties?kind=${widget.kind}${sort == 'value' ? '&sort=value' : ''}'));
@@ -194,6 +230,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
         SizedBox(width: 280, child: Column(children: [
           Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(isSupplier ? 'الموردون' : 'العملاء', style: Theme.of(context).textTheme.titleLarge)),
           FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
+          Padding(padding: const EdgeInsets.only(top: 4), child: Wrap(spacing: 4, runSpacing: 4, children: [
+            TextButton.icon(key: const Key('exportPartiesCsv'), onPressed: shown.isEmpty ? null : () => _export('csv'), icon: const Icon(Icons.download, size: 18), label: const Text('CSV')),
+            TextButton.icon(key: const Key('exportPartiesExcel'), onPressed: shown.isEmpty ? null : () => _export('xlsx'), icon: const Icon(Icons.table_view, size: 18), label: const Text('إكسل')),
+            TextButton.icon(key: const Key('exportPartiesPdf'), onPressed: shown.isEmpty ? null : () => _export('pdf'), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('PDF')),
+          ])),
           if (!isSupplier) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 6, runSpacing: 6, children: [
             ChoiceChip(key: const Key('sortName'), label: const Text('بالاسم'), selected: sort == 'name',
               onSelected: (_) { setState(() => sort = 'name'); _load(); }),

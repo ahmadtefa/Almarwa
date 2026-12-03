@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { HttpException, Injectable, OnModuleInit } from '@nestjs/common';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -121,7 +121,8 @@ export class BackupService implements OnModuleInit {
     const from = snap.version === 2 ? Number(snap.activityId) : 1;
     if (from !== A) fail(`النسخة دي بتاعة نشاط تاني${snap.activityName ? ` («${snap.activityName}»)` : ''}، ومش هترجع هنا.`, 'افتح النشاط اللي النسخة بتاعته من القايمة فوق وبعدين ارجّعها. بيانات النشاط الحالي ما اتغيرتش.', 409);
     const SCOPED_TABLES = TABLES.filter(t => !SHARED.includes(t) && t !== 'Counter');
-    await this.db.$transaction(async tx => {
+    try {
+      await this.db.$transaction(async tx => {
       // only THIS activity's rows are replaced. Other activities, the users and the settings are not touched.
       for (const t of [...SCOPED_TABLES].reverse()) await tx.$executeRawUnsafe(`DELETE FROM "${t}" WHERE "activityId" = ${A}`);
       await tx.$executeRawUnsafe(`DELETE FROM "Counter" WHERE name IN (${counterNames(A).map(n => `'${n}'`).join(',')})`);
@@ -142,7 +143,14 @@ export class BackupService implements OnModuleInit {
       }
       for (const t of ['User', ...SCOPED_TABLES.filter(x => x !== 'ItemImage')])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
-    }, { timeout: 120_000 });
+      }, { timeout: 120_000 });
+    } catch (e: any) {
+      // a failed restore must explain itself in Arabic, never a bare 500: the transaction rolled back, nothing changed
+      if (e instanceof HttpException) throw e;
+      if (e?.code === 'P2002')
+        fail('النسخة دي فيها بيانات بتتعارض مع بيانات موجودة — غالبًا اتعملت على جهاز أو نسخة برنامج تانية، ومينفعش تترجع فوق الموجود. بياناتك الحالية ما اتغيرتش.', 'استخدم نسخة اتعملت من نفس البرنامج على نفس الجهاز. لو قصدك تنقل شغل جهاز قديم، ابعت النسخة للدعم الفني وهما يجهزوهالك.', 409);
+      fail('الاسترجاع ما كملش بسبب خطأ غير متوقع. بياناتك الحالية ما اتغيرتش.', 'جرّب تاني، ولو الخطأ تكرر ابعت ملف server.log من مجلد بيانات البرنامج للدعم الفني.', 500);
+    }
     const { audit } = await import('../common/audit');
     await audit(this.db, { action: 'backup_restore', ref: file, detail: `استرجاع النسخة الاحتياطية ${file}` });
     return { restored: file };

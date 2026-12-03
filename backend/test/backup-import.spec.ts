@@ -58,4 +58,31 @@ describe('restore from a file chosen on disk', () => {
     expect(audit.some(a => a.detail === 'بيع من نسخة جهاز تاني')).toBe(true); // non-colliding lines are kept
     await app.close();
   });
+
+  it('a file whose row ids collide with another activity is refused in Arabic (never a bare 500) and changes nothing', async () => {
+    process.env.BACKUP_DIR = mkdtempSync(join(tmpdir(), 'almarwa-bk-'));
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const app = m.createNestApplication(); await app.init();
+    const db = app.get(PrismaService), bk = app.get(BackupService);
+    await db.$executeRawUnsafe('TRUNCATE "SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","PartyEntry","Expense","Shift","ItemUnit","ItemImage","Item","Category","Counter","Setting","User","Party","ExpenseCategory","AuditLog" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    await db.activity.create({ data: { name: 'نشاط تاني' } });
+    // one id sequence per table serves the whole machine: the other activity already holds category id 1
+    await db.$executeRawUnsafe(`INSERT INTO "Category" (id, "activityId", name) VALUES (1, 2, 'فئة النشاط التاني')`);
+    await db.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"Category"','id'), 10, false)`);
+    await db.category.create({ data: { name: 'فئتي الحالية', activityId: 1 } });
+    const empty: Record<string, any[]> = {};
+    for (const t of ['User', 'Setting', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog']) empty[t] = [];
+    // a copy from another machine (or a generated file) can carry ids that the other activity already uses here
+    empty.Category = [{ id: 1, activityId: 1, name: 'فئة من نسخة جهاز تاني' }];
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(join(process.env.BACKUP_DIR!, 'almarwa-a1-collide.json.gz'), gzipSync(Buffer.from(JSON.stringify({ version: 2, activityId: 1, activityName: 'الأساسي', createdAt: new Date().toISOString(), data: empty }))));
+    const err = await bk.restore('almarwa-a1-collide.json.gz').then(() => null, (e: any) => e);
+    expect(err?.getStatus?.()).toBe(409);
+    expect(String(err?.message ?? '')).toContain('ما اتغيرتش');
+    const cats = await db.$queryRawUnsafe('SELECT id, "activityId", name FROM "Category" ORDER BY id') as any[];
+    expect(cats.length).toBe(2); // the local rows of both activities survive, nothing from the file landed
+    expect(cats.some(c => c.name === 'فئة من نسخة جهاز تاني')).toBe(false);
+    await app.close();
+  });
 });

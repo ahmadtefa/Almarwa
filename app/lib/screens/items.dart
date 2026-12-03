@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import '../api.dart';
+import '../exporter.dart';
 import '../images.dart';
 import '../money.dart';
 import '../print_actions.dart';
@@ -13,6 +14,27 @@ import 'ui.dart';
 import 'price_bulk.dart';
 
 final _noApi = Api('http://unused');
+
+/// أنواع حركات كارت الصنف بالعربي (مشتركة بين الشاشة والتصدير عشان متختلفش)
+const cardMoveTypes = {'RECEIVE': 'استلام', 'SALE': 'بيع', 'RETURN': 'مرتجع بيع', 'ADJUST': 'جرد/تسوية', 'WRITE_OFF': 'إعدام', 'PURCHASE': 'شراء', 'PURCHASE_RETURN': 'مرتجع شراء'};
+
+String cardSaleSearchText(Map<String, dynamic> l) => 'فاتورة ${fmtInvNo(l['saleNumber'])} ${l['saleNumber']} ${l['seller'] ?? ''} ${l['customer'] ?? ''} ${fmtWhen(l['at'])}';
+String cardMoveSearchText(Map<String, dynamic> m) => '${cardMoveTypes['${m['type']}'] ?? m['type']} ${m['note'] ?? ''} ${m['party'] ?? ''} ${fmtWhen(m['at'])}';
+bool cardHit(String q, String s) => q.isEmpty || s.contains(q);
+
+const cardExportHeaders = ['التاريخ', 'النوع', 'التفاصيل', 'الكمية', 'الإجمالي (جنيه)'];
+
+/// كارت الصنف كصفوف تصدير: نفس الصفوف الظاهرة على الشاشة بعد الفترة والبحث (أحمد ٢١:٠٤)
+List<List<String>> cardExportRows(Map<String, dynamic> c, {String q = ''}) {
+  final w = '${c['item']['unitType']}' == 'WEIGHT';
+  String money(dynamic v) => (((v as num?) ?? 0) / 100).toStringAsFixed(2);
+  return [
+    for (final l in (c['salesLines'] as List)) if (cardHit(q, cardSaleSearchText(l as Map<String, dynamic>)))
+      [fmtWhen(l['at']), 'بيع', 'فاتورة ${fmtInvNo(l['saleNumber'])}${'${l['seller'] ?? ''}'.isNotEmpty ? ' - البائع: ${l['seller']}' : ''}', fmtQty(w, l['qty']), money(l['amountPiasters'])],
+    for (final m in (c['moves'] as List)) if (cardHit(q, cardMoveSearchText(m as Map<String, dynamic>)))
+      [fmtWhen(m['at']), '${cardMoveTypes['${m['type']}'] ?? m['type']}', '${m['note'] ?? ''}${m['note'] != null ? ' - ' : ''}الرصيد بعدها: ${fmtQty(w, m['balance'])}', fmtQty(w, m['qty']), ''],
+  ];
+}
 
 class ItemsScreen extends StatefulWidget {
   const ItemsScreen({super.key, required this.api});
@@ -25,9 +47,16 @@ class _ItemsScreenState extends State<ItemsScreen> {
   List<dynamic> items = [], cats = [];
   int? filterCat;
   final q = TextEditingController();
+  String shopName = '';
+  String? logo;
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    _load();
+    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['shopName']}'); }).catchError((_) {});
+    widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
+  }
 
   /// Every matching item: pages of 500 until a short page, so no row is cut off.
   Future<List<dynamic>?> _all() async {
@@ -280,32 +309,79 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   /// Item card: every movement with running balance, each sale with who sold it.
   Future<void> _card(Map<String, dynamic> it) async {
-    final c = await guard(context, () => widget.api.get('/items/${it['id']}/card'));
+    var c = await guard(context, () => widget.api.get('/items/${it['id']}/card'));
     if (c == null || !mounted) return;
     final w = '${c['item']['unitType']}' == 'WEIGHT';
-    const types = {'RECEIVE': 'استلام', 'SALE': 'بيع', 'RETURN': 'مرتجع بيع', 'ADJUST': 'جرد/تسوية', 'WRITE_OFF': 'إعدام', 'PURCHASE': 'شراء', 'PURCHASE_RETURN': 'مرتجع شراء'};
-    await showDialog(context: context, builder: (ctx) => AlertDialog(scrollable: true,
-      title: Text('كارت الصنف: ${c['item']['name']}'),
-      content: SizedBox(width: 560, height: 480, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('الرصيد الحالي: ${fmtQty(w, c['item']['stock'])}${c['item']['shelf'] != null ? '  -  ${c['item']['shelf']}' : ''}  -  الفترة: ${c['from']} إلى ${c['to']}', key: const Key('cardHead')),
-        Text('اتباع: ${fmtQty(w, c['totals']['soldQty'])} بـ ${fmtMoney(c['totals']['salesPiasters'])}  -  اتشرى: ${fmtQty(w, c['totals']['purchasedQty'])}'),
-        if (widget.api.can('cost') && c['item']['costPiasters'] != null)
-          Text('متوسط التكلفة: ${fmtMoney(c['item']['costPiasters'])}${w ? ' للكيلو' : ''}', key: const Key('cardAvgCost')),
-        if (widget.api.can('cost')) Text('الربح في الفترة: ${fmtMoney(c['totals']['profitPiasters'])}'),
-        const Divider(),
-        Expanded(child: ListView(children: [
-          for (final l in (c['salesLines'] as List)) ListTile(dense: true, key: Key('cardSale-${l['saleNumber']}'),
-            leading: const Icon(Icons.point_of_sale, size: 18),
-            title: Text('فاتورة ${fmtInvNo(l['saleNumber'])}  -  ${fmtQty(w, l['qty'])}  -  ${fmtMoney(l['amountPiasters'])}'),
-            subtitle: Text('${fmtWhen(l['at'])}${'${l['seller']}'.isNotEmpty ? '  -  البائع: ${l['seller']}' : ''}')),
-          for (final m in (c['moves'] as List)) ListTile(dense: true,
-            leading: const Icon(Icons.swap_vert, size: 18),
-            title: Text('${types['${m['type']}'] ?? m['type']}  -  ${fmtQty(w, m['qty'])}  -  الرصيد بعدها: ${fmtQty(w, m['balance'])}'),
-            subtitle: Text('${fmtWhen(m['at'])}${m['note'] != null ? '  -  ${m['note']}' : ''}')),
+    const types = cardMoveTypes;
+    var q = '';
+    final fromC = TextEditingController(text: '${c['from']}'), toC = TextEditingController(text: '${c['to']}');
+    await showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+      // فلترة بالتاريخ من-إلى: الكارت نفسه يتجلب من السيرفر بالفترة الجديدة (أحمد ٢١:٠٢)
+      Future<void> refetch() async {
+        final nc = await guard(ctx, () => widget.api.get('/items/${it['id']}/card?from=${Uri.encodeComponent(fromC.text.trim())}&to=${Uri.encodeComponent(toC.text.trim())}'));
+        if (nc != null) setS(() => c = nc);
+      }
+      // بحث كارت الصنف: برقم الفاتورة، اسم البائع، نوع الحركة، الملاحظة أو التاريخ
+      final sales = [for (final l in (c['salesLines'] as List)) if (cardHit(q, cardSaleSearchText(l))) l];
+      final moves = [for (final m in (c['moves'] as List)) if (cardHit(q, cardMoveSearchText(m))) m];
+      // تصدير الكارت بيحترم الفترة والبحث الظاهرين على الشاشة (أحمد ٢١:٠٤)
+      Future<void> exportCard(bool asPdf) async {
+        final rows = cardExportRows(c, q: q);
+        final name = 'كارت-${c['item']['name']}-من-${c['from']}-إلى-${c['to']}';
+        if (asPdf) {
+          final bytes = await buildTablePdf(shop: shopName, logo: decodeLogo(logo), title: 'كارت الصنف: ${c['item']['name']}', period: 'من ${c['from']} إلى ${c['to']}', headers: cardExportHeaders, rows: rows);
+          if (ctx.mounted) await saveExportFile(ctx, title: 'حفظ كارت الصنف PDF', fileName: '$name.pdf', bytes: bytes, ext: 'pdf', saved: 'اتحفظ كارت الصنف.');
+        } else {
+          if (ctx.mounted) await saveExportFile(ctx, title: 'حفظ كارت الصنف إكسل', fileName: '$name.xlsx', bytes: buildXlsx(sheetName: 'كارت الصنف', headers: cardExportHeaders, rows: rows), ext: 'xlsx', saved: 'اتحفظ كارت الصنف. افتحه بالإكسل.');
+        }
+      }
+      // ألوان واضحة في الفاتح والغامق: أخضر للبيع، أزرق للشراء (أحمد ٢١:٠٢)
+      final dark = Theme.of(ctx).brightness == Brightness.dark;
+      final saleC = dark ? Colors.green.shade300 : Colors.green.shade800;
+      final buyC = dark ? Colors.lightBlue.shade200 : Colors.blue.shade800;
+      Color moveC(String t) => (t == 'SALE' || t == 'RETURN') ? saleC : (t == 'PURCHASE' || t == 'PURCHASE_RETURN' || t == 'RECEIVE') ? buyC : (dark ? Colors.grey.shade400 : Colors.grey.shade700);
+      Widget dot(Color c, String label) => Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.circle, size: 10, color: c), const SizedBox(width: 4), Text(label, style: TextStyle(fontSize: 12, color: c))]);
+      return AlertDialog(scrollable: true,
+        title: Text('كارت الصنف: ${c['item']['name']}'),
+        // كارت أكبر وخط أوضح (أحمد ٢١:٠٢)
+        content: SizedBox(width: 820, height: 620, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('الرصيد الحالي: ${fmtQty(w, c['item']['stock'])}${c['item']['shelf'] != null ? '  -  ${c['item']['shelf']}' : ''}  -  الفترة: ${c['from']} إلى ${c['to']}', key: const Key('cardHead'), style: const TextStyle(fontSize: 16)),
+          Text('اتباع: ${fmtQty(w, c['totals']['soldQty'])} بـ ${fmtMoney(c['totals']['salesPiasters'])}  -  اتشرى: ${fmtQty(w, c['totals']['purchasedQty'])}', style: const TextStyle(fontSize: 16)),
+          if (widget.api.can('cost') && c['item']['costPiasters'] != null)
+            Text('متوسط التكلفة: ${fmtMoney(c['item']['costPiasters'])}${w ? ' للكيلو' : ''}', key: const Key('cardAvgCost'), style: const TextStyle(fontSize: 16)),
+          if (widget.api.can('cost')) Text('الربح في الفترة: ${fmtMoney(c['totals']['profitPiasters'])}', style: const TextStyle(fontSize: 16)),
+          Row(children: [
+            SizedBox(width: 130, child: TextField(key: const Key('cardFrom'), controller: fromC, style: const TextStyle(fontSize: 14), decoration: const InputDecoration(isDense: true, labelText: 'من', hintText: '2026-11-01'), onSubmitted: (_) => refetch())),
+            const SizedBox(width: 8),
+            SizedBox(width: 130, child: TextField(key: const Key('cardTo'), controller: toC, style: const TextStyle(fontSize: 14), decoration: const InputDecoration(isDense: true, labelText: 'إلى', hintText: '2026-12-02'), onSubmitted: (_) => refetch())),
+            const SizedBox(width: 8),
+            OutlinedButton(key: const Key('cardApplyDates'), onPressed: refetch, child: const Text('عرض')),
+            const SizedBox(width: 12),
+            Expanded(child: TextField(key: const Key('cardSearch'), autofocus: true, onChanged: (v) => setS(() => q = v.trim()),
+              decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.search), hintText: 'ابحث: رقم فاتورة، بائع، عميل، مورد، نوع حركة...'))),
+          ]),
+          Padding(padding: const EdgeInsets.only(top: 4), child: Row(key: const Key('cardLegend'), children: [dot(saleC, 'بيع'), const SizedBox(width: 16), dot(buyC, 'شراء واستلام'), const SizedBox(width: 16), dot(dark ? Colors.grey.shade400 : Colors.grey.shade700, 'جرد وتسويات')])),
+          const Divider(),
+          Expanded(child: ListView(children: [
+            if (sales.isEmpty && moves.isEmpty)
+              const Padding(padding: EdgeInsets.all(16), child: Text('مفيش حاجة في الكارت تطابق البحث ده. جرّب كلمة تانية.', key: Key('cardNoResults'))),
+            for (final l in sales) ListTile(dense: true, key: Key('cardSale-${l['saleNumber']}'),
+              leading: Icon(Icons.point_of_sale, size: 20, color: saleC),
+              title: Text('فاتورة ${fmtInvNo(l['saleNumber'])}  -  ${fmtQty(w, l['qty'])}  -  ${fmtMoney(l['amountPiasters'])}', style: TextStyle(color: saleC, fontSize: 16)),
+              subtitle: Text('${fmtWhen(l['at'])}${'${l['seller']}'.isNotEmpty ? '  -  البائع: ${l['seller']}' : ''}', style: const TextStyle(fontSize: 14))),
+            for (final m in moves) ListTile(dense: true,
+              leading: Icon(Icons.swap_vert, size: 20, color: moveC('${m['type']}')),
+              title: Text('${types['${m['type']}'] ?? m['type']}  -  ${fmtQty(w, m['qty'])}  -  الرصيد بعدها: ${fmtQty(w, m['balance'])}', style: TextStyle(color: moveC('${m['type']}'), fontSize: 16)),
+              subtitle: Text('${fmtWhen(m['at'])}${m['note'] != null ? '  -  ${m['note']}' : ''}', style: const TextStyle(fontSize: 14))),
+          ])),
         ])),
-      ])),
-      actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
-    ));
+        actions: [
+          TextButton.icon(key: const Key('cardExportExcel'), onPressed: (sales.isEmpty && moves.isEmpty) ? null : () => exportCard(false), icon: const Icon(Icons.table_view, size: 18), label: const Text('إكسل')),
+          TextButton.icon(key: const Key('cardExportPdf'), onPressed: (sales.isEmpty && moves.isEmpty) ? null : () => exportCard(true), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('PDF')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
+        ],
+      );
+    }));
   }
 
   Future<void> _delete(Map<String, dynamic> it) async {
@@ -337,6 +413,30 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (r == null || !mounted) return;
     await _saveCsv('${(r as Map)['csv']}', 'الأصناف.csv');
     if (mounted) toast(context, 'اتصدّر ${r['count']} صنف.');
+  }
+
+  /// تصدير إكسل/PDF للأصناف المعروضة على الشاشة (البحث والتصنيف بيتحسبوا) - أحمد ٢١:٠٤
+  List<String> get _sheetHeaders => ['الاسم', 'الباركود', 'التصنيف', 'الوحدة', 'الرصيد', 'سعر البيع (جنيه)', if (widget.api.can('cost')) 'التكلفة (جنيه)', 'حد الطلب', 'المكان'];
+
+  List<List<String>> _sheetRows() => [for (final i in items) [
+        '${i['name']}',
+        '${i['barcode'] ?? ''}',
+        '${i['category']?['name'] ?? ''}',
+        i['unitType'] == 'WEIGHT' ? 'كجم' : 'قطعة',
+        fmtQty(i['unitType'] == 'WEIGHT', i['stock']),
+        (((i['pricePiasters'] as num?) ?? 0) / 100).toStringAsFixed(2),
+        if (widget.api.can('cost')) (((i['costPiasters'] as num?) ?? 0) / 100).toStringAsFixed(2),
+        '${i['reorderLevel'] ?? ''}',
+        '${i['shelf'] ?? ''}',
+      ]];
+
+  Future<void> _exportSheet(bool asPdf) async {
+    if (asPdf) {
+      final bytes = await buildTablePdf(shop: shopName, logo: decodeLogo(logo), title: 'الأصناف', period: 'الآن', headers: _sheetHeaders, rows: _sheetRows());
+      if (mounted) await saveExportFile(context, title: 'حفظ الأصناف PDF', fileName: 'الأصناف.pdf', bytes: bytes, ext: 'pdf', saved: 'اتحفظ ملف الأصناف.');
+    } else {
+      await saveExportFile(context, title: 'حفظ الأصناف إكسل', fileName: 'الأصناف.xlsx', bytes: buildXlsx(sheetName: 'الأصناف', headers: _sheetHeaders, rows: _sheetRows()), ext: 'xlsx', saved: 'اتحفظ ملف الأصناف. افتحه بالإكسل.');
+    }
   }
 
   Future<void> _template() => _saveCsv(
@@ -419,6 +519,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
             if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
             if (edit) TextButton.icon(key: const Key('importItems'), onPressed: _import, icon: const Icon(Icons.upload_file), label: const Text('استيراد الأصناف')),
             if (edit) TextButton.icon(key: const Key('exportItems'), onPressed: _export, icon: const Icon(Icons.download), label: const Text('تصدير الأصناف')),
+            if (edit) TextButton.icon(key: const Key('exportItemsXlsx'), onPressed: items.isEmpty ? null : () => _exportSheet(false), icon: const Icon(Icons.table_view), label: const Text('إكسل')),
+            if (edit) TextButton.icon(key: const Key('exportItemsPdf'), onPressed: items.isEmpty ? null : () => _exportSheet(true), icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('PDF')),
             if (edit) TextButton.icon(key: const Key('bulkPrice'), onPressed: items.isEmpty ? null : () async { if (await showBulkPrice(context, widget.api, [for (final i in items) i['id'] as int])) _load(); }, icon: const Icon(Icons.price_change_outlined), label: const Text('الأسعار')),
             if (edit) TextButton(key: const Key('templateItems'), onPressed: _template, child: const Text('قالب فاضي')),
             if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
@@ -426,7 +528,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
           if (MediaQuery.sizeOf(context).width < 700) { // phone: search on its own line, buttons wrap under it
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [search, Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: tools)]);
           }
-          return Row(children: [Expanded(child: search), const SizedBox(width: 8), ...tools]);
+          // Wrap مهما عرضت الشاشة: الأزرار كتير ومتتكفّلش بعرض ثابت
+          return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [ConstrainedBox(constraints: const BoxConstraints(minWidth: 220, maxWidth: 360), child: search), ...tools]);
         }),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('عدد الأصناف المعروضة: ${items.length}', key: const Key('itemsCount'), style: const TextStyle(fontSize: 12))),
         Expanded(child: ListView(children: [
