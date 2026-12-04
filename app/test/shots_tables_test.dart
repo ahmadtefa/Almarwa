@@ -35,29 +35,6 @@ void main() {
       ..addFont(Future.value(ByteData.view(File('/tmp/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytesSync().buffer)))).load();
 
     // بيانات حقيقية الشكل: أسماء وأرقام مصرية وأسعار السوق
-    final customers = [
-      {'id': 1, 'name': 'أحمد عبد الرحمن', 'phone': '01001234567', 'kind': 'CUSTOMER', 'purchasesPiasters': 12845000, 'discountPct': 0},
-      {'id': 2, 'name': 'منى السيد إبراهيم', 'phone': '01122334455', 'kind': 'CUSTOMER', 'purchasesPiasters': 8723000, 'discountPct': 5},
-      {'id': 3, 'name': 'محمود القليتي', 'phone': '01233445566', 'kind': 'CUSTOMER', 'purchasesPiasters': 4390500, 'discountPct': 0},
-      {'id': 4, 'name': 'سمير بقالة النور', 'phone': '01099887766', 'kind': 'CUSTOMER', 'purchasesPiasters': 3120000, 'discountPct': 3},
-      {'id': 5, 'name': 'هدى محمد', 'phone': '01555667788', 'kind': 'CUSTOMER', 'purchasesPiasters': 1780000, 'discountPct': 0},
-      {'id': 6, 'name': 'كريم مصطفى', 'phone': '01066554433', 'kind': 'CUSTOMER', 'purchasesPiasters': 940000, 'discountPct': 0},
-    ];
-    final balances = [
-      {'id': 1, 'name': 'أحمد عبد الرحمن', 'kind': 'CUSTOMER', 'remainingPiasters': 184500},
-      {'id': 2, 'name': 'منى السيد إبراهيم', 'kind': 'CUSTOMER', 'remainingPiasters': 92300},
-      {'id': 3, 'name': 'محمود القليتي', 'kind': 'CUSTOMER', 'remainingPiasters': 45000},
-      {'id': 6, 'name': 'كريم مصطفى', 'kind': 'CUSTOMER', 'remainingPiasters': 12800},
-    ];
-    final suppliers = [
-      {'id': 21, 'name': 'مورد الألبان - جهينة', 'phone': '01000011111', 'kind': 'SUPPLIER', 'purchasesPiasters': 9840000},
-      {'id': 22, 'name': 'شركة النيل للبقالة', 'phone': '01111222233', 'kind': 'SUPPLIER', 'purchasesPiasters': 6540000},
-      {'id': 23, 'name': 'توزيع العروسة', 'phone': '01222333444', 'kind': 'SUPPLIER', 'purchasesPiasters': 3210000},
-    ];
-    final supplierBalances = [
-      {'id': 21, 'name': 'مورد الألبان - جهينة', 'kind': 'SUPPLIER', 'remainingPiasters': 431000},
-      {'id': 22, 'name': 'شركة النيل للبقالة', 'kind': 'SUPPLIER', 'remainingPiasters': 128500},
-    ];
     final items = [
       {'id': 1, 'name': 'لبن جهينة كامل الدسم ١ لتر', 'unitType': 'PIECE', 'stock': 0, 'minStock': 6, 'active': true, 'barcode': '6221001001234', 'shelf': 'رف ١'},
       {'id': 2, 'name': 'سكر كيلو', 'unitType': 'PIECE', 'stock': 2, 'minStock': 10, 'active': true, 'barcode': '6222002002345', 'shelf': 'رف ٢'},

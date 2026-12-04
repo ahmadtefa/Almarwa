@@ -84,7 +84,6 @@ void main() {
         return _j(kind == 'SUPPLIER' ? suppliers : customers);
       }
       if (p == '/parties/balances') {
-        final anySupplier = customers.isNotEmpty;
         return _j({'rows': [...balances, ...supplierBalances], 'receivablesPiasters': 334600, 'payablesPiasters': 559500});
       }
       return _j([]);
