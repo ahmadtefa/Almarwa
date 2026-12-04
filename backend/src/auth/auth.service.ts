@@ -7,6 +7,9 @@ import { createHash, randomInt } from 'node:crypto';
 import { fail } from '../common/errors';
 import { Role, Job, JOB_PERMS, ROLE_PERMS, TICKABLE, permsOf } from './permissions';
 import { audit } from '../common/audit';
+import { normalizeName, tidyName, latinDigits } from '../common/names';
+
+export const MIN_PASSWORD = 4;
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -21,13 +24,26 @@ export class AuthService implements OnModuleInit {
     }
   }
 
+  /** The user a typed name means: compared after normalisation, so «أحمد» finds «احمد» and old names with capitals still work. */
+  private async findByName(name: string | null | undefined) {
+    const n = normalizeName(name);
+    if (!n) return null;
+    return (await this.db.user.findMany()).find(u => normalizeName(u.username) === n) ?? null;
+  }
+
   async login(username: string, password: string) {
-    const u = await this.db.user.findUnique({ where: { username } });
-    if (!u || !u.active || !(await bcrypt.compare(password, u.passwordHash))) {
+    const u = await this.findByName(username);
+    if (!u || !u.active || !(await bcrypt.compare(password ?? '', u.passwordHash))) {
       await audit(this.db, { action: 'login_fail', userName: (username ?? '').trim() || '—', detail: 'محاولة دخول بكلمة مرور غلط' });
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
     }
     return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
+  }
+
+  /** Passwords are kept exactly as typed (spaces and Arabic included): no trim, no normalising. Only too short, or nothing but spaces, is refused. */
+  private checkPassword(p: string | undefined, label: string) {
+    if (typeof p !== 'string' || p.length < MIN_PASSWORD) fail(`${label} قصيرة.`, `اكتب ${MIN_PASSWORD} حروف أو أرقام على الأقل.`);
+    if (!p.trim()) fail(`${label} كلها مسافات.`, 'اكتب حروف أو أرقام، المسافات لوحدها مش كلمة مرور.');
   }
 
   /** Turns the screen's choice (job + ticks, or the old plain type) into what is stored. */
@@ -56,18 +72,20 @@ export class AuthService implements OnModuleInit {
     return { role: role as Role, job, perms };
   }
 
-  async createUser(username: string, password: string, fullName: string, role: Role = 'CASHIER', job?: string, perms?: string[]) {
+  async createUser(username: string, password: string, fullName: string, role: Role = 'CASHIER', job?: string, perms?: string[], pinIn?: string) {
     const acc = this.access({ role: job ? undefined : role, job, perms });
-    username = (username ?? '').trim(); fullName = (fullName ?? '').trim();
+    username = tidyName(username); fullName = (fullName ?? '').trim();
     if (!username || !fullName) fail('الاسم أو اسم الدخول فاضي.', 'اكتب الاسم الكامل واسم الدخول.');
     password = password ?? '';
     const seats = (await this.lic.status()).seats;
     if ((await this.db.user.count({ where: { active: true } })) >= seats)
       fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم قديم الأول أو اطلب ترخيص أكبر.');
-    if (password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
-    if (await this.db.user.findUnique({ where: { username } }))
-      fail('اسم المستخدم موجود قبل كده.', 'اختار اسم تاني.');
-    const made = await this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10) },
+    const pin = latinDigits(String(pinIn ?? '').trim());
+    if (pin !== '' && !/^\d{3,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 3 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية.');
+    this.checkPassword(password, 'كلمة المرور');
+    if (await this.findByName(username))
+      fail('اسم المستخدم ده موجود قبل كده (الأسماء بتتقارن من غير فرق بين أ وا وى وي، ولا حروف كبيرة وصغيرة، ولا مسافات زيادة).', 'اختار اسم تاني.');
+    const made = await this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10), ...(pin !== '' ? { pinHash: await bcrypt.hash(pin, 10) } : {}) },
       select: { id: true, username: true, role: true, job: true, fullName: true } });
     await audit(this.db, { action: 'user_create', detail: `إضافة المستخدم «${fullName}» (${username})` });
     return made;
@@ -108,11 +126,11 @@ export class AuthService implements OnModuleInit {
       if ((await this.db.user.count({ where: { active: true } })) >= seats) fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم تاني أو اطلب ترخيص أكبر.');
     }
     if (b.password !== undefined) {
-      if (b.password.length < 8) fail('كلمة المرور قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
+      this.checkPassword(b.password, 'كلمة المرور');
       data.passwordHash = await bcrypt.hash(b.password, 10); data.mustChangePassword = true;
     }
     if (b.pin !== undefined) {
-      const pin = String(b.pin).trim();
+      const pin = latinDigits(String(b.pin).trim());
       if (pin === '') data.pinHash = null;
       else if (!/^\d{3,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 3 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية علشان تشيله.');
       else data.pinHash = await bcrypt.hash(pin, 10);
@@ -132,7 +150,7 @@ export class AuthService implements OnModuleInit {
     const f = this.pinFails.get(ip);
     if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
     const u = Number.isInteger(userId) ? await this.db.user.findUnique({ where: { id: userId } }) : null;
-    const okPin = u?.pinHash ? await bcrypt.compare(String(pin ?? ''), u.pinHash) : false;
+    const okPin = u?.pinHash ? await bcrypt.compare(latinDigits(String(pin ?? '').trim()), u.pinHash) : false;
     if (!u || !u.active || !okPin) {
       const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
       const n = prev + 1;
@@ -188,7 +206,7 @@ export class AuthService implements OnModuleInit {
 
   /** Verifies an owner or manager login (used to approve a cashier's large return). */
   async verifyApprover(username: string, password: string) {
-    const u = await this.db.user.findUnique({ where: { username: username ?? '' } });
+    const u = await this.findByName(username);
     if (!u || !u.active || !permsOf(u).includes('return_unlimited') || !(await bcrypt.compare(password ?? '', u.passwordHash)))
       fail('بيانات الموافقة غير صحيحة.', 'اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره.', 403);
     return u!.id;
@@ -198,7 +216,7 @@ export class AuthService implements OnModuleInit {
     const u = await this.db.user.findUnique({ where: { id: userId } });
     if (!u || !(await bcrypt.compare(oldPassword ?? '', u.passwordHash)))
       fail('كلمة المرور الحالية غير صحيحة.', 'اكتب كلمة المرور الحالية كما هي.');
-    if (!newPassword || newPassword.length < 8) fail('كلمة المرور الجديدة قصيرة.', 'اكتب 8 حروف أو أرقام على الأقل.');
+    this.checkPassword(newPassword, 'كلمة المرور الجديدة');
     // the shipped default is known to anyone: it must never survive as the shop's own password
     if (newPassword === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
     if (newPassword === oldPassword) fail('كلمة المرور الجديدة نفس القديمة.', 'اختار كلمة مرور مختلفة.');

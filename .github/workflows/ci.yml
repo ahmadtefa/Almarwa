@@ -96,7 +96,9 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter build windows --release
+          # «عن البرنامج» shows this commit, so a Setup on a shop's PC can be traced back to a build
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          flutter build windows --release --dart-define=GIT_COMMIT=$sha
       - name: Build server bundle (node + backend + private PostgreSQL)
         shell: pwsh
         run: |
@@ -119,7 +121,7 @@ jobs:
           }
           # web app served by the server on the same port (http://SERVER-IP:3100 in any browser)
           Push-Location app
-          flutter build web --release --no-web-resources-cdn
+          flutter build web --release --no-web-resources-cdn --dart-define=GIT_COMMIT=$("${{ github.sha }}".Substring(0, 7))
           Pop-Location
           New-Item -ItemType Directory -Force "$s/web" | Out-Null
           Copy-Item -Recurse app/build/web/* "$s/web"

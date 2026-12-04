@@ -10,14 +10,14 @@ export class AuthController {
   @Public() @Get('switch-users') switchUsers() { return this.s.switchUsers(); }
   @Public() @Post('switch') switchLogin(@Body() b: { userId: number; pin: string }, @Req() r: any) { return this.s.switchLogin(Number(b?.userId), b?.pin, r.ip); }
   @AllowMustChange() @Post('change-password') change(@Body() b: any, @Req() r: any) { return this.s.changePassword(r.user.sub, b.oldPassword, b.newPassword); }
-  @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms); }
+  @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms, b.pin); }
 }
 
 @Controller('users')
 export class UsersController {
   constructor(private s: AuthService) {}
   @Need('users') @Get() list() { return this.s.listUsers(); }
-  @Need('users') @Post() create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms); }
+  @Need('users') @Post() create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms, b.pin); }
   @Need('users') @Put(':id') update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) { return this.s.updateUser(r.user.sub, id, b); }
   @Need('users') @Put(':id/badge') setBadge(@Param('id', ParseIntPipe) id: number, @Body() b: { code?: string }) { return this.s.setBadge(id, b?.code); }
   @Need('users') @Delete(':id/badge') clearBadge(@Param('id', ParseIntPipe) id: number) { return this.s.clearBadge(id); }

@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../version.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../money.dart';
@@ -376,7 +377,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Row(key: const Key('aboutAlmarwa'), children: [
         Image.asset(Theme.of(context).brightness == Brightness.dark ? 'assets/branding/almarwa-logo-full-dark.png' : 'assets/branding/almarwa-logo-full.png', height: 64, errorBuilder: (_, __, ___) => const SizedBox(height: 64)),
         const SizedBox(width: 12),
-        const Expanded(child: Text('المروه لايت\nبرنامج إدارة المحل: كاشير ومخزون وتقارير.')),
+        const Expanded(child: Text('المروه لايت\nبرنامج إدارة المحل: كاشير ومخزون وتقارير.\n$kBuildLabel', key: Key('buildLabel'))),
       ]),
       const Divider(height: 32),
       Text('الترخيص', style: Theme.of(context).textTheme.titleMedium),

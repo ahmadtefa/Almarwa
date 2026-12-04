@@ -74,7 +74,7 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   Future<void> _new() async {
-    final un = TextEditingController(), fn = TextEditingController(), pw = TextEditingController();
+    final un = TextEditingController(), fn = TextEditingController(), pw = TextEditingController(), pin = TextEditingController();
     var job = 'CASHIER';
     var perms = {...jobPresets['CASHIER']!};
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(scrollable: true, 
@@ -82,9 +82,11 @@ class _UsersScreenState extends State<UsersScreen> {
       content: SizedBox(width: 380, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('nuName'), controller: fn, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
         const SizedBox(height: 8),
-        TextField(key: const Key('nuUser'), controller: un, textDirection: TextDirection.ltr, decoration: const InputDecoration(labelText: 'اسم المستخدم (إنجليزي)')),
+        TextField(key: const Key('nuUser'), controller: un, decoration: const InputDecoration(labelText: 'اسم المستخدم', helperText: 'اكتب الاسم زي ما تحب، وتقدر تحط مسافات.')),
         const SizedBox(height: 8),
-        PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (8 على الأقل)'),
+        PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (4 على الأقل)'),
+        const SizedBox(height: 8),
+        TextField(key: const Key('nuPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: const InputDecoration(labelText: 'PIN دخول سريع (3-8 أرقام)', helperText: 'اختياري. سيبه فاضي = من غير PIN.')),
         const SizedBox(height: 8),
         JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         const SizedBox(height: 6),
@@ -93,7 +95,7 @@ class _UsersScreenState extends State<UsersScreen> {
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(key: const Key('nuSave'), onPressed: () => Navigator.pop(c, true), child: const Text('إضافة'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'job': job, if (job != 'OWNER') 'perms': perms.toList()}));
+    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'job': job, if (job != 'OWNER') 'perms': perms.toList(), if (pin.text.trim().isNotEmpty) 'pin': pin.text.trim()}));
     if (r != null) { if (mounted) toast(context, 'اتضاف المستخدم.'); _load(); }
   }
 
