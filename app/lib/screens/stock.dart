@@ -4,6 +4,7 @@ import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
+import 'table.dart';
 
 class StockScreen extends StatefulWidget {
   const StockScreen({super.key, required this.api, this.onOpenAlerts});
@@ -16,6 +17,8 @@ class StockScreen extends StatefulWidget {
 
 class _StockScreenState extends State<StockScreen> {
   List<dynamic> items = [], low = [];
+  final search = TextEditingController();
+  String stockFilter = 'all'; // all | low | under
   /// Items that already have an open reorder alert (a hand receipt does not close one).
   Set<int> alertIds = {};
 
@@ -25,7 +28,19 @@ class _StockScreenState extends State<StockScreen> {
   void _reload() { if (mounted) _load(); }
 
   @override
-  void dispose() { widget.api.dataVersion.removeListener(_reload); super.dispose(); }
+  void dispose() { widget.api.dataVersion.removeListener(_reload); search.dispose(); super.dispose(); }
+
+  /// What the list shows: the search (name, barcode or item number) and one of the three filters.
+  List<dynamic> get shown {
+    final q = search.text.trim();
+    return items.where((i) {
+      final stock = ((i['stock'] as num?) ?? 0);
+      if (stockFilter == 'low' && stock > 0) return false;
+      if (stockFilter == 'under' && !low.any((l) => l['id'] == i['id'])) return false;
+      if (q.isEmpty) return true;
+      return '${i['name']}'.contains(q) || '${i['barcode'] ?? ''}'.contains(q) || '${i['id']}' == q;
+    }).toList();
+  }
 
   Future<void> _load() async {
     final a = await guard(context, () => widget.api.get('/items?limit=1000'));
@@ -210,6 +225,35 @@ class _StockScreenState extends State<StockScreen> {
     if (r != null) _load();
   }
 
+  /// أزرار السطر صغيرة عشان التلاتة (استلام، جرد، إعدام) يفضلوا في سطر واحد جوه الصف.
+  static final _actStyle = OutlinedButton.styleFrom(
+    minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 8),
+    visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+
+  List<Widget> _stockCells(dynamic i, {required bool wide, required bool anyAction, required Set<dynamic> lowIds,
+      required bool canReceive, required bool canCount, required bool canWriteOff}) {
+    final weight = i['unitType'] == 'WEIGHT';
+    final stock = ((i['stock'] as num?) ?? 0);
+    final out = stock <= 0;
+    final under = lowIds.contains(i['id']);
+    final name = Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${i['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      Text('${i['barcode'] ?? ''}${(i['shelf'] ?? '') != '' ? '  -  ${i['shelf']}' : ''}',
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+    ]);
+    final qty = MoneyCell('${fmtQty(weight, stock.toInt())}${weight ? ' كجم' : ''}', tone: out ? Tone.bad : null, bold: true);
+    final cells = <Widget>[name, qty];
+    if (wide) cells.add(Center(child: StatusBadge(out ? 'خلص' : (under ? 'تحت الحد' : 'تمام'), out ? Tone.bad : (under ? Tone.warn : Tone.ok), dense: true)));
+    if (wide && anyAction) {
+      cells.add(Center(child: Wrap(spacing: 4, children: [
+        if (canReceive) OutlinedButton(key: Key('receive-${i['id']}'), style: _actStyle, onPressed: () => _receive(i as Map<String, dynamic>), child: const Text('استلام')),
+        if (canCount) OutlinedButton(key: Key('count-${i['id']}'), style: _actStyle, onPressed: () => _act(i as Map<String, dynamic>, 'count'), child: const Text('جرد')),
+        if (canWriteOff) OutlinedButton(key: Key('writeoff-${i['id']}'), style: _actStyle, onPressed: () => _act(i as Map<String, dynamic>, 'write-off'), child: const Text('إعدام')),
+      ])));
+    }
+    return cells;
+  }
+
   @override
   Widget build(BuildContext context) {
     // each of the three stock actions has its own permission; a user without one never sees its button
@@ -238,18 +282,35 @@ class _StockScreenState extends State<StockScreen> {
               TextButton(key: const Key('openAlertsFromStock'), onPressed: widget.onOpenAlerts, child: const Text('افتح التنبيهات')),
           ]),
         ),
-        Expanded(child: ListView(children: [
-          for (final i in items)
-            ListTile(
-              title: Text(i['name']),
-              subtitle: Text('الرصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${lowIds.contains(i['id']) ? ' - ناقص' : ''}'),
-              trailing: anyAction ? Wrap(spacing: 4, children: [
-                if (canReceive) OutlinedButton(key: Key('receive-${i['id']}'), onPressed: () => _receive(i as Map<String, dynamic>), child: const Text('استلام')),
-                if (canCount) OutlinedButton(key: Key('count-${i['id']}'), onPressed: () => _act(i as Map<String, dynamic>, 'count'), child: const Text('جرد')),
-                if (canWriteOff) OutlinedButton(key: Key('writeoff-${i['id']}'), onPressed: () => _act(i as Map<String, dynamic>, 'write-off'), child: const Text('إعدام')),
-              ]) : null,
-            ),
-        ])),
+        const SizedBox(height: 8),
+        TextField(key: const Key('stockSearch'), controller: search,
+          decoration: const InputDecoration(labelText: 'دوّر بالاسم أو الباركود أو كود الصنف', prefixIcon: Icon(Icons.search, size: 18)),
+          onChanged: (_) => setState(() {})),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          ChoiceChip(key: const Key('stockAll'), label: const Text('كل الأصناف'), selected: stockFilter == 'all',
+            onSelected: (_) => setState(() => stockFilter = 'all')),
+          ChoiceChip(key: const Key('stockLow'), label: const Text('اللي خلص'), selected: stockFilter == 'low',
+            onSelected: (_) => setState(() => stockFilter = 'low')),
+          ChoiceChip(key: const Key('stockUnder'), label: const Text('تحت حد الطلب'), selected: stockFilter == 'under',
+            onSelected: (_) => setState(() => stockFilter = 'under')),
+        ]),
+        const SizedBox(height: 8),
+        Expanded(child: LayoutBuilder(builder: (context, box) {
+          final wide = box.maxWidth >= 620;
+          final rows = shown;
+          return Card(child: AlTable(
+            cols: [
+              const AlCol('الصنف', flex: 5),
+              const AlCol('الرصيد', flex: 2, align: TextAlign.center),
+              if (wide) const AlCol('الحالة', width: 84, align: TextAlign.center),
+              if (wide && anyAction) const AlCol('إجراء', width: 250, align: TextAlign.center),
+            ],
+            rows: [for (final i in rows) _stockCells(i, wide: wide, anyAction: anyAction, lowIds: lowIds,
+              canReceive: canReceive, canCount: canCount, canWriteOff: canWriteOff)],
+            emptyText: 'مفيش أصناف بالبحث ده.',
+          ));
+        })),
       ]),
     );
   }

@@ -20,6 +20,18 @@ class _AlertsScreenState extends State<AlertsScreen> {
   /// Tier crossings: a customer number that reached a new tier. Shown above the stock alerts.
   List<dynamic> loyaltyEvents = [];
   bool busy = true, showHistory = false;
+  String search = '';
+
+  /// فلترة التنبيهات بالاسم أو الباركود أو الكود.
+  List<dynamic> _match(List<dynamic> xs) {
+    final t = search.trim();
+    if (t.isEmpty) return xs;
+    return xs.where((a) {
+      final it = (a['item'] as Map?) ?? const {};
+      final hay = '${it['name'] ?? ''} ${it['barcode'] ?? ''} ${it['code'] ?? ''}';
+      return hay.contains(t);
+    }).toList();
+  }
 
   @override
   void initState() { super.initState(); _load(); widget.api.dataVersion.addListener(_reload); }
@@ -45,8 +57,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
   @override
   Widget build(BuildContext context) {
     if (busy) return const Center(child: CircularProgressIndicator());
-    final shortages = open.where(_isOut).toList();
-    final lows = open.where((a) => !_isOut(a)).toList();
+    final shortages = _match(open.where(_isOut).toList());
+    final lows = _match(open.where((a) => !_isOut(a)).toList());
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
       Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -56,6 +68,12 @@ class _AlertsScreenState extends State<AlertsScreen> {
         TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
           icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
       ]),
+      const SizedBox(height: 6),
+      TextField(
+        key: const Key('alertsSearch'),
+        decoration: const InputDecoration(labelText: 'بحث بالصنف أو الباركود', prefixIcon: Icon(Icons.search), isDense: true),
+        onChanged: (v) => setState(() => search = v),
+      ),
       if (loyaltyEvents.isNotEmpty) ...[
         const SizedBox(height: 4),
         Card(

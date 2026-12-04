@@ -40,10 +40,12 @@ ThemeData buildTheme(Brightness b) {
           primary: Brand.primary, onPrimary: Colors.white, secondary: Brand.accent, primaryContainer: Brand.soft, onPrimaryContainer: Brand.navy,
           surface: Colors.white, surfaceContainerLowest: Brand.background, error: const Color(0xFFC62828))
       : ColorScheme.fromSeed(seedColor: Brand.sky, brightness: b).copyWith(
-          primary: Brand.sky, onPrimary: const Color(0xFF0B1E33), secondary: Brand.amber, tertiary: Brand.green,
-          surface: const Color(0xFF16263C), surfaceContainerLowest: const Color(0xFF0F1B2D), primaryContainer: const Color(0xFF1F3A5C), onPrimaryContainer: Colors.white);
+          primary: Brand.sky, onPrimary: const Color(0xFF0B1E33), secondary: const Color(0xFFFBBF24), tertiary: const Color(0xFF4ADE80),
+          surface: const Color(0xFF16263C), surfaceContainerLowest: const Color(0xFF0F1B2D), primaryContainer: const Color(0xFF1F3A5C), onPrimaryContainer: Colors.white,
+          // the same meanings as the light theme, in a shade that still reads on a dark page: debt red, settled green
+          error: const Color(0xFFF87171), onError: const Color(0xFF3A0A0A), onSurface: const Color(0xFFE8EEF7));
   final border = light ? const Color(0xFFD9DEE6) : const Color(0xFF2B4466);
-  return ThemeData(
+  final theme = ThemeData(
     useMaterial3: true,
     brightness: b,
     colorScheme: scheme,
@@ -66,6 +68,19 @@ ThemeData buildTheme(Brightness b) {
     filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)), minimumSize: const Size(64, 44))),
     outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)), minimumSize: const Size(64, 44))),
     appBarTheme: AppBarTheme(backgroundColor: Brand.navy, foregroundColor: Colors.white, elevation: 0),
+  );
+  return theme.copyWith(textTheme: _tabularFigures(theme.textTheme));
+}
+
+/// Numbers get tabular figures: a column of money stops jumping when one row has a 1 and the next has an 8.
+TextTheme _tabularFigures(TextTheme t) {
+  TextStyle? f(TextStyle? s) => s?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+  return t.copyWith(
+    displayLarge: f(t.displayLarge), displayMedium: f(t.displayMedium), displaySmall: f(t.displaySmall),
+    headlineLarge: f(t.headlineLarge), headlineMedium: f(t.headlineMedium), headlineSmall: f(t.headlineSmall),
+    titleLarge: f(t.titleLarge), titleMedium: f(t.titleMedium), titleSmall: f(t.titleSmall),
+    bodyLarge: f(t.bodyLarge), bodyMedium: f(t.bodyMedium), bodySmall: f(t.bodySmall),
+    labelLarge: f(t.labelLarge), labelMedium: f(t.labelMedium), labelSmall: f(t.labelSmall),
   );
 }
 

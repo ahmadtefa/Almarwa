@@ -272,7 +272,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
         : [nameCol, if (debtFirst) debtCol else boughtCol, if (debtFirst) boughtCol else debtCol, statusCol];
     final totalBought = rows.fold<int>(0, (a, p) => a + (((p['purchasesPiasters'] as num?) ?? 0).toInt()));
     final totalDebt = rows.fold<int>(0, (a, p) => a + (balances[p['id']] ?? 0));
-    Widget total(String text) => MoneyCell(text, bold: true);
+    // الأرقام اللي فوق الجدول بتحسب على كل الحسابات، مش على نتيجة البحث: دي صورة المحل مش صورة البحث
+    final allBought = parties.fold<int>(0, (a, p) => a + (((p['purchasesPiasters'] as num?) ?? 0).toInt()));
+    final allDebt = parties.fold<int>(0, (a, p) => a + ((balances[p['id']] ?? 0) > 0 ? (balances[p['id']] ?? 0) : 0));
+    final debtCount = parties.where((p) => (balances[p['id']] ?? 0) > 0).length;
+    Widget total(String text) => Text(text, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: headFg(context), fontFeatures: const [FontFeature.tabularFigures()]));
     final footer = narrow
         ? <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle), total(fmtMoney(debtFirst ? totalDebt : totalBought))]
         : <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle),
@@ -284,7 +289,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
         Flexible(child: Text(isSupplier ? 'الموردون' : 'العملاء', maxLines: 1, overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.titleLarge)),
         const SizedBox(width: 8),
-        Text('${rows.length}', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+        Text('${rows.length}', style: TextStyle(fontSize: 13, color: mutedText(context))),
         const Spacer(),
         FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add, size: 18), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
       ])),
@@ -308,6 +313,20 @@ class _PartiesScreenState extends State<PartiesScreen> {
           onSelected: (_) => setState(() => sort = 'name')),
       ]),
       const SizedBox(height: 8),
+      // الأرقام اللي بتفرق في أول الشاشة: إجمالي المبيعات، المديونية، وعدد اللي عليهم فلوس.
+      // على شاشة قصيرة بنسيب الجدول ياخد المساحة: الأرقام موجودة في الفوتر وفي كارت الحساب.
+      if (MediaQuery.sizeOf(context).height > 620) StatStrip(cards: [
+        StatCard(keyName: 'statBought', label: isSupplier ? 'إجمالي المشتريات منهم' : 'إجمالي مبيعات العملاء',
+          value: fmtMoney(allBought), icon: Icons.shopping_bag_outlined, tone: allBought > 0 ? Tone.ok : null, word: allBought > 0 ? 'مبيعات' : 'لسه'),
+        StatCard(keyName: 'statDebt', label: isSupplier ? 'اللي علينا للموردين' : 'إجمالي المديونية',
+          value: fmtMoney(allDebt), icon: Icons.account_balance_wallet_outlined,
+          tone: allDebt > 0 ? (isSupplier ? Tone.warn : Tone.bad) : Tone.ok,
+          word: allDebt > 0 ? (isSupplier ? 'لينا' : 'عليهم') : 'مسدد'),
+        StatCard(keyName: 'statDebtCount', label: isSupplier ? 'موردين ليهم فلوس' : 'عملاء عليهم فلوس',
+          value: '$debtCount', icon: Icons.people_outline,
+          tone: debtCount > 0 ? Tone.warn : Tone.ok, word: debtCount > 0 ? 'مطلوب' : 'تمام'),
+      ]),
+      const SizedBox(height: 8),
       TextField(key: const Key('partySearch'), controller: search, decoration: InputDecoration(labelText: 'دوّر بالاسم أو التليفون', prefixIcon: const Icon(Icons.search, size: 18)),
         onChanged: (_) => setState(() {})),
       const SizedBox(height: 8),
@@ -324,7 +343,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     ]);
   }
 
-  static const _totalStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.navy);
+  TextStyle get _totalStyle => TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: headFg(context));
 
   List<Widget> _cells(dynamic p, {required bool narrow, required bool debtFirst}) {
     final debt = balances[p['id']] ?? 0;
@@ -333,7 +352,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final name = Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${p['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
       Text('${p['phone'] ?? ''}${(p['discountPct'] as int? ?? 0) > 0 ? '  -  خصم ${p['discountPct']}%' : ''}',
-        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
     ]);
     final boughtCell = MoneyCell(fmtMoney(bought));
     final debtCell = MoneyCell(fmtMoney(debt), key: Key('partyBalance-${p['id']}'), bold: true, tone: owes ? Tone.bad : Tone.ok);
@@ -375,8 +394,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
         OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
       ]),
       const Divider(),
-      if ((s['entries'] as List).isEmpty && (s['sales'] as List).isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8),
-        child: Text('مفيش حركات على الحساب ده لسه.', style: TextStyle(color: Colors.black54))),
+      if ((s['entries'] as List).isEmpty && (s['sales'] as List).isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text('مفيش حركات على الحساب ده لسه.', style: TextStyle(color: mutedText(context)))),
       for (final e in (s['entries'] as List)) ListTile(dense: true,
         leading: Icon(e['kind'] == 'PURCHASE' ? Icons.inventory_2_outlined : Icons.payments_outlined, size: 18,
           color: e['kind'] == 'PURCHASE' ? Brand.warn : Brand.ok),

@@ -106,6 +106,8 @@ void main() {
     expect(badge, '9912345678');
     expect(find.byKey(const Key('nav-البيع')), findsOneWidget);
     expect(find.byKey(const Key('nav-الوردية')), findsOneWidget);
+    await t.tap(find.byKey(const Key('nav-البيع')));
+    await t.pumpAndSettle();
     for (final n in ['الأصناف', 'المخزون', 'التقارير', 'المستخدمون', 'الإعدادات', 'المرتجعات']) { expect(find.byKey(Key('nav-$n')), findsNothing); }
     expect(find.text('مرتجع بالرقم'), findsOneWidget);
     expect(find.textContaining('استدعاء معلّقة'), findsOneWidget);
@@ -225,6 +227,7 @@ void expenseTests() {
 
 void partyTests() {
   testWidgets('customer statement and payment form', (t) async {
+    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
     Map<String, dynamic>? sent;
     final api = Api('http://x', client: MockClient((r) async {
       final j = {'content-type': 'application/json; charset=utf-8'};

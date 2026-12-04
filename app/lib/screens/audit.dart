@@ -34,7 +34,19 @@ class _AuditScreenState extends State<AuditScreen> {
   int? userId;
   String? action;
   DateTime? from, to;
+  String search = '';
   bool loading = true;
+
+  /// بحث نصي في العمليات المعروضة (اسم العملية، المستخدم، رقم الفاتورة، التفاصيل).
+  List<dynamic> get shown {
+    final t = search.trim();
+    if (t.isEmpty) return rows;
+    return rows.where((r) {
+      final label = actions[r['action']] ?? '${r['action']}';
+      final hay = '$label ${r['userName'] ?? ''} ${r['ref'] ?? ''} ${r['detail'] ?? ''}';
+      return hay.contains(t);
+    }).toList();
+  }
 
   @override
   void initState() { super.initState(); _load(); }
@@ -65,6 +77,11 @@ class _AuditScreenState extends State<AuditScreen> {
     String d(DateTime? x) => x == null ? 'كل الأيام' : x.toIso8601String().substring(0, 10);
     return Column(children: [
       Padding(padding: const EdgeInsets.all(8), child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SizedBox(width: 240, child: TextField(
+          key: const Key('auditSearch'),
+          decoration: const InputDecoration(labelText: 'بحث (عملية، مستخدم، رقم فاتورة)', prefixIcon: Icon(Icons.search), isDense: true),
+          onChanged: (v) => setState(() => search = v),
+        )),
         DropdownButton<int?>(key: const Key('auditUser'), value: userId, hint: const Text('كل المستخدمين'), items: [
           const DropdownMenuItem(value: null, child: Text('كل المستخدمين')),
           for (final u in users) DropdownMenuItem(value: u['id'] as int, child: Text('${u['fullName']}')),
@@ -78,10 +95,10 @@ class _AuditScreenState extends State<AuditScreen> {
       ])),
       Expanded(child: loading
         ? const Center(child: CircularProgressIndicator())
-        : rows.isEmpty
-          ? const Center(child: Text('مفيش عمليات مسجلة في الفترة دي.'))
-          : ListView.builder(itemCount: rows.length, itemBuilder: (c, i) {
-              final r = rows[i];
+        : shown.isEmpty
+          ? Center(child: Text(rows.isEmpty ? 'مفيش عمليات مسجلة في الفترة دي.' : 'مفيش عمليات مطابقة للبحث «$search». امسح البحث أو غيّر الكلمة.'))
+          : ListView.builder(itemCount: shown.length, itemBuilder: (c, i) {
+              final r = shown[i];
               final amount = r['amountPiasters'];
               return Card(key: Key('auditRow-$i'), margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), child: ListTile(
                 title: Text('${actions[r['action']] ?? r['action']}${r['ref'] != null ? ' - فاتورة ${r['ref']}' : ''}'),

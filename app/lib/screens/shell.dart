@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../images.dart';
 import '../api.dart';
 import 'cashier.dart';
+import 'home.dart';
 import 'items.dart';
 import 'stock.dart';
 import 'shift.dart';
@@ -38,6 +39,13 @@ class _ShellState extends State<Shell> {
   Map<String, dynamic>? lic;
   bool showAct = false, skipped = false;
   int alertCount = 0;
+  /// عناوين الصفحات في آخر بناء: بتخلي زرار «بيع جديد» في الصفحة الرئيسية يودّي على صفحة البيع
+  List<String> pageTitles = [];
+
+  void goTo(String title) {
+    final k = pageTitles.indexWhere((t) => t.startsWith(title));
+    if (k >= 0 && mounted) setState(() => i = k);
+  }
   bool activityReady = false;
   String? activityError;
 
@@ -168,6 +176,10 @@ class _ShellState extends State<Shell> {
     // مكان صفحة التنبيهات في القايمة، عشان زر «افتح التنبيهات» في المخزون يودّي عليها
     var alertsIdx = -1;
     final pages = <(String, IconData, Widget)>[
+      // صفحة البداية: أرقام كبيرة وزرار واحد «بيع جديد»
+      if (api.can('sell')) ('الرئيسية', Icons.home_outlined, HomeScreen(api: api,
+        onNewSale: () => goTo('البيع'),
+        onOpenShift: () => goTo('الوردية'))),
       if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
       if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
       if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api,
@@ -187,6 +199,7 @@ class _ShellState extends State<Shell> {
       if (owner) ('الإعدادات', Icons.settings, SettingsScreen(api: api, prefs: widget.prefs)),
     ];
     alertsIdx = pages.indexWhere((p) => p.$1.startsWith('التنبيهات'));
+    pageTitles = [for (final p in pages) p.$1];
     if (i >= pages.length) i = 0;
     final pr = widget.prefs;
     const rail = Brand.navy;
