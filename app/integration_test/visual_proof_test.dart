@@ -63,27 +63,42 @@ void main() {
 
     // the side rail is a lazy list: an entry below the fold is not built until it is scrolled to
     final railScroll = find.descendant(of: find.byKey(const Key('sideRail')), matching: find.byType(Scrollable));
+    Finder navEntry(String label) => find.byWidgetPredicate((w) {
+          final k = w.key;
+          return k is ValueKey<String> && k.value.startsWith('nav-$label');
+        });
 
     Future<void> reveal(Finder f) async {
       if (f.evaluate().isNotEmpty) return;
       if (railScroll.evaluate().isEmpty) return;
       try {
-        await tester.scrollUntilVisible(f, 120, scrollable: railScroll.first);
+        await tester.scrollUntilVisible(f, 100, scrollable: railScroll.first);
       } catch (_) {}
     }
 
-    Future<void> openPage(String label, IconData icon) async {
-      final entry = find.byKey(Key('nav-$label'));
-      await reveal(entry);
-      final byLabel = find.text(label);
-      if (entry.evaluate().isNotEmpty) {
-        await tester.tap(entry.first);
-      } else if (byLabel.evaluate().isNotEmpty) {
-        await tester.tap(byLabel.first);
-      } else {
-        await tester.tap(find.byIcon(icon).first);
+    // A tap on a half-visible entry lands on the wrong widget and leaves the old page up, so the
+    // page's own widget decides whether it opened: three tries, then the test fails honestly.
+    Future<void> openPage(String label, IconData icon, Finder onPage) async {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (railScroll.evaluate().isNotEmpty) {
+          await tester.drag(railScroll.first, const Offset(0, 600)); // top first, then down in steps
+          await tester.pumpAndSettle();
+        }
+        final entry = navEntry(label);
+        await reveal(entry);
+        if (entry.evaluate().isNotEmpty) {
+          await tester.ensureVisible(entry.first);
+          await tester.pumpAndSettle();
+          await tester.tap(entry.first, warnIfMissed: false);
+        } else if (find.text(label).evaluate().isNotEmpty) {
+          await tester.tap(find.text(label).first);
+        } else if (find.byIcon(icon).evaluate().isNotEmpty) {
+          await tester.tap(find.byIcon(icon).first);
+        }
+        await tester.pumpAndSettle(const Duration(seconds: 2));
+        if (await _waitFor(tester, onPage, seconds: 8)) return;
       }
-      await tester.pumpAndSettle(const Duration(seconds: 2));
+      expect(await _waitFor(tester, onPage, seconds: 3), isTrue, reason: 'the $label screen did not open');
     }
 
     Future<void> closeDialog() async {
@@ -96,7 +111,7 @@ void main() {
 
     Future<void> fourScreens(String suffix) async {
       // 1. the edit-item form, opened from the items table
-      await openPage('الأصناف', Icons.inventory_2);
+      await openPage('الأصناف', Icons.inventory_2, find.byKey(const Key('addItem')));
       final row = find.byKey(const Key('item-1'));
       if (row.evaluate().isNotEmpty) {
         await tester.tap(row.first);
@@ -106,22 +121,15 @@ void main() {
       await closeDialog();
 
       // 2. the users screen
-      await openPage('المستخدمون', Icons.group);
+      await openPage('المستخدمون', Icons.group, find.byKey(const Key('user-admin')));
       await _shot(tester, 'users$suffix');
 
       // 3. the printing list
-      await openPage('الطباعة', Icons.print_outlined);
+      await openPage('الطباعة', Icons.print_outlined, find.byKey(const Key('testPreview')));
       await _shot(tester, 'printing$suffix');
 
       // 4. the alerts centre
-      final alerts = find.textContaining('التنبيهات');
-      await reveal(alerts);
-      if (alerts.evaluate().isNotEmpty) {
-        await tester.tap(alerts.first);
-      } else {
-        await tester.tap(find.byIcon(Icons.notification_important_outlined).first);
-      }
-      await tester.pumpAndSettle(const Duration(seconds: 2));
+      await openPage('التنبيهات', Icons.notification_important_outlined, find.byKey(const Key('alertsCounts')));
       await _shot(tester, 'alerts$suffix');
     }
 
