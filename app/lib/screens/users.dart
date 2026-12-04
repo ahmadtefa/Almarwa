@@ -3,6 +3,7 @@ import '../api.dart';
 import '../pass_field.dart';
 import '../print_actions.dart';
 import 'ui.dart';
+import 'table.dart';
 
 const roleLabel = {'OWNER': 'مالك', 'MANAGER': 'مدير', 'CASHIER': 'كاشير'};
 
@@ -178,17 +179,28 @@ class _UsersScreenState extends State<UsersScreen> {
         FilledButton.icon(key: const Key('newUser'), onPressed: _new, icon: const Icon(Icons.person_add), label: const Text('مستخدم جديد')),
       ]),
       const SizedBox(height: 8),
-      for (final u in users.cast<Map<String, dynamic>>())
-        Card(child: ListTile(
-          key: Key('user-${u['username']}'),
-          leading: Icon(u['role'] == 'OWNER' ? Icons.star : u['role'] == 'MANAGER' ? Icons.manage_accounts : Icons.person),
-          title: Text('${u['fullName']}  (${u['username']})'),
-          subtitle: Text('${jobLabel[jobOf(u)]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}'),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (u['role'] == 'CASHIER') TextButton.icon(key: Key('card-${u['username']}'), onPressed: () => _card(u), icon: const Icon(Icons.qr_code_2), label: const Text('كارت')),
+      LayoutBuilder(builder: (context, box) { final narrow = box.maxWidth < 600; return Card(child: SizedBox(height: 40.0 + 56.0 * users.length + 4, child: AlTable(
+        rowHeight: 56,
+        numbered: !narrow,
+        cols: [const AlCol('المستخدم', flex: 5), if (!narrow) const AlCol('الحالة', width: 92, align: TextAlign.center), AlCol('إجراء', width: narrow ? 104 : 150, align: TextAlign.center)],
+        rowKeys: [for (final u in users.cast<Map<String, dynamic>>()) Key('user-${u['username']}')],
+        rows: [for (final u in users.cast<Map<String, dynamic>>()) [
+          Row(children: [
+            Icon(u['role'] == 'OWNER' ? Icons.star : u['role'] == 'MANAGER' ? Icons.manage_accounts : Icons.person, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${u['fullName']}  (${u['username']})', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              Text('${jobLabel[jobOf(u)]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+            ])),
+          ]),
+          if (!narrow) Center(child: u['active'] == true ? const StatusBadge('شغّال', Tone.ok, dense: true) : const StatusBadge('موقوف', Tone.mute, dense: true)),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (u['role'] == 'CASHIER') (narrow ? IconButton(key: Key('card-${u['username']}'), tooltip: 'كارت', onPressed: () => _card(u), icon: const Icon(Icons.qr_code_2)) : TextButton.icon(key: Key('card-${u['username']}'), onPressed: () => _card(u), icon: const Icon(Icons.qr_code_2), label: const Text('كارت'))),
             IconButton(tooltip: 'تعديل', icon: const Icon(Icons.edit), onPressed: () => _edit(u)),
           ]),
-        )),
+        ]],
+      )));
+      }),
       const SizedBox(height: 16),
       Text('صلاحيات كل وظيفة (الجاهزة)', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
@@ -200,7 +212,7 @@ class _UsersScreenState extends State<UsersScreen> {
         for (final e in permLabel.entries)
           TableRow(children: [
             Padding(padding: const EdgeInsets.all(10), child: Text(e.value)),
-            for (final j in ['CASHIER', 'ACCOUNTANT', 'MANAGER', 'STOREKEEPER']) Center(child: Icon(jobPresets[j]!.contains(e.key) ? Icons.check : Icons.remove, size: 18, color: jobPresets[j]!.contains(e.key) ? Colors.green : Colors.grey)),
+            for (final j in ['CASHIER', 'ACCOUNTANT', 'MANAGER', 'STOREKEEPER']) Center(child: Icon(jobPresets[j]!.contains(e.key) ? Icons.check : Icons.remove, size: 18, color: jobPresets[j]!.contains(e.key) ? toneColorOf(context, Tone.ok) : mutedText(context))),
           ]),
       ])),
       const SizedBox(height: 6),

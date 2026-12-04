@@ -1,3 +1,4 @@
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -11,6 +12,7 @@ import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
+import 'table.dart';
 import 'price_bulk.dart';
 
 final _noApi = Api('http://unused');
@@ -500,6 +502,39 @@ class _ItemsScreenState extends State<ItemsScreen> {
     _load();
   }
 
+  List<Widget> _itemCells(dynamic i, bool owner, bool edit, bool narrow) {
+    final weight = i['unitType'] == 'WEIGHT';
+    final stock = ((i['stock'] as num?) ?? 0).toInt();
+    final min = ((i['minStock'] as num?) ?? 0).toInt();
+    final out = stock <= 0, low = !out && stock <= min && min > 0;
+    return [
+      Row(children: [
+        ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?),
+        const SizedBox(width: 8),
+        Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${i['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text('${i['barcode'] ?? 'بدون باركود'}${i['shelf'] != null ? ' - ${i['shelf']}' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}${i['priceChangedAt'] != null ? ' - آخر تغيير للسعر ${fmtWhen(i['priceChangedAt'])}' : ''}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+        ])),
+      ]),
+      narrow
+        ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            MoneyCell('${fmtMoney(i['pricePiasters'])}${weight ? ' / كجم' : ''}', bold: true),
+            Text('رصيد ${fmtQty(weight, stock)}', maxLines: 1, style: TextStyle(fontSize: 11, color: out ? toneColorOf(context, Tone.bad) : mutedText(context))),
+          ])
+        : MoneyCell('${fmtMoney(i['pricePiasters'])}${weight ? ' / كجم' : ''}', bold: true),
+      if (!narrow) Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Text('${fmtQty(weight, stock)}${weight ? ' كجم' : ''}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: out ? toneColorOf(context, Tone.bad) : null, fontFeatures: const [FontFeature.tabularFigures()])),
+        if (out) const StatusBadge('خلص', Tone.bad, dense: true) else if (low) const StatusBadge('تحت الحد', Tone.warn, dense: true),
+      ]),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        if (widget.api.can('stock_manage')) IconButton(key: Key('card-${i['id']}'), padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 34, minHeight: 34), visualDensity: VisualDensity.compact, tooltip: 'كارت الصنف', icon: const Icon(Icons.article_outlined), onPressed: () => _card(i as Map<String, dynamic>)),
+        if (edit) IconButton(padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 34, minHeight: 34), visualDensity: VisualDensity.compact, tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)),
+        if (owner) IconButton(key: Key('delete-${i['id']}'), padding: EdgeInsets.zero, constraints: const BoxConstraints(minWidth: 34, minHeight: 34), visualDensity: VisualDensity.compact, tooltip: 'حذف الصنف', color: toneColorOf(context, Tone.bad), icon: const Icon(Icons.delete_outline), onPressed: () => _delete(i as Map<String, dynamic>)),
+      ]),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER', edit = widget.api.can('items_edit');
@@ -532,21 +567,21 @@ class _ItemsScreenState extends State<ItemsScreen> {
           return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [ConstrainedBox(constraints: const BoxConstraints(minWidth: 220, maxWidth: 360), child: search), ...tools]);
         }),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('عدد الأصناف المعروضة: ${items.length}', key: const Key('itemsCount'), style: const TextStyle(fontSize: 12))),
-        Expanded(child: ListView(children: [
-          for (final i in items)
-            ListTile(
-              title: Text(i['name']),
-              leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?),
-              subtitle: Text('${i['barcode'] ?? 'بدون باركود'} - رصيد ${fmtQty(i['unitType'] == 'WEIGHT', i['stock'])}${i['unitType'] == 'WEIGHT' ? ' كجم' : ''}${i['shelf'] != null ? ' - ${i['shelf']}' : ''}${i['category'] != null ? ' - ${i['category']['name']}' : ''}${i['priceChangedAt'] != null ? ' - آخر تغيير للسعر ${fmtWhen(i['priceChangedAt'])}' : ''}'),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text('${fmtMoney(i['pricePiasters'])}${i['unitType'] == 'WEIGHT' ? ' / كجم' : ''}'),
-                if (widget.api.can('stock_manage')) IconButton(key: Key('card-${i['id']}'), tooltip: 'كارت الصنف', icon: const Icon(Icons.article_outlined), onPressed: () => _card(i as Map<String, dynamic>)),
-                if (edit) IconButton(tooltip: 'طباعة ملصق باركود', icon: const Icon(Icons.label_outline), onPressed: () => _label(i as Map<String, dynamic>)),
-                if (owner) IconButton(key: Key('delete-${i['id']}'), tooltip: 'حذف الصنف', color: Colors.red, icon: const Icon(Icons.delete_outline), onPressed: () => _delete(i as Map<String, dynamic>)),
-              ]),
-              onTap: edit ? () => _edit(i as Map<String, dynamic>) : null,
-            ),
-        ])),
+        Expanded(child: LayoutBuilder(builder: (context, box) {
+          final narrow = box.maxWidth < 600;
+          final nAct = (widget.api.can('stock_manage') ? 1 : 0) + (edit ? 1 : 0) + (owner ? 1 : 0);
+          return Card(child: AlTable(
+            rowHeight: 60,
+            numbered: !narrow,
+            cols: [AlCol('الصنف', flex: narrow ? 5 : 6), const AlCol('السعر', flex: 3, align: TextAlign.center),
+              if (!narrow) const AlCol('الرصيد', width: 84, align: TextAlign.center),
+              AlCol('إجراء', width: (narrow ? 40.0 : 44.0) * nAct + 8, align: TextAlign.center)],
+            rowKeys: [for (final i in items) Key('item-${i['id']}')],
+            onTap: edit ? (k) => _edit(items[k] as Map<String, dynamic>) : null,
+            emptyText: 'مفيش أصناف مطابقة. غيّر البحث أو التصنيف.',
+            rows: [for (final i in items) _itemCells(i, owner, edit, narrow)],
+          ));
+        })),
       ]),
     );
   }

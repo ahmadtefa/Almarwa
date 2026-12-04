@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
 import 'ui.dart';
+import 'table.dart';
 
 /// Simple expenses: pick a type, amount, optional note, tick if it came out of the drawer. Owner and manager.
 class ExpensesScreen extends StatefulWidget {
@@ -103,22 +104,27 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         const Divider(),
         Expanded(child: rows.isEmpty
             ? const Center(child: Text('مفيش مصروفات في الفترة دي.'))
-            : ListView(children: [
-                for (final e in rows)
-                  ListTile(
-                    dense: true,
-                    title: Text('${e['category']['name']}  -  ${fmtMoney(e['amountPiasters'])}'),
-                    subtitle: Text('${_d(DateTime.parse(e['at']).toLocal())}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}${e['fromDrawer'] == true ? '  -  من الدرج' : ''}'),
-                    trailing: IconButton(tooltip: 'حذف', icon: const Icon(Icons.delete_outline), onPressed: () async {
-                      final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true, 
-                        title: const Text('حذف المصروف'), content: const Text('تحذف المصروف ده؟'),
-                        actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('احذف'))]));
-                      if (ok != true || !mounted) return;
-                      final r = await guard(context, () => widget.api.delete('/expenses/${e['id']}'));
-                      if (r != null) _load();
-                    }),
-                  ),
-              ])),
+            : Card(child: AlTable(
+                cols: const [AlCol('المصروف', flex: 6), AlCol('المبلغ', flex: 3, align: TextAlign.center), AlCol('حذف', width: 56, align: TextAlign.center)],
+                rows: [for (final e in rows) [
+                  Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Flexible(child: Text('${e['category']['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+                      if (e['fromDrawer'] == true) ...[const SizedBox(width: 6), const StatusBadge('من الدرج', Tone.warn, dense: true)],
+                    ]),
+                    Text('${_d(DateTime.parse(e['at']).toLocal())}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+                  ]),
+                  MoneyCell(fmtMoney(e['amountPiasters']), bold: true, tone: Tone.bad),
+                  IconButton(tooltip: 'حذف', icon: const Icon(Icons.delete_outline), onPressed: () async {
+                    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true,
+                      title: const Text('حذف المصروف'), content: const Text('تحذف المصروف ده؟'),
+                      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('احذف'))]));
+                    if (ok != true || !mounted) return;
+                    final r = await guard(context, () => widget.api.delete('/expenses/${e['id']}'));
+                    if (r != null) _load();
+                  }),
+                ]],
+              ))),
       ]),
     );
   }

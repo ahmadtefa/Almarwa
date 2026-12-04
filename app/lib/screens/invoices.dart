@@ -1,9 +1,11 @@
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../receipts.dart';
 import 'ui.dart';
+import 'table.dart';
 
 /// Sales invoice search: by number, item, customer, date range, amount. Detail + void + reprint.
 class InvoicesScreen extends StatefulWidget {
@@ -65,18 +67,38 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     return '${fmtWhen(s['at'])}  -  $who';
   }
 
+  List<Widget> _saleCells(dynamic s) {
+    final st = '${s['status']}';
+    final due = ((s['creditPiasters'] as num?) ?? 0).toInt();
+    final Widget badge = st == 'VOID'
+        ? StatusBadge(_status(st), Tone.mute, dense: true)
+        : st.contains('RETURN')
+            ? StatusBadge(_status(st), Tone.warn, dense: true)
+            : due > 0
+                ? StatusBadge('باقي ${fmtMoney(due)}', Tone.bad, dense: true, key: Key('saleDue-${s['number']}'))
+                : const StatusBadge('مدفوعة', Tone.ok, dense: true);
+    return [
+      Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(fmtInvNo(s['number']), maxLines: 1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()])),
+        Text(_saleSubtitle(s), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+      ]),
+      MoneyCell(fmtMoney(s['totalPiasters']), bold: true, tone: st == 'VOID' ? Tone.mute : null),
+      Center(child: badge),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(width: 130, child: TextField(key: const Key('qNumber'), controller: qNumber, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), onSubmitted: (_) => _load())),
         SizedBox(width: 160, child: DropdownButtonFormField<int?>(
-          key: const Key('qCustomer'), initialValue: qCustomer, decoration: const InputDecoration(labelText: 'العميل'),
+          key: const Key('qCustomer'), initialValue: qCustomer, isExpanded: true, decoration: const InputDecoration(labelText: 'العميل'),
           items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final c in customers) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
           onChanged: (v) { setState(() => qCustomer = v); _load(); },
         )),
         SizedBox(width: 160, child: DropdownButtonFormField<int?>(
-          key: const Key('qItem'), initialValue: qItem, decoration: const InputDecoration(labelText: 'الصنف'),
+          key: const Key('qItem'), initialValue: qItem, isExpanded: true, decoration: const InputDecoration(labelText: 'الصنف'),
           items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final i in items) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],
           onChanged: (v) { setState(() => qItem = v); _load(); },
         )),
@@ -89,19 +111,16 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
       const SizedBox(height: 8),
       Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : list.isEmpty
           ? const Center(child: Text('مفيش فواتير مطابقة للبحث.', key: Key('emptyInvoices')))
-          : ListView(children: [
-              for (final s in list) ListTile(
-                key: Key('sale-${s['number']}'),
-                title: Text('${fmtInvNo(s['number'])}  -  ${fmtMoney(s['totalPiasters'])}'),
-                subtitle: Text(_saleSubtitle(s)),
-                trailing: ((s['creditPiasters'] as num?) ?? 0) > 0
-                    ? Text('باقي ${fmtMoney(s['creditPiasters'])}', key: Key('saleDue-${s['number']}'), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold))
-                    : ('${s['status']}' == 'VOID' || '${s['status']}'.contains('RETURN'))
-                        ? Text(_status('${s['status']}'), style: const TextStyle(color: Colors.red))
-                        : const Text('مدفوعة', style: TextStyle(color: Colors.green)),
-                onTap: () => _open(s['number'] as int),
-              ),
-            ])),
+          : Card(child: AlTable(
+              cols: const [AlCol('الفاتورة', flex: 6), AlCol('الإجمالي', flex: 3, align: TextAlign.center), AlCol('الحالة', width: 104, align: TextAlign.center)],
+              rowKeys: [for (final s in list) Key('sale-${s['number']}')],
+              onTap: (i) => _open(list[i]['number'] as int),
+              rows: [for (final s in list) _saleCells(s)],
+              footer: [Text('الإجمالي (${list.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                Text(fmtMoney(list.where((s) => '${s['status']}' != 'VOID').fold<int>(0, (a, s) => a + ((s['totalPiasters'] as num?) ?? 0).toInt())), textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox()],
+            ))),
     ]));
   }
 

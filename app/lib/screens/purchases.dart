@@ -1,7 +1,9 @@
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
 import 'ui.dart';
+import 'table.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 
@@ -101,6 +103,26 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     )));
   }
 
+  List<Widget> _purchaseCells(dynamic p) {
+    final st = '${p['status']}';
+    final credit = (p['creditPiasters'] as int?) ?? 0;
+    final Widget badge = st == 'VOID'
+        ? StatusBadge('ملغاة', Tone.mute, dense: true)
+        : st.contains('RETURN')
+            ? StatusBadge(_status(st), Tone.warn, dense: true)
+            : credit > 0
+                ? StatusBadge('باقي ${fmtMoney(credit)}', Tone.bad, dense: true)
+                : const StatusBadge('مدفوعة', Tone.ok, dense: true);
+    return [
+      Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(fmtInvNo(p['number']), maxLines: 1, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()])),
+        Text(_purchaseSubtitle(p), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+      ]),
+      MoneyCell(fmtMoney(p['totalPiasters']), bold: true, tone: st == 'VOID' ? Tone.mute : null),
+      Center(child: badge),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
@@ -125,15 +147,16 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       const SizedBox(height: 8),
       Expanded(child: busy ? const Center(child: CircularProgressIndicator()) : list.isEmpty
           ? const Center(child: Text('مفيش فواتير شراء. اضغط «فاتورة شراء جديدة» أو غيّر البحث.', key: Key('emptyPurchases')))
-          : ListView(children: [
-              for (final p in list) ListTile(
-                key: Key('purchase-${p['number']}'),
-                title: Text('${fmtInvNo(p['number'])}  -  ${fmtMoney(p['totalPiasters'])}'),
-                subtitle: Text(_purchaseSubtitle(p)),
-                trailing: (p['creditPiasters'] as int) > 0 ? Text('باقي ${fmtMoney(p['creditPiasters'])}', style: const TextStyle(color: Colors.red)) : null,
-                onTap: () => _open(p['number'] as int),
-              ),
-            ])),
+          : Card(child: AlTable(
+              cols: const [AlCol('الفاتورة', flex: 6), AlCol('الإجمالي', flex: 3, align: TextAlign.center), AlCol('الحالة', width: 104, align: TextAlign.center)],
+              rowKeys: [for (final p in list) Key('purchase-${p['number']}')],
+              onTap: (i) => _open(list[i]['number'] as int),
+              rows: [for (final p in list) _purchaseCells(p)],
+              footer: [Text('الإجمالي (${list.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                Text(fmtMoney(list.where((p) => '${p['status']}' != 'VOID').fold<int>(0, (a, p) => a + ((p['totalPiasters'] as num?) ?? 0).toInt())), textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, fontFeatures: [FontFeature.tabularFigures()])),
+                const SizedBox()],
+            ))),
     ]));
   }
 
