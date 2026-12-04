@@ -103,17 +103,18 @@ export class PartiesController {
     const entries = await this.db.partyEntry.findMany({ where: { partyId: id }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
     const sum = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
     if (p!.kind === 'SUPPLIER') {
-      // what we bought is the supplier's invoices, not only the part that stayed unpaid: an invoice of 10,000 paid
-      // 6,000 at the door used to show up here as 4,000. Paid = what went at the invoice + later payments, so
-      // bought - paid = remaining still holds.
+      // What we bought is the supplier's whole invoice, not only the part that stayed unpaid: an invoice of 10,000
+      // paid 6,000 at the door used to show up here as 4,000. An invoice posts a ledger entry for the unpaid part
+      // only, so the invoice value is that entry plus what was paid at the door; a balance the owner types in by
+      // hand has no invoice behind it and lives in the ledger alone. Paid = what went at the invoice + later
+      // payments, and remaining stays the ledger (bought - paid = remaining still holds).
       const invoices = await this.db.purchase.findMany({ where: { supplierId: id, status: { not: 'VOID' } },
-        select: { totalPiasters: true, paidPiasters: true, creditPiasters: true, returns: { select: { refundTotalPiasters: true } } } });
-      const returned = invoices.reduce((a, x) => a + x.returns.reduce((y, r) => y + r.refundTotalPiasters, 0), 0);
-      const bought = invoices.reduce((a, x) => a + x.totalPiasters, 0) - returned;
-      const paid = invoices.reduce((a, x) => a + x.paidPiasters, 0) + sum('PAYMENT');
-      const credit = invoices.reduce((a, x) => a + x.creditPiasters, 0);
+        select: { paidPiasters: true } });
+      const paidAtInvoice = invoices.reduce((a, x) => a + x.paidPiasters, 0);
+      const bought = sum('PURCHASE') - sum('PURCHASE_RETURN') + paidAtInvoice;
+      const paid = paidAtInvoice + sum('PAYMENT');
       return { party: p, entries, boughtPiasters: bought, paidPiasters: paid,
-        remainingPiasters: credit - sum('PURCHASE_RETURN') - sum('PAYMENT'), sales: [] as any[] };
+        remainingPiasters: sum('PURCHASE') - sum('PURCHASE_RETURN') - sum('PAYMENT'), sales: [] as any[] };
     }
     const sales = await this.db.sale.findMany({ where: { partyId: id, status: { not: 'VOID' } }, include: { returns: true }, orderBy: { number: 'desc' } });
     const bought = sales.reduce((a, s) => a + s.totalPiasters, 0);
