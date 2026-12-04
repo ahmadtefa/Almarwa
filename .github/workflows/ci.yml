@@ -308,7 +308,14 @@ jobs:
             Start-Sleep 2
             try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { $ok = $true } } catch {}
           }
-          if (-not $ok) { throw "server did not answer on 3100" }
+          if (-not $ok) {
+            Write-Host "---- diagnostics: server did not answer on 3100"
+            Get-Content "$env:ProgramData\AlmarwaLite\server.log" -Tail 80 -ErrorAction SilentlyContinue
+            Get-Content "$env:ProgramData\AlmarwaLite\server.port" -ErrorAction SilentlyContinue
+            Get-Process | Where-Object { $_.Name -match 'almarwa|postgres|wscript|node' } | Format-Table Name, Id
+            netstat -ano | Select-String 'LISTEN' | Select-String ':31|:54'
+            throw "server did not answer on 3100"
+          }
           $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
           $h = @{ Authorization = "Bearer $($login.token)" }
           if ($login.mustChangePassword) {
