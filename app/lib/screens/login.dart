@@ -25,7 +25,13 @@ String serverLogHint({String? logPath}) {
     if (!f.existsSync()) return '\n\nملف السجل مش موجود ($path): يعني السيرفر ما بدأش خالص. شغّل «Almarwa Server» من قائمة Start.';
     final lines = const LineSplitter().convert(utf8.decode(f.readAsBytesSync(), allowMalformed: true)).map(cleanLogLine).where((l) => l.isNotEmpty).toList();
     final tail = lines.length > 8 ? lines.sublist(lines.length - 8) : lines;
-    return '\n\nآخر سطور السجل ($path):\n${tail.join('\n')}';
+    final log = tail.join('\n');
+    // the private database refuses to start inside an elevated process: say what to do, in Arabic
+    if (log.contains('administrative permissions')) {
+      return '\n\nقاعدة البيانات رفضت تبدأ لأن السيرفر شغّال بصلاحيات «مسؤول» (Administrator). '
+          'اقفل البرنامج وافتحه من قائمة Start بشكل عادي، ومتشغّلوش بـ«تشغيل كمسؤول».\n\nآخر سطور السجل ($path):\n$log';
+    }
+    return '\n\nآخر سطور السجل ($path):\n$log';
   } catch (_) {
     return '';
   }

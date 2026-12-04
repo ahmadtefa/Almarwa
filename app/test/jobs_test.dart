@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:almarwa_lite/screens/users.dart';
@@ -29,6 +31,14 @@ void main() {
     await t.pumpAndSettle();
     expect(job, 'STOREKEEPER');
     expect(perms, {'items_edit', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'cost'});
+  });
+
+  test('an elevated server says what to do, in Arabic', () {
+    final f = File('${Directory.systemTemp.path}${Platform.pathSeparator}almarwa-admin.log');
+    f.writeAsStringSync('Execution of PostgreSQL by a user with administrative permissions is not\npermitted.');
+    final hint = serverLogHint(logPath: f.path);
+    expect(hint.contains('صلاحيات «مسؤول»'), true);
+    f.deleteSync();
   });
 
   test('server log lines lose colour codes', () {
