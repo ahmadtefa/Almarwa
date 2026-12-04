@@ -2,6 +2,9 @@ import { BadRequestException, Body, Controller, Get, Post, Req } from '@nestjs/c
 import { PrismaService } from '../prisma.service';
 
 
+/** The name a shop's first activity gets when it has none yet. */
+export const DEFAULT_ACTIVITY = 'المحل الرئيسي';
+
 /**
  * The activities of this shop. One control in the app switches between them; a shop with one
  * activity never sees it. Every other route carries the chosen activity in `x-activity`.
@@ -13,7 +16,12 @@ export class ActivitiesController {
   /** The list, and which one the caller is on. Never needs an activity of its own. */
   @Get()
   async list(@Req() req: any) {
-    const rows = await this.db.activity.findMany({ orderBy: { id: 'asc' } });
+    let rows = await this.db.activity.findMany({ orderBy: { id: 'asc' } });
+    if (rows.length === 0) {
+      // A brand-new shop must be usable at once: its first activity is created here instead of waiting
+      // for the owner to find the setting, so the very first item can be added without any setup step.
+      rows = [await this.db.activity.create({ data: { name: DEFAULT_ACTIVITY } })];
+    }
     const asked = Number(req.headers?.['x-activity']);
     const current = rows.some(r => r.id === asked) ? asked : rows[0]?.id ?? null;
     return { activities: rows, current, multiple: rows.length > 1 };
