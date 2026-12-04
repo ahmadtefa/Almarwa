@@ -344,6 +344,13 @@ jobs:
             $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"Shop-Pass-2026!"}'
             $h = @{ Authorization = "Bearer $($login.token)" }
           }
+          # every shop call names its activity; a fresh shop has none, so create the first one
+          $acts = @((Invoke-RestMethod http://localhost:3100/activities -Headers $h).activities)
+          if ($acts.Count -eq 0) {
+            $acts = @((Invoke-RestMethod -Method Post -Uri http://localhost:3100/activities -Headers $h -ContentType 'application/json' -Body '{"name":"المحل الرئيسي"}').activity)
+          }
+          $h['x-activity'] = "$($acts[0].id)"
+          Write-Host "ok  activity $($acts[0].id) selected"
           $items = @(
             @{ name = 'زيت عافية ٨٠٠ مل'; barcode = '6221001001234'; pricePiasters = 6500; costPiasters = 5200; minStock = 12; unitType = 'PIECE' },
             @{ name = 'لبن جهينة كامل الدسم ١ لتر'; barcode = '6222002002345'; pricePiasters = 3800; costPiasters = 3100; minStock = 10; unitType = 'PIECE' },

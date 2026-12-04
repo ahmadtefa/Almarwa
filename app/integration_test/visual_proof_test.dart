@@ -61,9 +61,24 @@ void main() {
     }
     expect(await _waitFor(tester, find.byIcon(Icons.inventory_2)), isTrue, reason: 'the shell never appeared after sign-in');
 
+    // the side rail is a lazy list: an entry below the fold is not built until it is scrolled to
+    final railScroll = find.descendant(of: find.byKey(const Key('sideRail')), matching: find.byType(Scrollable));
+
+    Future<void> reveal(Finder f) async {
+      if (f.evaluate().isNotEmpty) return;
+      if (railScroll.evaluate().isEmpty) return;
+      try {
+        await tester.scrollUntilVisible(f, 120, scrollable: railScroll.first);
+      } catch (_) {}
+    }
+
     Future<void> openPage(String label, IconData icon) async {
+      final entry = find.byKey(Key('nav-$label'));
+      await reveal(entry);
       final byLabel = find.text(label);
-      if (byLabel.evaluate().isNotEmpty) {
+      if (entry.evaluate().isNotEmpty) {
+        await tester.tap(entry.first);
+      } else if (byLabel.evaluate().isNotEmpty) {
         await tester.tap(byLabel.first);
       } else {
         await tester.tap(find.byIcon(icon).first);
@@ -100,6 +115,7 @@ void main() {
 
       // 4. the alerts centre
       final alerts = find.textContaining('التنبيهات');
+      await reveal(alerts);
       if (alerts.evaluate().isNotEmpty) {
         await tester.tap(alerts.first);
       } else {
