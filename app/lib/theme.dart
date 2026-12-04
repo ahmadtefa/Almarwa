@@ -6,6 +6,10 @@ abstract final class Brand {
   static const navy = Color(0xFF203B60), navyDeep = Color(0xFF182D4B), primary = Color(0xFF1D5CD6), accent = Color(0xFF3B82E0);
   static const background = Color(0xFFF4F4F5), soft = Color(0xFFE9F0FD);
   static const amber = Color(0xFFF59E0B), sky = Color(0xFF38BDF8), green = Color(0xFF10B981), money = Color(0xFF1B7F3B);
+  // One meaning, one colour, on every screen: a debt is danger, settled is ok, something to watch is warn,
+  // cancelled or inactive is mute. Always shown with a word next to it (see table.dart), never colour alone.
+  static const danger = Color(0xFFC62828), ok = Color(0xFF1B7F3B), warn = Color(0xFFB45309), mute = Color(0xFF6B7280);
+  static const zebra = Color(0xFFFAFBFC), hair = Color(0xFFEEF1F5);
   static const family = 'IBMPlexSansArabic';
 }
 

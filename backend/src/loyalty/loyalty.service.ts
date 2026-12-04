@@ -43,12 +43,21 @@ export class LoyaltyService {
   async totalFor(phone: string) {
     const reset = await this.db.loyaltyReset.findFirst({ where: { phone }, orderBy: { at: 'desc' }, select: { at: true } });
     const from = reset?.at ?? new Date(0);
+    // retail value of what he kept: every invoice that is not voided, minus what came back on it. An invoice that
+    // came back in part used to leave the count completely, so 1,000 bought and 200 returned showed 0 instead of 800.
     const rows = await this.db.$queryRaw<{ total: bigint | number }[]>`SELECT COALESCE(SUM(
         CASE WHEN l."priceList" = 'RETAIL'
           THEN (CASE WHEN i."unitType" = 'WEIGHT' THEN l."unitPricePiasters" * l.qty / 1000 ELSE l."unitPricePiasters" * l.qty END) - l."lineDiscountPiasters"
-          ELSE 0 END), 0) AS total
+          ELSE 0 END), 0) - COALESCE((
+        SELECT SUM(rl."amountPiasters")
+          FROM "SaleReturnLine" rl
+          JOIN "SaleReturn" r ON r.id = rl."returnId" AND r."activityId" = rl."activityId"
+          JOIN "SaleLine" sl ON sl.id = rl."saleLineId" AND sl."activityId" = rl."activityId"
+          JOIN "Sale" s2 ON s2.id = r."saleId" AND s2."activityId" = r."activityId"
+         WHERE s2."activityId" = ${act()} AND s2."loyaltyPhone" = ${phone} AND s2.at > ${from} AND sl."priceList" = 'RETAIL'
+           AND s2.status <> 'VOID'), 0) AS total
       FROM "SaleLine" l JOIN "Sale" s ON s.id = l."saleId" JOIN "Item" i ON i.id = l."itemId"
-      WHERE s."activityId" = ${act()} AND s."loyaltyPhone" = ${phone} AND s.status = 'POSTED' AND s.at > ${from}`;
+      WHERE s."activityId" = ${act()} AND s."loyaltyPhone" = ${phone} AND s.status <> 'VOID' AND s.at > ${from}`;
     return { totalPiasters: Number(rows[0]?.total ?? 0), sinceAt: from, hasReset: !!reset };
   }
 

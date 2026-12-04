@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../theme.dart';
+import 'table.dart';
 import '../exporter.dart';
 import '../money.dart';
 import '../print_actions.dart';
@@ -24,8 +27,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
   Map<String, dynamic>? st;
   final search = TextEditingController();
   Map<int, int> balances = {}; // id -> remaining, from the balances screen's own numbers
-  /// «الأعلى شراءً» orders customers by what they actually bought (the server does the sum).
-  String sort = 'name';
+  /// «الأعلى شراءً» is the default order: the biggest buyer first. The debt view is the same accounts with
+  /// what is still owed in front. Both numbers come from the server, so the order matches what is written.
+  String sort = 'value';
+  String view = 'buy'; // buy | debt
+  bool canSeeDebt = false; // the balances need the reports permission
   List<dynamic> loyaltyPhones = []; // numbers that accumulate without a customer record
   Map<String, dynamic>? loyalty; // the opened customer's loyalty summary
   bool get isSupplier => widget.kind == 'SUPPLIER';
@@ -72,7 +78,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
       final b = await widget.api.get('/parties/balances');
       if (b is Map && b['rows'] is List) {
         final real = <int, int>{ for (final x in (b['rows'] as List)) (x['id'] as int): (x['remainingPiasters'] as int) };
-        if (mounted) setState(() => balances = real);
+        if (mounted) setState(() { balances = real; canSeeDebt = true; });
       }
     } on ApiError { /* no reports permission: no balances column */ }
     if (!isSupplier) {
@@ -110,8 +116,21 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
   List<dynamic> get shown {
     final q = search.text.trim();
-    if (q.isEmpty) return parties;
-    return parties.where((p) => '${p['name']}'.contains(q) || '${p['phone'] ?? ''}'.contains(q)).toList();
+    final list = q.isEmpty ? [...parties]
+        : parties.where((p) => '${p['name']}'.contains(q) || '${p['phone'] ?? ''}'.contains(q)).toList();
+    int cmp(dynamic a, dynamic b) {
+      if (sort == 'name') return '${a['name']}'.compareTo('${b['name']}');
+      if (sort == 'debt') {
+        final c = (balances[b['id']] ?? 0).compareTo(balances[a['id']] ?? 0);
+        if (c != 0) return c;
+      } else {
+        final c = (((b['purchasesPiasters'] as num?) ?? 0).compareTo(((a['purchasesPiasters'] as num?) ?? 0)));
+        if (c != 0) return c;
+      }
+      return '${a['name']}'.compareTo('${b['name']}');
+    }
+    list.sort(cmp);
+    return list;
   }
 
   Future<void> _open(int id) async {
@@ -222,68 +241,175 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = st;
-    final supplier = s != null && s['party']['kind'] == 'SUPPLIER';
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 280, child: Column(children: [
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(isSupplier ? 'الموردون' : 'العملاء', style: Theme.of(context).textTheme.titleLarge)),
-          FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
-          Padding(padding: const EdgeInsets.only(top: 4), child: Wrap(spacing: 4, runSpacing: 4, children: [
-            TextButton.icon(key: const Key('exportPartiesCsv'), onPressed: shown.isEmpty ? null : () => _export('csv'), icon: const Icon(Icons.download, size: 18), label: const Text('CSV')),
-            TextButton.icon(key: const Key('exportPartiesExcel'), onPressed: shown.isEmpty ? null : () => _export('xlsx'), icon: const Icon(Icons.table_view, size: 18), label: const Text('إكسل')),
-            TextButton.icon(key: const Key('exportPartiesPdf'), onPressed: shown.isEmpty ? null : () => _export('pdf'), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('PDF')),
-          ])),
-          if (!isSupplier) Padding(padding: const EdgeInsets.only(top: 8), child: Wrap(spacing: 6, runSpacing: 6, children: [
-            ChoiceChip(key: const Key('sortName'), label: const Text('بالاسم'), selected: sort == 'name',
-              onSelected: (_) { setState(() => sort = 'name'); _load(); }),
-            ChoiceChip(key: const Key('sortValue'), label: const Text('الأعلى شراءً'), selected: sort == 'value',
-              onSelected: (_) { setState(() => sort = 'value'); _load(); }),
-          ])),
-          const SizedBox(height: 10), // the search field's floating label needs its own room under the button
-          TextField(key: const Key('partySearch'), controller: search, decoration: InputDecoration(labelText: 'دوّر بالاسم أو التليفون', prefixIcon: const Icon(Icons.search, size: 18)),
-            onChanged: (_) => setState(() {})),
-          Expanded(child: ListView(children: [
-            for (final p in shown) ListTile(
-              key: Key('party-${p['id']}'), dense: true, selected: s != null && s['party']['id'] == p['id'],
-              title: Text(p['name']),
-              subtitle: Text('${p['phone'] ?? ''}${isSupplier ? '' : '  -  اشترى ${fmtMoney(p['purchasesPiasters'] ?? 0)}'}${(p['discountPct'] as int? ?? 0) > 0 ? '  -  خصم ${p['discountPct']}%' : ''}'),
-              trailing: Text(fmtMoney(balances[p['id']] ?? 0), key: Key('partyBalance-${p['id']}')),
-              onTap: () => _open(p['id'] as int),
-            ),
-            if (shown.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text('مفيش $kindWord بالاسم ده.', textAlign: TextAlign.center)),
-          ])),
-        ])),
-        const VerticalDivider(),
-        Expanded(child: s == null ? const Center(child: Text('اختار حساب من القايمة أو اعمل حساب جديد. الحسابات اختيارية والبيع النقدي مش محتاجها.')) : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${s['party']['name']}', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 8),
-          Text('${supplier ? 'اشتريناه' : 'اشترى'}: ${fmtMoney(s['boughtPiasters'])}'),
-          Text('${supplier ? 'دفعنا' : 'دفع'}: ${fmtMoney(s['paidPiasters'])}'),
-          Text('${supplier ? 'علينا' : 'عليه'} (المتبقي): ${fmtMoney(s['remainingPiasters'])}', key: const Key('remaining'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-          if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
-          if (!supplier) _loyaltyBlock(s),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            FilledButton(key: const Key('payEntry'), onPressed: () => _entry(false), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
-            if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry(true), child: const Text('بضاعة اتسلمت (آجل)')),
-            OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
-          ]),
-          const Divider(),
-          Expanded(child: ListView(children: [
-            for (final e in (s['entries'] as List)) ListTile(dense: true, title: Text('${e['kind'] == 'PURCHASE' ? 'بضاعة' : 'دفعة'}  ${fmtMoney(e['amountPiasters'])}'), subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}')),
-            for (final x in (s['sales'] as List)) ListTile(dense: true, title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'), subtitle: Text('آجل ${fmtMoney(x['creditPiasters'])}')),
-            if (isSupplier) ...[
-              const Divider(),
-              Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('فواتير الشراء (${purchases.length})', style: const TextStyle(fontWeight: FontWeight.bold))),
-              for (final p in purchases) ListTile(dense: true, key: Key('supPurchase-${p['number']}'),
-                title: Text('فاتورة شراء ${fmtInvNo(p['number'])}  ${fmtMoney(p['totalPiasters'])}'),
-                subtitle: Text('${p['status'] == 'VOID' ? 'ملغاة' : (p['status'] == 'RETURNED' ? 'مرتجعة' : 'نافذة')}  -  ${fmtWhen(p['at'])}')),
-            ],
-          ])),
-        ])),
-      ]),
-    );
+    return LayoutBuilder(builder: (context, box) {
+      final narrow = box.maxWidth < 760;
+      if (narrow) {
+        return Padding(padding: const EdgeInsets.all(8), child: st == null ? _list(narrow: true) : _statement(narrow: true));
+      }
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 430, child: _list(narrow: false)),
+          const VerticalDivider(width: 1),
+          Expanded(child: _statement(narrow: false)),
+        ]),
+      );
+    });
   }
+
+  /// The accounts as a real table: a header row, a number for every row, the money in its own column.
+  /// «المشتريات» leads with what he bought, «المديونية» leads with what is still owed; the other number stays
+  /// beside it so nobody has to open the account to compare.
+  Widget _list({required bool narrow}) {
+    final rows = shown;
+    final debtFirst = view == 'debt';
+    final nameCol = AlCol(isSupplier ? 'المورّد' : 'العميل', flex: 5);
+    final boughtCol = AlCol(isSupplier ? 'المشتريات من المورّد' : 'المشتريات', flex: 3, align: TextAlign.center);
+    final debtCol = AlCol(isSupplier ? 'اللي علينا له' : 'المتبقي عليه', flex: 3, align: TextAlign.center);
+    const statusCol = AlCol('الحالة', width: 76, align: TextAlign.center);
+    final cols = narrow
+        ? [nameCol, debtFirst ? debtCol : boughtCol]
+        : [nameCol, if (debtFirst) debtCol else boughtCol, if (debtFirst) boughtCol else debtCol, statusCol];
+    final totalBought = rows.fold<int>(0, (a, p) => a + (((p['purchasesPiasters'] as num?) ?? 0).toInt()));
+    final totalDebt = rows.fold<int>(0, (a, p) => a + (balances[p['id']] ?? 0));
+    Widget total(String text) => MoneyCell(text, bold: true);
+    final footer = narrow
+        ? <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle), total(fmtMoney(debtFirst ? totalDebt : totalBought))]
+        : <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle),
+            total(fmtMoney(debtFirst ? totalDebt : totalBought)),
+            total(fmtMoney(debtFirst ? totalBought : totalDebt)),
+            const SizedBox()];
+    return Column(children: [
+      Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
+        Flexible(child: Text(isSupplier ? 'الموردون' : 'العملاء', maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleLarge)),
+        const SizedBox(width: 8),
+        Text('${rows.length}', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+        const Spacer(),
+        FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add, size: 18), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
+      ])),
+      Wrap(spacing: 4, runSpacing: 4, children: [
+        TextButton.icon(key: const Key('exportPartiesCsv'), onPressed: rows.isEmpty ? null : () => _export('csv'), icon: const Icon(Icons.download, size: 18), label: const Text('CSV')),
+        TextButton.icon(key: const Key('exportPartiesExcel'), onPressed: rows.isEmpty ? null : () => _export('xlsx'), icon: const Icon(Icons.table_view, size: 18), label: const Text('إكسل')),
+        TextButton.icon(key: const Key('exportPartiesPdf'), onPressed: rows.isEmpty ? null : () => _export('pdf'), icon: const Icon(Icons.picture_as_pdf_outlined, size: 18), label: const Text('PDF')),
+      ]),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ChoiceChip(key: const Key('viewBuy'), label: Text(isSupplier ? 'المشتريات من المورّد' : 'المشتريات'), selected: view == 'buy',
+          onSelected: (_) => setState(() => view = 'buy')),
+        if (canSeeDebt) ChoiceChip(key: const Key('viewDebt'), label: Text(isSupplier ? 'اللي علينا له' : 'المديونية'), selected: view == 'debt',
+          onSelected: (_) => setState(() => view = 'debt')),
+        const SizedBox(width: 4),
+        ChoiceChip(key: const Key('sortValue'), label: const Text('الأعلى شراءً'), selected: sort == 'value',
+          onSelected: (_) => setState(() => sort = 'value')),
+        if (canSeeDebt) ChoiceChip(key: const Key('sortDebt'), label: const Text('الأعلى مديونية'), selected: sort == 'debt',
+          onSelected: (_) => setState(() => sort = 'debt')),
+        ChoiceChip(key: const Key('sortName'), label: const Text('بالاسم'), selected: sort == 'name',
+          onSelected: (_) => setState(() => sort = 'name')),
+      ]),
+      const SizedBox(height: 8),
+      TextField(key: const Key('partySearch'), controller: search, decoration: InputDecoration(labelText: 'دوّر بالاسم أو التليفون', prefixIcon: const Icon(Icons.search, size: 18)),
+        onChanged: (_) => setState(() {})),
+      const SizedBox(height: 8),
+      Expanded(child: Card(child: AlTable(
+        cols: cols,
+        numbered: true,
+        rows: [for (final p in rows) _cells(p, narrow: narrow, debtFirst: debtFirst)],
+        rowKeys: [for (final p in rows) Key('party-${p['id']}')],
+        selectedIndex: st == null ? -1 : rows.indexWhere((p) => p['id'] == st!['party']['id']),
+        onTap: (i) => _open(rows[i]['id'] as int),
+        emptyText: 'مفيش $kindWord بالاسم ده.',
+        footer: footer,
+      ))),
+    ]);
+  }
+
+  static const _totalStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Brand.navy);
+
+  List<Widget> _cells(dynamic p, {required bool narrow, required bool debtFirst}) {
+    final debt = balances[p['id']] ?? 0;
+    final bought = ((p['purchasesPiasters'] as num?) ?? 0).toInt();
+    final owes = debt > 0;
+    final name = Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('${p['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      Text('${p['phone'] ?? ''}${(p['discountPct'] as int? ?? 0) > 0 ? '  -  خصم ${p['discountPct']}%' : ''}',
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+    ]);
+    final boughtCell = MoneyCell(fmtMoney(bought));
+    final debtCell = MoneyCell(fmtMoney(debt), key: Key('partyBalance-${p['id']}'), bold: true, tone: owes ? Tone.bad : Tone.ok);
+    final status = Center(child: StatusBadge(owes ? (isSupplier ? 'لينا' : 'عليه') : 'مسدد', owes ? Tone.bad : Tone.ok, dense: true));
+    if (narrow) return [name, debtFirst ? debtCell : boughtCell];
+    return debtFirst ? [name, debtCell, boughtCell, status] : [name, boughtCell, debtCell, status];
+  }
+
+  Widget _statement({required bool narrow}) {
+    final s = st;
+    if (s == null) {
+      return const Center(child: Padding(padding: EdgeInsets.all(24),
+        child: Text('اختار حساب من القايمة أو اعمل حساب جديد. الحسابات اختيارية والبيع النقدي مش محتاجها.', textAlign: TextAlign.center)));
+    }
+    final supplier = s['party']['kind'] == 'SUPPLIER';
+    final owed = (s['remainingPiasters'] as num?)?.toInt() ?? 0;
+    return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (narrow) Row(children: [
+        IconButton(key: const Key('partyBack'), onPressed: () => setState(() => st = null), icon: const Icon(Icons.arrow_forward)),
+        const Text('رجوع للقايمة', style: TextStyle(fontWeight: FontWeight.w600)),
+      ]),
+      Text('${s['party']['name']}', style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 8),
+      _statementLine(supplier ? 'اشتريناه' : 'اشترى', fmtMoney(s['boughtPiasters'] ?? 0)),
+      _statementLine(supplier ? 'دفعنا' : 'دفع', fmtMoney(s['paidPiasters'] ?? 0), tone: Tone.ok),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
+        Expanded(child: Text('${supplier ? 'علينا' : 'عليه'} (المتبقي)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+        Text(fmtMoney(owed), key: const Key('remaining'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19,
+          color: owed > 0 ? Brand.danger : Brand.ok, fontFeatures: const [FontFeature.tabularFigures()])),
+        const SizedBox(width: 8),
+        StatusBadge(owed > 0 ? (supplier ? 'لينا' : 'عليه') : 'مسدد', owed > 0 ? Tone.bad : Tone.ok),
+      ])),
+      if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
+      if (!supplier) _loyaltyBlock(s),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, children: [
+        FilledButton(key: const Key('payEntry'), onPressed: () => _entry(false), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
+        if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry(true), child: const Text('بضاعة اتسلمت (آجل)')),
+        OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
+      ]),
+      const Divider(),
+      if ((s['entries'] as List).isEmpty && (s['sales'] as List).isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('مفيش حركات على الحساب ده لسه.', style: TextStyle(color: Colors.black54))),
+      for (final e in (s['entries'] as List)) ListTile(dense: true,
+        leading: Icon(e['kind'] == 'PURCHASE' ? Icons.inventory_2_outlined : Icons.payments_outlined, size: 18,
+          color: e['kind'] == 'PURCHASE' ? Brand.warn : Brand.ok),
+        title: Text('${e['kind'] == 'PURCHASE' ? 'بضاعة' : 'دفعة'}  ${fmtMoney(e['amountPiasters'])}'),
+        subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}')),
+      for (final x in (s['sales'] as List)) ListTile(dense: true,
+        leading: const Icon(Icons.receipt_long_outlined, size: 18, color: Brand.navy),
+        title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'),
+        subtitle: Text('آجل ${fmtMoney(x['creditPiasters'])}')),
+      if (isSupplier) ...[
+        const Divider(),
+        Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('فواتير الشراء (${purchases.length})', style: const TextStyle(fontWeight: FontWeight.bold))),
+        for (final p in purchases) ListTile(dense: true, key: Key('supPurchase-${p['number']}'),
+          leading: Icon(p['status'] == 'VOID' ? Icons.block : Icons.inventory_outlined, size: 18,
+            color: p['status'] == 'VOID' ? Brand.mute : Brand.navy),
+          title: Text('فاتورة شراء ${fmtInvNo(p['number'])}  ${fmtMoney(p['totalPiasters'])}'),
+          subtitle: Row(children: [
+            StatusBadge(p['status'] == 'VOID' ? 'ملغاة' : (p['status'] == 'RETURNED' ? 'مرتجعة' : 'نافذة'),
+              p['status'] == 'VOID' ? Tone.mute : (p['status'] == 'RETURNED' ? Tone.warn : Tone.ok),
+              dense: true),
+            const SizedBox(width: 6),
+            Text(fmtWhen(p['at']), style: const TextStyle(fontSize: 12)),
+          ])),
+      ],
+    ]));
+  }
+
+  Widget _statementLine(String label, String value, {Tone? tone}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
+          Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+            color: tone == null ? null : toneColor(tone), fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
+      );
 }

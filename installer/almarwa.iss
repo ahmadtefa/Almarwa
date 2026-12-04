@@ -37,9 +37,17 @@ Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lit
 Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Flags: nowait runhidden runasoriginaluser; Tasks: server
 Filename: "{app}\almarwa_lite.exe"; Description: "تشغيل البرنامج"; Flags: nowait postinstall skipifsilent
 [UninstallRun]
+; The uninstall removes the program completely. Same order as an upgrade: the firewall rule, then the app's own
+; server (its database first), so nothing is left running and no file is held when Windows starts deleting.
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Almarwa Lite"""; Flags: runhidden; RunOnceId: "delfw"
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\server\stop-almarwa.ps1"" ""{app}"" ""{commonappdata}\AlmarwaLite"""; Flags: runhidden; RunOnceId: "stopsrv"
 Filename: "taskkill"; Parameters: "/F /T /IM almarwa-node.exe"; Flags: runhidden; RunOnceId: "stopnode"
+
+[UninstallDelete]
+; Everything the installer put in the program folder goes, including files an update left behind (logs, an old
+; server build). The shop's data is not here: it lives in ProgramData\AlmarwaLite and is removed only when the
+; owner answers «نعم» to the question in [Code] below.
+Type: filesandordirs; Name: "{app}"
 
 [Code]
 // An upgrade must not fail because the old Almarwa server still holds its files. The app's private PostgreSQL keeps
@@ -70,4 +78,42 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM almarwa-node.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(1500);
   Result := '';
+end;
+
+// ---- Removing the program completely ---------------------------------------------------------------
+// The uninstall asks one question in Arabic: keep the shop's data or delete it with the program. The default is
+// keep, because deleting items and invoices can never be undone. A silent uninstall (an administrator script)
+// never deletes data: it has nobody to ask, so it takes the safe answer.
+var
+  DeleteShopData: Boolean;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  DeleteShopData := False;
+  if UninstallSilent then exit;
+  if MsgBox('هتحذف المروه لايت من الجهاز دلوقتي.' + #13#10#13#10 +
+            'تحب تحذف معاه بيانات المحل كمان (الأصناف، الفواتير، العملاء، الورديات، النسخ الاحتياطية)؟' + #13#10#13#10 +
+            '«لا» = البيانات هتفضل زي ما هي في C:\ProgramData\AlmarwaLite. لو ثبّت البرنامج تاني هتلاقي كل حاجة زي ما هي. (ده الاختيار الافتراضي)' + #13#10 +
+            '«نعم» = البيانات هتتمسح خالص ومش هينفع ترجعها.' + #13#10#13#10 +
+            'لو مش متأكد: اختار «لا»، ولو عايز تحذفها بعدين اعمل نسخة احتياطية الأول من داخل البرنامج.',
+          mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    DeleteShopData := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var p: String;
+begin
+  if CurUninstallStep = usPostUninstall then begin
+    if DeleteShopData then begin
+      // the shop's data: database, backups, log and the saved secret
+      p := ExpandConstant('{commonappdata}\AlmarwaLite');
+      if DirExists(p) then DelTree(p, True, True, True);
+      // the app's own saved settings on this Windows account (server address, light/dark, text size)
+      p := ExpandConstant('{userappdata}\AlmarwaLite');
+      if DirExists(p) then DelTree(p, True, True, True);
+      p := ExpandConstant('{localappdata}\AlmarwaLite');
+      if DirExists(p) then DelTree(p, True, True, True);
+    end;
+  end;
 end;

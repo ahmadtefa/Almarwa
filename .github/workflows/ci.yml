@@ -295,6 +295,33 @@ jobs:
           }
           # taskkill returns non-zero when no server process is left; the checks above already threw on any real problem
           exit 0
+      - name: Uninstall removes the program and keeps the shop's data
+        shell: pwsh
+        run: |
+          $app = "C:\Program Files\AlmarwaLite"
+          $data = Join-Path $env:ProgramData 'AlmarwaLite'
+          if (-not (Test-Path $data)) { throw "shop data folder missing before the uninstall" }
+          # Round 1: uninstall the install that has just been upgraded over another one.
+          $unins = Join-Path $app 'unins000.exe'
+          if (-not (Test-Path $unins)) { throw "uninstaller missing after the install rounds" }
+          $p = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "upgrade uninstall exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $app) { throw "program folder survived the upgrade uninstall: $((Get-ChildItem $app | Select-Object -First 3 -ExpandProperty Name) -join ', ')" }
+          # A silent uninstall has nobody to ask, so it must never delete the shop's data.
+          if (-not (Test-Path $data)) { throw "silent uninstall deleted the shop's data" }
+          Write-Host "ok  upgraded install uninstalled cleanly, data kept"
+          # Round 2: the same on a clean install with no earlier version on the machine.
+          $p = Start-Process -FilePath "dist\Almarwa-Lite-Setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=server' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "clean install exit code $($p.ExitCode)" }
+          $unins = Join-Path $app 'unins000.exe'
+          if (-not (Test-Path $unins)) { throw "uninstaller missing after the clean install" }
+          $p = Start-Process -FilePath $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "clean uninstall exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path $app) { throw "program folder survived the clean uninstall" }
+          if (-not (Test-Path $data)) { throw "clean silent uninstall deleted the shop's data" }
+          Write-Host "ok  clean install uninstalled cleanly, data kept"
       - uses: actions/upload-artifact@v4
         with:
           name: almarwa-lite-setup
