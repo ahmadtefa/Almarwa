@@ -295,6 +295,54 @@ jobs:
           }
           # taskkill returns non-zero when no server process is left; the checks above already threw on any real problem
           exit 0
+      - name: Seed a shop so the screens have something in them
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # the install rounds killed the server; start it the way the Start-menu shortcut does
+          Start-Process -FilePath "wscript.exe" -ArgumentList "`"C:\Program Files\AlmarwaLite\server\start-server.vbs`""
+          $ok = $false
+          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
+            Start-Sleep 2
+            try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { $ok = $true } } catch {}
+          }
+          if (-not $ok) { throw "server did not answer on 3100" }
+          $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
+          $h = @{ Authorization = "Bearer $($login.token)" }
+          if ($login.mustChangePassword) {
+            Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/change-password -Headers $h -ContentType 'application/json' -Body '{"oldPassword":"admin1234","newPassword":"Shop-Pass-2026!"}' | Out-Null
+            $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"Shop-Pass-2026!"}'
+            $h = @{ Authorization = "Bearer $($login.token)" }
+          }
+          $items = @(
+            @{ name = 'زيت عافية ٨٠٠ مل'; barcode = '6221001001234'; pricePiasters = 6500; costPiasters = 5200; minStock = 12; unitType = 'PIECE' },
+            @{ name = 'لبن جهينة كامل الدسم ١ لتر'; barcode = '6222002002345'; pricePiasters = 3800; costPiasters = 3100; minStock = 10; unitType = 'PIECE' },
+            @{ name = 'سكر كيلو'; barcode = '6223003003456'; pricePiasters = 4200; costPiasters = 3600; minStock = 8; unitType = 'PIECE' }
+          )
+          $ids = @()
+          foreach ($i in $items) { $ids += (Invoke-RestMethod -Method Post -Uri http://localhost:3100/items -Headers $h -ContentType 'application/json' -Body ($i | ConvertTo-Json)).id }
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[0]; qty = 40 } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[1]; qty = 4 } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'أحمد عبد الرحمن'; phone = '01001234567'; kind = 'CUSTOMER' } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/users -Headers $h -ContentType 'application/json' -Body (@{ username = 'mohamed'; password = 'Cashier-2026!'; fullName = 'محمد سيد'; role = 'CASHIER' } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod -Method Put -Uri http://localhost:3100/setup/shop -Headers $h -ContentType 'application/json' -Body (@{ shopName = 'سوبر ماركت المروه'; shopAddress = 'شارع الجمهورية، المنيا'; shopPhone = '01001234567' } | ConvertTo-Json) | Out-Null
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/setup/finish -Headers $h -ContentType 'application/json' -Body '{}' | Out-Null
+          Write-Host "seeded 3 items, a customer and a cashier"
+      - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
+        continue-on-error: true
+        working-directory: app
+        shell: pwsh
+        run: |
+          $env:SHOT_OUT = "C:\ProgramData\AlmarwaLite\shots"
+          flutter pub get
+          flutter test integration_test/visual_proof_test.dart -d windows --reporter expanded --dart-define=SHOT_USER=admin --dart-define=SHOT_PASS=Shop-Pass-2026!
+          Get-ChildItem $env:SHOT_OUT -ErrorAction SilentlyContinue | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-screenshots
+          path: C:\ProgramData\AlmarwaLite\shots
+          if-no-files-found: warn
       - name: Uninstall removes the program and keeps the shop's data
         shell: pwsh
         run: |

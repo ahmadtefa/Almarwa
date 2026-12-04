@@ -15,7 +15,7 @@ void main() {
   for (final b in Brightness.values) {
     test('secondary text passes WCAG AA ($b)', () {
       final t = buildTheme(b);
-      final bg = t.inputDecorationTheme.fillColor!, page = t.scaffoldBackgroundColor;
+      final bg = t.inputDecorationTheme.fillColor!;
       final d = t.inputDecorationTheme;
       for (final c in [d.hintStyle!.color!, d.helperStyle!.color!, d.labelStyle!.color!, d.floatingLabelStyle!.color!, t.listTileTheme.subtitleTextStyle!.color!]) {
         expect(ratio(c, bg), greaterThanOrEqualTo(4.5), reason: '$c on surface');

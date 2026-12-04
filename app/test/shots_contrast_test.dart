@@ -27,7 +27,6 @@ Widget form() => Directionality(textDirection: TextDirection.rtl, child: AlertDi
 void main() {
   final dir = Platform.environment['SHOT_DIR'];
   testWidgets('contrast before/after', skip: dir == null, (t) async {
-    for (final f in ['NotoNaskhArabic-Regular', 'NotoNaskhArabic-Bold']) {}
     // the app's own font files (assets/fonts/IBMPlexSansArabic-*.ttf, the family pubspec.yaml declares), not a stand-in
     final plex = FontLoader('IBMPlexSansArabic');
     for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) { plex.addFont(Future.value(ByteData.view(File('assets/fonts/IBMPlexSansArabic-$w.ttf').readAsBytesSync().buffer))); }
