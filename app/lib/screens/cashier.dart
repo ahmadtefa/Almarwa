@@ -679,13 +679,13 @@ class _CashierScreenState extends State<CashierScreen> {
             SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
             IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
             if (l.overridePricePiasters != null)
-              Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+              Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
             InkWell(onTap: () => _priceTap(l),
               child: Text(fmtMoney(l.effectivePricePiasters), style: TextStyle(fontSize: 14, decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null))),
             const Spacer(),
             InkWell(onTap: () => _lineDiscount(l), child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (l.lineDiscountPiasters > 0)
-                Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+                Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
               Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ])),
             IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
@@ -755,7 +755,7 @@ class _CashierScreenState extends State<CashierScreen> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (l.overridePricePiasters != null)
                       Text('${fmtMoney(l.pricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+                        style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
                     Text('${fmtMoney(l.effectivePricePiasters)}${l.isWeight ? '/كجم' : ''}', textAlign: TextAlign.center,
                       style: TextStyle(decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null)),
                   ]),
@@ -765,7 +765,7 @@ class _CashierScreenState extends State<CashierScreen> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (l.lineDiscountPiasters > 0)
                       Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Colors.grey)),
+                        style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
                     Text(fmtMoney(l.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                     if (l.lineDiscountPiasters > 0)
                       Text('خصم ${fmtMoney(l.lineDiscountPiasters)}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, color: Colors.red)),

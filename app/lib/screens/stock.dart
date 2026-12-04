@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../theme.dart';
 import '../api.dart';
 import '../money.dart';
 import '../print_actions.dart';
@@ -239,7 +240,7 @@ class _StockScreenState extends State<StockScreen> {
     final name = Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('${i['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
       Text('${i['barcode'] ?? ''}${(i['shelf'] ?? '') != '' ? '  -  ${i['shelf']}' : ''}',
-        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Brand.textSecondary)),
     ]);
     final qty = MoneyCell('${fmtQty(weight, stock.toInt())}${weight ? ' كجم' : ''}', tone: out ? Tone.bad : null, bold: true);
     final cells = <Widget>[name, qty];
@@ -274,7 +275,7 @@ class _StockScreenState extends State<StockScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(color: Colors.orange.shade100, borderRadius: BorderRadius.circular(8)),
           child: Row(children: [
-            const Icon(Icons.warning_amber_rounded, size: 18, color: Colors.black54),
+            const Icon(Icons.warning_amber_rounded, size: 18, color: Brand.textSecondary),
             const SizedBox(width: 8),
             Expanded(child: Text('نواقص: ${low.where((l) => ((l['stock'] as num?) ?? 0) <= 0).length}  -  تحت حد الطلب: ${low.where((l) => ((l['stock'] as num?) ?? 0) > 0).length}',
               key: const Key('lowBannerCounts'))),

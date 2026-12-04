@@ -41,10 +41,10 @@ Color toneColor(Tone t, {bool dark = false}) => dark
 Color toneColorOf(BuildContext c, Tone t) => toneColor(t, dark: _isDark(c));
 
 /// Small print under a name: readable on the light page and on the dark one.
-Color mutedText(BuildContext c) => _isDark(c) ? const Color(0xFFB9C6D8) : Colors.black54;
+Color mutedText(BuildContext c) => _isDark(c) ? const Color(0xFFB9C6D8) : Brand.textSecondary;
 
 /// Even smaller print: row numbers, hints.
-Color faintText(BuildContext c) => _isDark(c) ? const Color(0xFF8FA1B8) : Colors.black45;
+Color faintText(BuildContext c) => _isDark(c) ? const Color(0xFFA3B2C7) : const Color(0xFF5B6472);
 
 /// The header strip of a table.
 Color headBg(BuildContext c) => _isDark(c) ? const Color(0xFF1F3A5C) : Brand.soft;

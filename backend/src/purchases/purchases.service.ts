@@ -31,7 +31,17 @@ export class PurchasesService {
     return c[0].value;
   }
 
-  /** Weighted average cost: the new lot mixes with what is on the shelf. */
+  /**
+   * What one unit (one kg for weighed items) really cost: the line's amount after its own discount, plus its share of the
+   * invoice charges (freight...) in proportion to the line amounts. A fraction of a piaster is kept; rounding happens once, in the average.
+   */
+  private landedUnit(lines: { amountPiasters: number; qty: number; item: { unitType: string } }[], charges: number, l: { amountPiasters: number; qty: number; item: { unitType: string } }) {
+    const sum = lines.reduce((a, x) => a + x.amountPiasters, 0);
+    const share = charges > 0 ? (sum > 0 ? (charges * l.amountPiasters) / sum : charges / lines.length) : 0;
+    return ((l.amountPiasters + share) * (l.item.unitType === 'WEIGHT' ? 1000 : 1)) / l.qty;
+  }
+
+  /** Weighted average cost: the new lot mixes with what is on the shelf. [costPiasters] is the landed unit cost (may carry a fraction). */
   private async receiveWithCost(tx: any, item: { id: number; name: string; stock: number; costPiasters: number }, qty: number, costPiasters: number, userId: number, note: string) {
     const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${item.id} AND "activityId" = ${act()} FOR UPDATE`;
     const cur = rows[0];
@@ -50,6 +60,7 @@ export class PurchasesService {
     await this.stock.move(tx, item.id, 'PURCHASE_RETURN', -qty, userId, note);
     if (after > 0) await tx.item.update({ where: { id: item.id }, data: { costPiasters: Math.round(value / after) } });
   }
+
 
   /** Purchase invoice: one or more items, raises stock, weighted-average cost, the unpaid rest goes on the supplier's account. */
   async create(userId: number, input: PurchaseInput) {
@@ -110,7 +121,7 @@ export class PurchasesService {
         supplierInvoiceNo, dueDate, chargesPiasters: charges, chargesLabel,
         lines: { create: lines.map(({ item, ...rest }) => rest) } }, include: { lines: { include: { item: { select: { name: true, unitType: true } } } } } });
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
-        await this.receiveWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `فاتورة شراء ${pad8(number)}`);
+        await this.receiveWithCost(tx, l.item, l.qty, this.landedUnit(lines, charges, l), userId, `فاتورة شراء ${pad8(number)}`);
       // أول مورد يتشرى منه صنف بيبقى «المورد المعتاد» له (لو لسه ملوش مورد)
       if (supplierId) await tx.item.updateMany({ where: { id: { in: ids }, supplierId: null }, data: { supplierId } });
       await tx.stockAlert.updateMany({ where: { itemId: { in: ids }, resolvedAt: null }, data: { resolvedAt: new Date(), how: 'PURCHASE', purchaseId: purchase.id } });
@@ -168,7 +179,7 @@ export class PurchasesService {
         number: retNumber, purchaseId: p!.id, userId, reason, refundTotalPiasters: total,
         lines: { create: rows.map(r => ({ purchaseLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
       for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))
-        await this.returnWithCost(tx, r.line.item, r.qty, r.line.unitCostPiasters, userId, `مرتجع شراء فاتورة ${pad8(number)}`);
+        await this.returnWithCost(tx, r.line.item, r.qty, this.landedUnit(p!.lines, p!.chargesPiasters, r.line), userId, `مرتجع شراء فاتورة ${pad8(number)}`);
       if (p!.supplierId)
         await tx.partyEntry.create({ data: { activityId: act(),  partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: total, note: `مرتجع شراء فاتورة ${pad8(number)}`, userId } });
       const allBack = p!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
@@ -196,7 +207,7 @@ export class PurchasesService {
       for (const l of p!.lines)
         if (l.item.stock < l.qty) fail(`مينفعش إلغاء الفاتورة: «${l.item.name}» اتباع منه (الرصيد ${l.item.stock} والفاتورة ${l.qty}).`, 'سجّل مرتجع شراء بالكمية اللي لسه متباعش بدل الإلغاء.');
       for (const l of [...p!.lines].sort((a, b) => a.itemId - b.itemId))
-        await this.returnWithCost(tx, l.item, l.qty, l.unitCostPiasters, userId, `إلغاء فاتورة شراء ${pad8(number)}`);
+        await this.returnWithCost(tx, l.item, l.qty, this.landedUnit(p!.lines, p!.chargesPiasters, l), userId, `إلغاء فاتورة شراء ${pad8(number)}`);
       if (p!.supplierId && p!.creditPiasters > 0)
         await tx.partyEntry.create({ data: { activityId: act(),  partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: p!.creditPiasters, note: `إلغاء فاتورة شراء ${pad8(number)}`, userId } });
       return tx.purchase.update({ where: { id: p!.id }, data: { status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId } });

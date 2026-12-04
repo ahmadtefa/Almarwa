@@ -132,7 +132,7 @@ class _SetupScreenState extends State<SetupScreen> {
             Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
           ]),
           const SizedBox(height: 6),
-          Text(hint, style: TextStyle(fontSize: 13, color: cs.onSurface.withValues(alpha: 0.7))),
+          Text(hint, style: TextStyle(fontSize: 13, color: cs.onSurface.withValues(alpha: 0.85))),
           const SizedBox(height: 12),
           ...body,
         ]),
