@@ -301,13 +301,32 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          # the install rounds killed the server; start it the way the Start-menu shortcut does
-          Start-Process -FilePath "wscript.exe" -ArgumentList "`"C:\Program Files\AlmarwaLite\server\start-server.vbs`""
-          $ok = $false
-          for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
-            Start-Sleep 2
-            try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { $ok = $true } } catch {}
+          # the install rounds killed the server; start it the way the Start-menu shortcut does.
+          # The runner is an administrator, and PostgreSQL refuses to run with an administrative token,
+          # so the server is started with a basic-user token: the same situation as a customer at logon.
+          $vbs = 'C:\Program Files\AlmarwaLite\server\start-server.vbs'
+          icacls "$env:ProgramData\AlmarwaLite" /grant "Users:(OI)(CI)M" /T 2>$null | Out-Null
+          Start-Process -FilePath "runas.exe" -ArgumentList '/trustlevel:0x20000', "wscript.exe `"$vbs`""
+          function Wait-Ping { param([int]$tries)
+            for ($i = 0; $i -lt $tries; $i++) {
+              Start-Sleep 2
+              try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { return $true } } catch {}
+            }
+            return $false
           }
+          $ok = Wait-Ping 45
+          if (-not $ok) {
+            # a restricted token is not accepted on every runner: use a real standard user
+            $pw = ConvertTo-SecureString 'Almarwa-Ci-2026!' -AsPlainText -Force
+            if (-not (Get-LocalUser -Name 'almarwaci' -ErrorAction SilentlyContinue)) {
+              New-LocalUser -Name 'almarwaci' -Password $pw -PasswordNeverExpires | Out-Null
+            }
+            icacls "$env:ProgramData\AlmarwaLite" /grant "almarwaci:(OI)(CI)M" /T 2>$null | Out-Null
+            $cred = New-Object System.Management.Automation.PSCredential('almarwaci', $pw)
+            Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`"" -Credential $cred
+            $ok = Wait-Ping 45
+          }
+          if ($ok) { Write-Host "ok  server answered on 3100 without administrator rights"; Get-Content "$env:ProgramData\AlmarwaLite\server.log" -Tail 5 }
           if (-not $ok) {
             Write-Host "---- diagnostics: server did not answer on 3100"
             Get-Content "$env:ProgramData\AlmarwaLite\server.log" -Tail 80 -ErrorAction SilentlyContinue
