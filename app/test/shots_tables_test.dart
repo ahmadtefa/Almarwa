@@ -34,17 +34,6 @@ void main() {
     await (FontLoader('MaterialIcons')
       ..addFont(Future.value(ByteData.view(File('/tmp/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytesSync().buffer)))).load();
 
-    // بيانات حقيقية الشكل: أسماء وأرقام مصرية وأسعار السوق
-    final items = [
-      {'id': 1, 'name': 'لبن جهينة كامل الدسم ١ لتر', 'unitType': 'PIECE', 'stock': 0, 'minStock': 6, 'active': true, 'barcode': '6221001001234', 'shelf': 'رف ١'},
-      {'id': 2, 'name': 'سكر كيلو', 'unitType': 'PIECE', 'stock': 2, 'minStock': 10, 'active': true, 'barcode': '6222002002345', 'shelf': 'رف ٢'},
-      {'id': 3, 'name': 'زيت عافية ٨٠٠ مل', 'unitType': 'PIECE', 'stock': 3, 'minStock': 12, 'active': true, 'barcode': '6223003003456', 'shelf': 'رف ٢'},
-      {'id': 4, 'name': 'شاي العروسة ٤٠ كيس', 'unitType': 'PIECE', 'stock': 4, 'minStock': 15, 'active': true, 'barcode': '6224004004567', 'shelf': 'رف ٣'},
-      {'id': 5, 'name': 'جبنة رومي', 'unitType': 'WEIGHT', 'stock': 0, 'minStock': 3, 'active': true, 'barcode': '', 'shelf': 'ثلاجة ١'},
-      {'id': 6, 'name': 'أرز مصري كيلو', 'unitType': 'PIECE', 'stock': 40, 'minStock': 10, 'active': true, 'barcode': '6225005005678', 'shelf': 'رف ٤'},
-      {'id': 7, 'name': 'مكرونة إيتاليانو ٤٠٠ جم', 'unitType': 'PIECE', 'stock': 26, 'minStock': 12, 'active': true, 'barcode': '6226006006789', 'shelf': 'رف ٤'},
-    ];
-
     final api = Api('http://x', client: MockClient((r) async {
       final p = r.url.path;
       if (p == '/settings') return _j({'shopName': 'سوبر ماركت المروه'});
