@@ -224,7 +224,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /** A KAYAN cashier becomes a Lite cashier. KAYAN's badge is accepted at the till; if Lite had a different one, KAYAN's wins and the screen says so. */
   private async takeCashier(c: any, notes: string[]) {
     const kid = String(c.userId);
-    let u = await this.db.user.findUnique({ where: { kayanUserId: kid } });
+    let u = await this.db.user.findFirst({ where: { kayanUserId: kid } });
     if (!u) {
       const same = await this.db.user.findUnique({ where: { username: String(c.username) } });
       if (same) {

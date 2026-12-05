@@ -93,7 +93,7 @@ model User {
   badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
   badgeSetAt         DateTime?
   pinHash            String? // quick-switch PIN for cashiers with no card; hashed, never stored plain
-  kayanUserId        String?   @unique // the KAYAN account this cashier comes from (null = a Lite-only user)
+  kayanUserId        String?   // the KAYAN account this cashier comes from (null = a Lite-only user); unique in code
   kayanBadgeHash     String?   // the badge set in KAYAN, as KAYAN fingerprints it; accepted at the till beside Lite's own
   photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
   sales              Sale[]

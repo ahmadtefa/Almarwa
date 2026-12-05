@@ -24,7 +24,7 @@ import 'invoices.dart';
 import 'alerts.dart';
 import '../theme.dart';
 import '../kayan.dart';
-import 'kayan.dart' show KayanScreen;
+import 'kayan.dart' show KayanScreen, KayanStatusChip;
 import 'ui.dart';
 
 class Shell extends StatefulWidget {
