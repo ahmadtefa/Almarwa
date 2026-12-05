@@ -145,6 +145,8 @@ export class SalesService {
         const party = partyForSale ? await tx.party.findUnique({ where: { id: partyForSale } }) : null;
         if (!party || party.kind !== 'CUSTOMER' || !party.active) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع، أو اختار عميل لو الباقي آجل.');
         if (!can(user!, 'credit_sale')) fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
+        // the phone is how a customer is known (in Lite and at KAYAN alike): a credit with no phone has no owner
+        if (!(party.phone ?? '').trim()) fail('البيع الآجل محتاج رقم تليفون للعميل.', 'ضيف رقم التليفون في بطاقة العميل، أو اختار عميل عنده رقم.');
         credit = total - cash - card;
       }
       const change = Math.max(0, cash + card - total);

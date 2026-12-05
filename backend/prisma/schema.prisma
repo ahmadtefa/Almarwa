@@ -93,6 +93,8 @@ model User {
   badgeHash          String?   @unique // sha256 of the cashier's login card code (the code itself is never stored)
   badgeSetAt         DateTime?
   pinHash            String? // quick-switch PIN for cashiers with no card; hashed, never stored plain
+  kayanUserId        String?   @unique // the KAYAN account this cashier comes from (null = a Lite-only user)
+  kayanBadgeHash     String?   // the badge set in KAYAN, as KAYAN fingerprints it; accepted at the till beside Lite's own
   photo              String? // own profile picture: base64 PNG/JPG made by the app (max 256 px), self-service only
   sales              Sale[]
   shifts             Shift[]
@@ -581,4 +583,32 @@ model AuditLog {
   amountPiasters Int?
   @@index([activityId, at])
   @@unique([activityId, id])
+}
+
+// ---- Optional connection to a KAYAN server. Lite never needs these tables to open or to sell.
+
+/// Which KAYAN item a Lite item is. Plain columns, not scoped by the proxy: the sync reads them in the background.
+model KayanItem {
+  activityId Int
+  kayanId    String
+  itemId     Int
+
+  @@id([activityId, kayanId])
+  @@index([activityId, itemId])
+}
+
+/// One Lite sale on its way to KAYAN. PENDING is waiting (no network, or settling); the others are KAYAN's answer.
+model KayanSale {
+  saleId        Int      @id
+  activityId    Int
+  clientKey     String   @unique
+  status        String   @default("PENDING") // PENDING | SYNCED | HELD | REFUSED | DECISION (needs a person at the office)
+  invoiceNumber String?
+  reason        String?
+  message       String?
+  tries         Int      @default(0)
+  lastTryAt     DateTime?
+  createdAt     DateTime @default(now())
+
+  @@index([status])
 }

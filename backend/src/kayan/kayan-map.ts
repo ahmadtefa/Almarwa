@@ -1,0 +1,96 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * Pure rules of the optional KAYAN connection: no database, no network. KAYAN counts money in
+ * pounds with decimals and quantities as decimals; Lite counts piasters and whole units.
+ */
+
+/** "192.168.1.20:3000" -> "http://192.168.1.20:3000/api/v1". A full address with a path is kept. Empty = not an address. */
+export function normalizeServerUrl(typed: string): string {
+  let t = String(typed ?? '').trim();
+  if (!t) return '';
+  if (!t.includes('://')) t = `http://${t}`;
+  t = t.replace(/\/+$/, '');
+  try {
+    const u = new URL(t);
+    if (!u.hostname) return '';
+    return u.pathname === '' || u.pathname === '/' ? `${t}/api/v1` : t;
+  } catch { return ''; }
+}
+
+export const toPiasters = (pounds: string | number | null | undefined): number => Math.round(Number(pounds ?? 0) * 100);
+export const fromPiasters = (p: number): string => (p / 100).toFixed(2);
+
+/** The badge fingerprint KAYAN keeps: sha256("<company id>:<code>"). Lite accepts a scan that matches it. */
+export function kayanBadgeHash(companyId: string, code: string): string {
+  return createHash('sha256').update(`${companyId}:${code.trim()}`).digest('hex');
+}
+
+export interface LiteSaleForKayan {
+  number: number;
+  activityId: number;
+  at: Date;
+  shiftId: number;
+  discountPiasters: number;
+  cashPiasters: number;
+  cardPiasters: number;
+  changePiasters: number;
+  creditPiasters: number;
+  loyaltyPhone: string | null;
+  party?: { phone: string | null } | null;
+  kayanCashierId?: string | null;
+  lines: Array<{ itemId: number; qty: number; unitPricePiasters: number; unitFactor: number; lineDiscountPiasters: number }>;
+}
+
+/** The day the sale belongs to, in the shop's own clock (Cairo), as yyyy-mm-dd. */
+export function businessDate(at: Date, timeZone = 'Africa/Cairo'): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
+
+export const saleKey = (device: string, activityId: number, number: number) => `${device}-L${activityId}-${number}`;
+export const shiftKey = (device: string, activityId: number, shiftId: number) => `${device}-S${activityId}-${shiftId}`;
+
+/**
+ * What KAYAN's PosSaleDto takes for one Lite sale. Returns the lines that have no KAYAN item as `missing`:
+ * such a sale is not sent (it would book a wrong invoice) and waits until the item exists in KAYAN.
+ */
+export function toKayanSale(
+  sale: LiteSaleForKayan,
+  device: string,
+  kayanItemOf: (liteItemId: number) => string | undefined,
+): { body?: Record<string, unknown>; missing: number[] } {
+  const missing = sale.lines.filter(l => !kayanItemOf(l.itemId)).map(l => l.itemId);
+  if (missing.length) return { missing: [...new Set(missing)] };
+  const phone = sale.loyaltyPhone || sale.party?.phone || null;
+  const kept = sale.cashPiasters - sale.changePiasters; // cash that stays in the drawer
+  const body: Record<string, unknown> = {
+    clientKey: saleKey(device, sale.activityId, sale.number),
+    receiptNumber: String(sale.number),
+    invoiceDate: businessDate(sale.at),
+    soldAt: sale.at.toISOString(),
+    lines: sale.lines.map(l => {
+      // Lite prices and counts in the selling unit; KAYAN takes base units, so the same money comes out.
+      const f = l.unitFactor > 0 ? l.unitFactor : 1;
+      const line: Record<string, unknown> = {
+        itemId: kayanItemOf(l.itemId),
+        quantity: String(l.qty * f),
+        unitPrice: (l.unitPricePiasters / f / 100).toFixed(4),
+      };
+      if (l.lineDiscountPiasters > 0) line.discountAmount = fromPiasters(l.lineDiscountPiasters);
+      return line;
+    }),
+    cashAmount: fromPiasters(Math.max(0, kept)),
+    cardAmount: fromPiasters(sale.cardPiasters),
+  };
+  if (sale.discountPiasters > 0) { body.discountType = 'AMOUNT'; body.discountAmount = fromPiasters(sale.discountPiasters); }
+  if (sale.creditPiasters > 0) body.creditAmount = fromPiasters(sale.creditPiasters);
+  if (phone) body.customerPhone = phone;
+  if (sale.kayanCashierId) body.cashierUserId = sale.kayanCashierId;
+  body.shiftId = shiftKey(device, sale.activityId, sale.shiftId);
+  return { body, missing: [] };
+}
+
+/** One line for the screen when KAYAN's value replaced a different local one. */
+export function overwriteNote(name: string, what: string, was: string, now: string): string {
+  return `«${name}»: ${what} كان ${was} في لايت واتغيّر لـ ${now} لأن كيان هو الأساس.`;
+}

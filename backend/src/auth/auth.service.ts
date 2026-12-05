@@ -1,3 +1,4 @@
+import { kayanBadgeHash } from '../kayan/kayan-map';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -205,7 +206,11 @@ export class AuthService implements OnModuleInit {
     const f = this.cardFails.get(ip);
     if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
     const c = String(code ?? '').trim();
-    const u = c ? await this.db.user.findUnique({ where: { badgeHash: this.hashCode(c) } }) : null;
+    let u = c ? await this.db.user.findUnique({ where: { badgeHash: this.hashCode(c) } }) : null;
+    if (c && !u) { // a badge set in KAYAN also signs in here (only when Lite is connected to KAYAN)
+      const company = (await this.db.setting.findUnique({ where: { key: 'kayanCompanyId' } }))?.value;
+      if (company) u = await this.db.user.findFirst({ where: { kayanBadgeHash: kayanBadgeHash(company, c) } });
+    }
     if (!u || !u.active || u.role !== 'CASHIER') {
       const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
       const n = prev + 1;

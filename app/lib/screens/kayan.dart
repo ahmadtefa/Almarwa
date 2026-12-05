@@ -1,0 +1,266 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../api.dart';
+import '../kayan.dart';
+import '../lan.dart';
+import 'ui.dart';
+
+/// Manager only: the connection between this till and a KAYAN server. A cashier never sees this screen (the server
+/// refuses it too, with the settings permission), and nothing here blocks a sale: pairing, sending and unlinking are
+/// all things a manager does while the till keeps selling.
+class KayanScreen extends StatefulWidget {
+  const KayanScreen({super.key, required this.api});
+  final Api api;
+  @override
+  State<KayanScreen> createState() => _KayanScreenState();
+}
+
+class _KayanScreenState extends State<KayanScreen> {
+  Map<String, dynamic>? _status;
+  bool _loading = true, _busy = false, _scanning = false;
+  String? _serverMsg;
+  final _server = TextEditingController(), _device = TextEditingController(), _code = TextEditingController();
+  List<LanAddress>? _lan;
+  Timer? _tick;
+
+  bool get _configured => _status?['configured'] == true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    // the queue moves while the screen is open: read it again without the manager pressing anything
+    _tick = Timer.periodic(const Duration(seconds: 15), (_) { if (mounted && !_busy) _load(silent: true); });
+  }
+
+  @override
+  void dispose() { _tick?.cancel(); _server.dispose(); _device.dispose(); _code.dispose(); super.dispose(); }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
+    try {
+      final r = await widget.api.get('/kayan/status');
+      if (!mounted) return;
+      setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : null; _loading = false; });
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (!silent) toast(context, e.message, error: true);
+    }
+  }
+
+  Future<void> _scan() async {
+    setState(() { _scanning = true; _serverMsg = 'بدوّر على كيان في الشبكة...'; });
+    final mine = _lan ?? await localLanAddresses();
+    if (mounted) setState(() => _lan = mine);
+    final found = mine.isEmpty ? null : await findServerOnLan(mine);
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      if (found != null) { _server.text = found; _serverMsg = 'لقيت كيان على $found. راجع العنوان وكمّل الاقتران.'; }
+      else { _serverMsg = mine.isEmpty ? 'الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش كيان. اكتب عنوانه بإيدك، أو اتأكد إن جهاز كيان شغال على نفس الشبكة.'; }
+    });
+  }
+
+  Future<void> _pair() async {
+    final server = _server.text.trim();
+    if (server.isEmpty) { toast(context, 'اكتب عنوان كيان. مثال: 192.168.1.20:3000', error: true); return; }
+    if (_device.text.trim().isEmpty || _code.text.trim().isEmpty) { toast(context, 'كود الجهاز وكود الاقتران مطلوبين. هما الاتنين في شاشة أجهزة نقاط البيع في كيان.', error: true); return; }
+    setState(() => _busy = true);
+    try {
+      final r = await widget.api.post('/kayan/pair', {'server': server, 'deviceCode': _device.text.trim(), 'pairingCode': _code.text.trim()});
+      if (!mounted) return;
+      setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : _status; _busy = false; _code.clear(); });
+      toast(context, 'تم الاقتران. الجهاز متصل بكيان.');
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      toast(context, pairErrorText(e), error: true);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.post('/kayan/sync');
+      await _load(silent: true);
+      if (mounted) toast(context, _status?['connected'] == true ? 'اتعملت المحاولة. شوف قايمة الانتظار تحت.' : 'لسه مفيش اتصال بكيان. الفواتير محفوظة وهنعيد المحاولة لوحدنا.');
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _unpair() async {
+    final waiting = (_status?['pending'] as num?)?.toInt() ?? 0;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('إلغاء الاقتران؟'),
+      content: Text(waiting > 0
+        ? 'الجهاز هيرجع يشتغل لوحده، والفاتورة اللي مش اترحّلت (${queuePhrase(waiting)}) هتفضل على الجهاز. الأصناف والعملاء والورديات والفاتورة كلها بتفضل زي ما هي.'
+        : 'الجهاز هيرجع يشتغل لوحده. الأصناف والعملاء والورديات والفاتورة كلها بتفضل زي ما هي.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا')),
+        FilledButton(key: const Key('kayanUnpairOk'), onPressed: () => Navigator.pop(ctx, true), child: const Text('أيوه، افصل'))]));
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      final r = await widget.api.delete('/kayan/pair');
+      if (!mounted) return;
+      setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : null; _busy = false; });
+      toast(context, 'الجهاز اتفصل. شغال لوحده زي الأول.');
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      toast(context, e.message, error: true);
+    }
+  }
+
+  /// The office restored an older backup: show what would go, then send it from the till's own record.
+  Future<void> _resend() async {
+    final p = await guard(context, () => widget.api.get('/kayan/resend/preview'));
+    if (p is! Map || !mounted) return;
+    final n = (p['count'] as num?)?.toInt() ?? 0;
+    if (n == 0) { toast(context, 'مفيش فواتير في الفترة دي تتبعت تاني.'); return; }
+    final total = ((p['totalPiasters'] as num?)?.toInt() ?? 0) / 100;
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('إعادة إرسال الفواتير لكيان'),
+      content: Text('${queuePhrase(n)} هتتبعت تاني من سجل الجهاز، بإجمالي ${total.toStringAsFixed(2)} جنيه.\n'
+        'كيان بيمسك الفاتورة اللي عنده زي ما هي (نفس رقم الفاتورة = نفس الفاتورة)، وبيسجل اللي النسخة القديمة ضيّعتها. متبقاش فاتورة متكررة.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('kayanResendOk'), onPressed: () => Navigator.pop(ctx, true), child: const Text('أيوه، ابعتها'))]));
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      final r = await widget.api.post('/kayan/resend', {'days': 30});
+      if (!mounted) return;
+      setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : _status; _busy = false; });
+      toast(context, 'اتبعتت. راجع قايمة الانتظار تحت.');
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      toast(context, e.message, error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final th = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('كيان'), actions: [
+        IconButton(key: const Key('kayanRefresh'), tooltip: 'تحديث', icon: const Icon(Icons.refresh), onPressed: () => _load()),
+      ]),
+      body: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : ListView(padding: const EdgeInsets.all(16), children: [
+            if (!_configured) ..._pairing(th) else ..._connected(th),
+          ]),
+    );
+  }
+
+  List<Widget> _pairing(ThemeData th) => [
+    SettingsCard(Icons.link, 'اقتران الجهاز بكيان', [
+      Text('الجهاز مش مقترن بكيان. كود الاقتران بيتجاب من شاشة أجهزة نقاط البيع في كيان، وبيتستخدم مرة واحدة وله صلاحية.', style: th.textTheme.bodySmall),
+      LabeledField('عنوان كيان', TextField(key: const Key('kayanServer'), controller: _server, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: '192.168.1.20:3000'))),
+      Row(children: [
+        OutlinedButton.icon(key: const Key('kayanScan'), onPressed: _scanning ? null : _scan, icon: _scanning ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.wifi_tethering), label: const Text('دوّر عليه في الشبكة')),
+      ]),
+      if (_serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_serverMsg!, key: const Key('kayanScanMsg'), style: th.textTheme.bodySmall)),
+      LabeledField('كود الجهاز', TextField(key: const Key('kayanDeviceCode'), controller: _device, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: 'POS-01'))),
+      LabeledField('كود الاقتران', TextField(key: const Key('kayanPairingCode'), controller: _code, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: 'ABC12345'))),
+      const SizedBox(height: 12),
+      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('kayanPair'), onPressed: _busy ? null : _pair, icon: const Icon(Icons.link), label: const Text('بدء الاقتران'))),
+    ]),
+  ];
+
+  List<Widget> _connected(ThemeData th) {
+    final connected = _status?['connected'] == true;
+    final pending = (_status?['pending'] as num?)?.toInt() ?? 0;
+    final failed = (_status?['failed'] as num?)?.toInt() ?? 0;
+    final decisions = (_status?['decisions'] as num?)?.toInt() ?? 0;
+    final lastSync = DateTime.tryParse('${_status?['lastSync']}')?.toLocal();
+    final queue = (_status?['queue'] as List?) ?? const [];
+    final overwrites = ((_status?['overwrites'] as List?) ?? const []).map((e) => '$e').toList();
+    final lastError = (_status?['lastError'] as String?) ?? '';
+
+    return [
+      SettingsCard(connected ? Icons.cloud_done : Icons.cloud_off, connected ? 'متصل بكيان' : 'مفيش اتصال بكيان', [
+        Text(connected ? 'متصل بكيان. الفواتير بتترحّل أول بأول.' : 'مفيش اتصال بكيان. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.', key: const Key('kayanConnText')),
+        const SizedBox(height: 6),
+        Text('آخر ترحيل: ${clockText(lastSync)}', style: th.textTheme.bodySmall, key: const Key('kayanLastSync')),
+        Text('الجهاز: ${_status?['device'] ?? ''}   ·   كيان: ${_status?['server'] ?? ''}', style: th.textTheme.bodySmall, textDirection: TextDirection.ltr),
+        if (lastError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر محاولة: $lastError', key: const Key('kayanLastError'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
+      ]),
+      const SizedBox(height: 12),
+      SettingsCard(Icons.outbox, 'الفواتير والترحيل', [
+        Text(pending + failed + decisions == 0 ? 'مفيش فواتير في الانتظار.' : queuePhrase(pending + failed + decisions), key: const Key('kayanQueueCount'), style: th.textTheme.titleSmall),
+        if (failed > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text(decisionPhrase(failed), style: th.textTheme.bodySmall)),
+        if (decisions > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text(decisionPhrase(decisions), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
+        const SizedBox(height: 10),
+        Row(children: [
+          FilledButton.icon(key: const Key('kayanSyncNow'), onPressed: _busy ? null : _syncNow, icon: const Icon(Icons.send), label: const Text('إرسال الآن')),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(key: const Key('kayanRetry'), onPressed: _busy ? null : _syncNow, icon: const Icon(Icons.refresh), label: const Text('إعادة المحاولة')),
+        ]),
+        const SizedBox(height: 8),
+        for (final row in queue.take(50)) ListTile(
+          key: ValueKey('kayanRow-${row['saleId']}'),
+          dense: true, contentPadding: EdgeInsets.zero,
+          leading: Icon(switch ('${row['status']}') { 'SYNCED' => Icons.check_circle, 'DECISION' => Icons.help, 'REFUSED' => Icons.cancel, 'HELD' => Icons.pause_circle, _ => Icons.schedule }, size: 20),
+          title: Text('فاتورة رقم ${row['saleId']}  ·  ${queueStatusLabel('${row['status']}')}'),
+          subtitle: Text(reasonText(row['reason'] as String?, row['message'] as String?)),
+          trailing: row['invoiceNumber'] == null ? null : Text('${row['invoiceNumber']}', textDirection: TextDirection.ltr, style: th.textTheme.bodySmall),
+        ),
+      ]),
+      if (overwrites.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        SettingsCard(Icons.published_with_changes, 'كيان غيّر حاجة على الجهاز', [
+          Text('كيان هو الأساس في الأصناف والأسعار والعملاء. اللي اتغيّر مكتوب هنا عشان يبان.', style: th.textTheme.bodySmall),
+          for (final n in overwrites.take(20)) Padding(padding: const EdgeInsets.only(top: 6), child: Text('• $n', key: const Key('kayanOverwrite'), style: th.textTheme.bodySmall)),
+        ]),
+      ],
+      const SizedBox(height: 12),
+      SettingsCard(Icons.restore, 'المكتب رجع لنسخة قديمة', [
+        Text('لو المكتب استرجع نسخة احتياطية قديمة، الفواتير اللي بعدها مش موجودة عنده. الإرسال من سجل الجهاز بيرجّعها، وكيان بيمسك اللي عنده بالفعل.', style: th.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(key: const Key('kayanResend'), onPressed: _busy ? null : _resend, icon: const Icon(Icons.restore_page), label: const Text('إعادة إرسال فواتير آخر 30 يوم')),
+      ]),
+      const SizedBox(height: 12),
+      SettingsCard(Icons.link_off, 'فصل الجهاز', [
+        Text('الفصل بيرجّع الجهاز يشتغل لوحده. الأصناف والعملاء والورديات والفاتورة بتفضل على الجهاز.', style: th.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(key: const Key('kayanUnpair'), onPressed: _busy ? null : _unpair, icon: const Icon(Icons.link_off), label: const Text('إلغاء الاقتران')),
+      ]),
+    ];
+  }
+}
+
+/// The short state beside the till's header: one chip, nothing to press. Hidden until the manager pairs the till.
+class KayanStatusChip extends StatelessWidget {
+  const KayanStatusChip({super.key, required this.state, this.onTap});
+  final KayanState state;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    if (!state.configured) return const SizedBox.shrink();
+    final th = Theme.of(context);
+    final ok = state.connected;
+    final text = ok ? (state.waiting > 0 ? queuePhrase(state.waiting) : 'متصل بكيان') : 'مفيش اتصال بكيان';
+    return Tooltip(
+      message: state.shortLine,
+      child: InkWell(
+        key: const Key('kayanChip'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), color: ok ? Colors.green.withValues(alpha: 0.15) : Colors.orange.withValues(alpha: 0.20), border: Border.all(color: ok ? Colors.green : Colors.orange)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(ok ? Icons.cloud_done : Icons.cloud_off, size: 16, color: ok ? Colors.green.shade800 : Colors.orange.shade900),
+            const SizedBox(width: 6),
+            Text(text, style: th.textTheme.bodySmall?.copyWith(color: ok ? Colors.green.shade900 : Colors.orange.shade900, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ),
+    );
+  }
+}

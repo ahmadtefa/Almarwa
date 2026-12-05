@@ -1,0 +1,141 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'api.dart';
+
+/// The optional link to KAYAN. Nothing here runs until the manager pairs the till: with no connection the till is
+/// exactly the Lite it always was, and every screen that shows the connection stays quiet.
+
+/// What every signed-in user may see: is it connected, and how many invoices wait.
+class KayanState {
+  const KayanState({required this.configured, required this.connected, required this.pending, required this.failed, required this.decisions, this.lastSync});
+  final bool configured;
+  final bool connected;
+  final int pending; // waiting to be sent
+  final int failed; // KAYAN answered and did not take it
+  final int decisions; // needs a person at the office
+  final DateTime? lastSync;
+
+  static const off = KayanState(configured: false, connected: false, pending: 0, failed: 0, decisions: 0);
+
+  factory KayanState.fromJson(Object? json) {
+    if (json is! Map) return off;
+    final j = Map<String, dynamic>.from(json);
+    if (j['configured'] != true) return off;
+    return KayanState(
+      configured: true,
+      connected: j['connected'] == true,
+      pending: (j['pending'] as num?)?.toInt() ?? 0,
+      failed: (j['failed'] as num?)?.toInt() ?? 0,
+      decisions: (j['decisions'] as num?)?.toInt() ?? 0,
+      lastSync: DateTime.tryParse('${j['lastSync']}')?.toLocal(),
+    );
+  }
+
+  /// Everything that has not reached KAYAN yet.
+  int get waiting => pending + failed + decisions;
+
+  /// The one line under the till's header. Empty when the till was never paired: nothing nags.
+  String get shortLine {
+    if (!configured) return '';
+    if (!connected) return 'مفيش اتصال بكيان. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.';
+    if (waiting > 0) return queuePhrase(waiting);
+    return 'متصل بكيان. الفواتير بتترحّل أول بأول.';
+  }
+}
+
+/// Arabic counts: «مفيش فواتير في الانتظار» / «فاتورة واحدة» / «فاتورتين» / «3 فواتير» / «11 فاتورة».
+String countPhrase(int n, {required String one, required String two, required String few, required String many, String none = ''}) {
+  if (n <= 0) return none;
+  if (n == 1) return one;
+  if (n == 2) return two;
+  if (n >= 3 && n <= 10) return '$n $few';
+  return '$n $many';
+}
+
+String queuePhrase(int n) => countPhrase(n, one: 'فاتورة واحدة في الانتظار', two: 'فاتورتين في الانتظار', few: 'فواتير في الانتظار', many: 'فاتورة في الانتظار', none: 'مفيش فواتير في الانتظار');
+String decisionPhrase(int n) => countPhrase(n, one: 'فاتورة محتاجة قرار من المكتب', two: 'فاتورتين محتاجين قرار من المكتب', few: 'فواتير محتاجة قرار من المكتب', many: 'فاتورة محتاجة قرار من المكتب');
+
+/// What a queue row says. The words never show a code: the reason is turned into a sentence.
+String queueStatusLabel(String? status) => switch (status) {
+      'SYNCED' => 'اتسجلت في كيان',
+      'HELD' => 'موقوفة في كيان لحد ما تتحل',
+      'REFUSED' => 'كيان رفضها',
+      'DECISION' => 'محتاجة قرار من المكتب',
+      _ => 'في انتظار الترحيل',
+    };
+
+/// Why KAYAN did not take a sale, in plain words. A code the app does not know falls back to what KAYAN said.
+String reasonText(String? reason, String? message) {
+  final m = (message ?? '').trim();
+  switch (reason) {
+    case 'KAYAN_ITEM_MISSING':
+      return 'الصنف ده مش موجود في كيان.';
+    case 'POS_ITEM_NOT_FOUND':
+      return 'الصنف ده اتشال من كيان.';
+    case 'STOCK_SHORT':
+      return 'المخزون في كيان مش كافي للفاتورة دي.';
+    case 'POS_CLIENT_KEY_REUSED':
+      return 'نفس رقم الفاتورة مسجل في كيان بمحتوى مختلف.';
+    case 'LITE_SALE_MISSING':
+      return 'الفاتورة مش موجودة على الجهاز.';
+    case 'LITE_SALE_NOT_POSTED':
+      return 'الفاتورة اتلغت قبل ما تترحّل.';
+    default:
+      return m.isEmpty ? 'كيان ما أخدش الفاتورة.' : m;
+  }
+}
+
+/// The pairing answers, said the way the till says them.
+String pairErrorText(Object error) {
+  final m = error is ApiError ? error.message : '$error';
+  if (m.contains('صلاحية') || m.contains('انتهت')) return 'صلاحية الكود انتهت. اطلب كود جديد من شاشة الأجهزة في كيان.';
+  if (m.contains('كود') || m.contains('التهيئة')) return 'الكود مش صح. راجع الكود وجرّب تاني.';
+  if (m.contains('محاولات')) return 'محاولات كتير. استنى شوية واطلب كود جديد من كيان.';
+  return 'مش قادر أوصل لكيان. اتأكد من العنوان ومن الشبكة وجرّب تاني.';
+}
+
+String clockText(DateTime? d) {
+  if (d == null) return 'لسه ماحصلش';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.hour)}:${two(d.minute)}';
+}
+
+/// Reads the short state on a timer, so the till's header always tells the truth without anyone pressing anything.
+class KayanPoller extends ChangeNotifier {
+  KayanPoller(this.api, {this.every = const Duration(seconds: 30)});
+  final Api api;
+  final Duration every;
+  KayanState state = KayanState.off;
+  bool get running => _timer != null;
+  StreamSubscription<void>? _timer;
+
+  Future<void> refresh() async {
+    try {
+      final r = await api.get('/kayan/state', timeout: const Duration(seconds: 8));
+      final next = KayanState.fromJson(r);
+      if (next.configured != state.configured || next.connected != state.connected || next.pending != state.pending || next.failed != state.failed || next.decisions != state.decisions) {
+        state = next;
+        notifyListeners();
+      }
+    } on Object {
+      // a server that is off is not an error at the till: the next tick tries again
+    }
+  }
+
+  void start() {
+    if (_timer != null) return;
+    _timer = Stream.periodic(every).listen((_) => refresh());
+    refresh();
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void dispose() {
+    stop();
+    super.dispose();
+  }
+}

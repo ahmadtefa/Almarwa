@@ -23,6 +23,8 @@ import 'purchases.dart';
 import 'invoices.dart';
 import 'alerts.dart';
 import '../theme.dart';
+import '../kayan.dart';
+import 'kayan.dart' show KayanScreen;
 import 'ui.dart';
 
 class Shell extends StatefulWidget {
@@ -35,6 +37,8 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
+  /// The short KAYAN state beside the header: read on a timer, silent until the till is paired.
+  late final KayanPoller _kayan = KayanPoller(widget.api);
   int i = 0;
   Map<String, dynamic>? lic;
   bool showAct = false, skipped = false;
@@ -52,6 +56,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    _kayan.start();
     _loadActivities();
     widget.api.activityEpoch.addListener(_activityChanged);
     _lic(first: true);
@@ -96,7 +101,13 @@ class _ShellState extends State<Shell> {
     );
   }
   @override
-  void dispose() { widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+  /// The manager opens the connection screen; the till keeps selling behind it.
+  Future<void> _openKayan() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => KayanScreen(api: widget.api)));
+    if (mounted) _kayan.refresh();
+  }
+
+  void dispose() { _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
     if (!widget.api.can('purchase')) return;
@@ -222,6 +233,10 @@ class _ShellState extends State<Shell> {
           items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
           leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
           trailing: [
+            // the connection to KAYAN: obvious when it is down, quiet when the till was never paired
+            AnimatedBuilder(animation: _kayan, builder: (_, __) => Padding(
+              padding: const EdgeInsetsDirectional.only(end: 6),
+              child: KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null))),
             // settings is always one obvious click for the owner, even when the menu strip scrolls it out of view
             if (owner) railBtn(Icons.settings, 'الإعدادات', () => setState(() => i = pages.length - 1), key: const Key('settingsBtn')),
             if (api.multipleActivities) _switcher(light: true),
@@ -265,6 +280,10 @@ class _ShellState extends State<Shell> {
                 ]),
               ),
               if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
+              AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
+                ? Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), alignment: AlignmentDirectional.centerStart,
+                    child: KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null))
+                : const SizedBox.shrink()),
               Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
                 for (var n = 0; n < pages.length; n++)
                   Padding(

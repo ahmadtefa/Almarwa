@@ -18,6 +18,7 @@ import 'ui.dart';
 import 'scale_settings.dart';
 import 'drawer_settings.dart';
 import 'price_bulk.dart';
+import 'kayan.dart' show KayanScreen;
 
 /// Shrinks a picked image to at most 384 px wide and returns PNG bytes (small enough for the server and the receipt).
 Future<Uint8List> shrinkLogo(Uint8List bytes) async {
@@ -361,6 +362,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(serverMsg!)),
       ]),
       const SizedBox(height: 16),
+      const Divider(height: 32),
+      Text('الاتصال بكيان', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: 8),
+      const Text('اختياري. الجهاز بيشتغل لوحده من غير كيان، ولو اتقترن بكيان بتترحّل الفواتير له والأصناف والأسعار بتيجي منه.'),
+      const SizedBox(height: 8),
+      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('openKayan'), icon: const Icon(Icons.sync_alt), onPressed: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => KayanScreen(api: widget.api)));
+      }, label: const Text('إعدادات الاتصال بكيان'))),
       const Divider(height: 32),
       Text('الشكل', style: Theme.of(context).textTheme.titleMedium),
       if (widget.prefs != null) ListenableBuilder(listenable: widget.prefs!, builder: (_, __) => Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
