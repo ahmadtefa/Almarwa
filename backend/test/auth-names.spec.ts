@@ -6,7 +6,7 @@ import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
 import { normalizeName } from '../src/common/names';
 
-describe('login names and passwords: Arabic, spaces, 4-character minimum', () => {
+describe('login names and passwords: Arabic, spaces, 6-character minimum', () => {
   let app: INestApplication, db: PrismaService, h: any, tok = '';
   const A = () => ({ Authorization: `Bearer ${tok}` });
   const login = (username: string, password: string) => request(h).post('/auth/login').send({ username, password });
@@ -35,17 +35,17 @@ describe('login names and passwords: Arabic, spaces, 4-character minimum', () =>
   });
 
   it('an Arabic name with a space can be created and used to sign in; it is stored and shown as typed (spaces tidied)', async () => {
-    const c = await mk({ username: ' أحمد\u00A0علي ', password: 'سر 12' }).expect(201);
+    const c = await mk({ username: ' أحمد\u00A0علي ', password: 'سر 1234' }).expect(201);
     expect(c.body.username).toBe('أحمد علي');
-    expect((await login('أحمد علي', 'سر 12').expect(201)).body.role).toBe('CASHIER');
+    expect((await login('أحمد علي', 'سر 1234').expect(201)).body.role).toBe('CASHIER');
   });
 
   it('signing in with «أحمد علي» also works when the stored name is «احمد علي», with extra spaces, NBSP and Arabic digits', async () => {
-    expect((await login('احمد علي', 'سر 12')).status).toBe(201);
-    expect((await login('  أحمد\u00A0\u00A0علي ', 'سر 12')).status).toBe(201);
-    await mk({ username: 'كاشير٢', password: 'abcd' }).expect(201);
-    expect((await login('كاشير2', 'abcd')).status).toBe(201);
-    expect((await login('كاشير٢', 'abcd')).status).toBe(201);
+    expect((await login('احمد علي', 'سر 1234')).status).toBe(201);
+    expect((await login('  أحمد\u00A0\u00A0علي ', 'سر 1234')).status).toBe(201);
+    await mk({ username: 'كاشير٢', password: 'abcd12' }).expect(201);
+    expect((await login('كاشير2', 'abcd12')).status).toBe(201);
+    expect((await login('كاشير٢', 'abcd12')).status).toBe(201);
   });
 
   it('a 4-character Arabic password with a space works; spaces are part of it and are not trimmed', async () => {
@@ -58,37 +58,37 @@ describe('login names and passwords: Arabic, spaces, 4-character minimum', () =>
     expect((await login('ليلى', 'ا ب ')).status).toBe(201);
   });
 
-  it('3 characters is refused with a clear Arabic message; all spaces is refused; update and change-password follow the same rule', async () => {
+  it('5 characters is refused with a clear Arabic message; all spaces is refused; update and change-password follow the same rule', async () => {
     await free();
     const r = await mk({ username: 'قصير', password: 'abc' });
-    expect(r.status).toBe(400); expect(r.body.message).toContain('قصيرة'); expect(JSON.stringify(r.body)).toContain('4');
+    expect(r.status).toBe(400); expect(r.body.message).toContain('قصيرة'); expect(JSON.stringify(r.body)).toContain('6');
     const sp = await mk({ username: 'فاضي', password: '     ' });
     expect(sp.status).toBe(400); expect(JSON.stringify(sp.body)).toContain('مسافات');
     const u = (await db.user.findFirst({ where: { username: 'نور' } }))!;
     await db.user.update({ where: { id: u.id }, data: { active: true } });
     expect((await request(h).put(`/users/${u.id}`).set(A()).send({ password: 'ab' })).status).toBe(400);
-    expect((await request(h).put(`/users/${u.id}`).set(A()).send({ password: 'ab12' })).status).toBe(200);
-    const t = (await login('نور', 'ab12')).body.token;
-    const c = await request(h).post('/auth/change-password').set({ Authorization: `Bearer ${t}` }).send({ oldPassword: 'ab12', newPassword: 'xyz' });
-    expect(c.status).toBe(400); expect(JSON.stringify(c.body)).toContain('4');
-    await request(h).post('/auth/change-password').set({ Authorization: `Bearer ${t}` }).send({ oldPassword: 'ab12', newPassword: 'جديد' }).expect(201);
-    expect((await login('نور', 'جديد')).status).toBe(201);
+    expect((await request(h).put(`/users/${u.id}`).set(A()).send({ password: 'ab1234' })).status).toBe(200);
+    const t = (await login('نور', 'ab1234')).body.token;
+    const c = await request(h).post('/auth/change-password').set({ Authorization: `Bearer ${t}` }).send({ oldPassword: 'ab1234', newPassword: 'xyz' });
+    expect(c.status).toBe(400); expect(JSON.stringify(c.body)).toContain('6');
+    await request(h).post('/auth/change-password').set({ Authorization: `Bearer ${t}` }).send({ oldPassword: 'ab1234', newPassword: 'جديد123' }).expect(201);
+    expect((await login('نور', 'جديد123')).status).toBe(201);
   });
 
   it('a duplicate after normalising is refused and says why', async () => {
     await free();
     for (const dup of ['احمد علي', 'أحمد  علي', 'إحمد علي ', 'ADMIN', 'Admin ']) {
-      const r = await mk({ username: dup, password: 'abcd' });
+      const r = await mk({ username: dup, password: 'abcd12' });
       expect(r.status).toBe(400); expect(JSON.stringify(r.body)).toContain('موجود');
     }
   });
 
   it('PIN: set with Arabic digits at creation, matched with either kind of digits; a bad PIN is refused', async () => {
     await free();
-    const made = (await mk({ username: 'بيع', password: 'abcd', pin: '٤٣٢١' }).expect(201)).body;
+    const made = (await mk({ username: 'بيع', password: 'abcd12', pin: '٤٣٢١' }).expect(201)).body;
     expect((await request(h).post('/auth/switch').send({ userId: made.id, pin: '4321' })).status).toBe(201);
     expect((await request(h).post('/auth/switch').send({ userId: made.id, pin: '٤٣٢١' })).status).toBe(201);
-    expect((await mk({ username: 'بيع٢', password: 'abcd', pin: '12' })).status).toBe(400);
+    expect((await mk({ username: 'بيع٢', password: 'abcd12', pin: '12' })).status).toBe(400);
     const e = (await request(h).put(`/users/${made.id}`).set(A()).send({ pin: '٩٩٩٩' }));
     expect(e.status).toBe(200);
     expect((await request(h).post('/auth/switch').send({ userId: made.id, pin: '9999' })).status).toBe(201);

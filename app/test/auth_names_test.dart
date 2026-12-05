@@ -27,7 +27,7 @@ void main() {
     expect(find.text('اسم المستخدم'), findsOneWidget);
     final user = t.widget<TextField>(find.byKey(const Key('nuUser')));
     expect(user.textDirection, isNull, reason: 'no forced left-to-right: Arabic types naturally');
-    expect(find.textContaining('4 على الأقل'), findsOneWidget);
+    expect(find.textContaining('6 على الأقل'), findsOneWidget);
     expect(find.textContaining('8 على الأقل'), findsNothing);
     expect(find.byKey(const Key('nuPin')), findsOneWidget);
     expect(find.text('PIN دخول سريع (3-8 أرقام)'), findsOneWidget);

@@ -84,7 +84,7 @@ class _UsersScreenState extends State<UsersScreen> {
         const SizedBox(height: 8),
         TextField(key: const Key('nuUser'), controller: un, decoration: const InputDecoration(labelText: 'اسم المستخدم', helperText: 'اكتب الاسم زي ما تحب، وتقدر تحط مسافات.')),
         const SizedBox(height: 8),
-        PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (4 على الأقل)'),
+        PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (6 على الأقل)'),
         const SizedBox(height: 8),
         TextField(key: const Key('nuPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: const InputDecoration(labelText: 'PIN دخول سريع (3-8 أرقام)', helperText: 'اختياري. سيبه فاضي = من غير PIN.')),
         const SizedBox(height: 8),

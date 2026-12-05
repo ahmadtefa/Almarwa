@@ -5,7 +5,7 @@ import { AllowMustChange, Need, Public } from './guard';
 @Controller('auth')
 export class AuthController {
   constructor(private s: AuthService) {}
-  @Public() @Post('login') login(@Body() b: { username: string; password: string }) { return this.s.login(b.username, b.password); }
+  @Public() @Post('login') login(@Body() b: { username: string; password: string }, @Req() r: any) { return this.s.login(b.username, b.password, r.ip); }
   @Public() @Post('badge-login') badge(@Body() b: { code: string }, @Req() r: any) { return this.s.badgeLogin(b.code, r.ip); }
   @Public() @Get('switch-users') switchUsers() { return this.s.switchUsers(); }
   @Public() @Post('switch') switchLogin(@Body() b: { userId: number; pin: string }, @Req() r: any) { return this.s.switchLogin(Number(b?.userId), b?.pin, r.ip); }

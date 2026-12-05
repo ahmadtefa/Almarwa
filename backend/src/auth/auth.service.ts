@@ -9,7 +9,9 @@ import { Role, Job, JOB_PERMS, ROLE_PERMS, TICKABLE, permsOf } from './permissio
 import { audit } from '../common/audit';
 import { normalizeName, tidyName, latinDigits } from '../common/names';
 
-export const MIN_PASSWORD = 4;
+import { AttemptLimiter } from './attempt-limiter';
+
+export const MIN_PASSWORD = 6;
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -31,12 +33,23 @@ export class AuthService implements OnModuleInit {
     return (await this.db.user.findMany()).find(u => normalizeName(u.username) === n) ?? null;
   }
 
-  async login(username: string, password: string) {
+  /** Password sign-in: 5 wrong tries for one name from one device lock that pair for 5 minutes; one device trying many names is capped too. */
+  private loginByName = new AttemptLimiter(5, 5 * 60_000);
+  private loginByIp = new AttemptLimiter(20, 5 * 60_000);
+  /** Approving a return at the till: 5 wrong tries for one approver name lock that name for 5 minutes. */
+  private approverFails = new AttemptLimiter(5, 5 * 60_000);
+
+  async login(username: string, password: string, ip = 'local') {
+    const pair = `${ip}|${normalizeName(username)}`;
+    if (this.loginByName.lockedFor(pair) || this.loginByIp.lockedFor(ip))
+      fail('محاولات كتير غلط.', 'استنى 5 دقايق وجرّب تاني، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 429);
     const u = await this.findByName(username);
     if (!u || !u.active || !(await bcrypt.compare(password ?? '', u.passwordHash))) {
+      this.loginByName.fail(pair); this.loginByIp.fail(ip);
       await audit(this.db, { action: 'login_fail', userName: (username ?? '').trim() || '—', detail: 'محاولة دخول بكلمة مرور غلط' });
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
     }
+    this.loginByName.clear(pair);
     return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
@@ -206,9 +219,15 @@ export class AuthService implements OnModuleInit {
 
   /** Verifies an owner or manager login (used to approve a cashier's large return). */
   async verifyApprover(username: string, password: string) {
+    const key = normalizeName(username);
+    if (this.approverFails.lockedFor(key))
+      fail('محاولات كتير غلط للموافقة.', 'استنى 5 دقايق وجرّب تاني، أو اطلب من صاحب المحل يوافق بنفسه.', 429);
     const u = await this.findByName(username);
-    if (!u || !u.active || !permsOf(u).includes('return_unlimited') || !(await bcrypt.compare(password ?? '', u.passwordHash)))
+    if (!u || !u.active || !permsOf(u).includes('return_unlimited') || !(await bcrypt.compare(password ?? '', u.passwordHash))) {
+      this.approverFails.fail(key);
       fail('بيانات الموافقة غير صحيحة.', 'اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره.', 403);
+    }
+    this.approverFails.clear(key);
     return u!.id;
   }
 

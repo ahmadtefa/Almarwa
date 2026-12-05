@@ -283,7 +283,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ],
               ] else ...[
                 const Text('لازم تغيّر كلمة المرور قبل ما تبدأ.', textAlign: TextAlign.center),
-                PassField(key: const Key('newpass'), eyeKey: const Key('newpassEye'), controller: newP, label: 'كلمة المرور الجديدة (4 على الأقل)'),
+                PassField(key: const Key('newpass'), eyeKey: const Key('newpassEye'), controller: newP, label: 'كلمة المرور الجديدة (6 على الأقل)'),
                 PassField(key: const Key('newpass2'), controller: newP2, label: 'اكتب كلمة المرور الجديدة تاني للتأكيد', onSubmitted: (_) => _change()),
                 const SizedBox(height: 16),
                 FilledButton(key: const Key('changeBtn'), onPressed: busy ? null : _change, child: const Text('حفظ وكمّل')),
