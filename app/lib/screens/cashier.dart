@@ -220,7 +220,17 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     final c = withCost && cost.text.trim().isNotEmpty ? parseMoney(cost.text) : null;
-    final q = withQty && qty.text.trim().isNotEmpty ? int.tryParse(qty.text.trim()) : null;
+    // The stock field takes whole pieces. A typed fraction used to be dropped
+    // without a word, so the item was created and the stock never arrived.
+    int? q;
+    if (withQty && qty.text.trim().isNotEmpty) {
+      q = int.tryParse(qty.text.trim());
+      if (q == null || q < 0) {
+        toast(context, 'الكمية الافتتاحية لازم تكون عدد صحيح (مثال: 12). مش بنقبل كسر هنا.', error: true);
+        _refocus();
+        return;
+      }
+    }
     final Map<String, dynamic> created;
     try {
       final res = await widget.api.post('/items', {
