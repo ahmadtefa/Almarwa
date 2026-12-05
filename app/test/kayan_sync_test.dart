@@ -22,21 +22,21 @@ void main() {
   });
 
   test('the short line says what is happening without a code', () {
-    expect(KayanState.fromJson({'configured': true, 'connected': true, 'pending': 0}).shortLine, 'متصل بكيان. الفواتير بتترحّل أول بأول.');
-    expect(KayanState.fromJson({'configured': true, 'connected': false, 'pending': 2}).shortLine, contains('مفيش اتصال بكيان'));
+    expect(KayanState.fromJson({'configured': true, 'connected': true, 'pending': 0}).shortLine, 'متصل بالمروه. الفواتير بتترحّل أول بأول.');
+    expect(KayanState.fromJson({'configured': true, 'connected': false, 'pending': 2}).shortLine, contains('مفيش اتصال بالمروه'));
     expect(KayanState.fromJson({'configured': true, 'connected': true, 'pending': 3, 'failed': 0}).shortLine, '3 فواتير في الانتظار');
     final s = KayanState.fromJson({'configured': true, 'connected': true, 'pending': 1, 'failed': 2, 'decisions': 1});
     expect(s.waiting, 4);
   });
 
   test('a refusal is explained in words, never by its code', () {
-    expect(reasonText('KAYAN_ITEM_MISSING', null), 'الصنف ده مش موجود في كيان.');
-    expect(reasonText('POS_ITEM_NOT_FOUND', null), 'الصنف ده اتشال من كيان.');
+    expect(reasonText('KAYAN_ITEM_MISSING', null), 'الصنف ده مش موجود في المروه.');
+    expect(reasonText('POS_ITEM_NOT_FOUND', null), 'الصنف ده اتشال من المروه.');
     expect(reasonText('STOCK_SHORT', null), contains('المخزون'));
-    expect(reasonText('SOMETHING_NEW', 'رسالة من كيان'), 'رسالة من كيان');
-    expect(reasonText(null, null), 'كيان ما أخدش الفاتورة.');
+    expect(reasonText('SOMETHING_NEW', 'رسالة من المروه'), 'رسالة من المروه');
+    expect(reasonText(null, null), 'المروه ما أخدش الفاتورة.');
     expect(queueStatusLabel('DECISION'), 'محتاجة قرار من المكتب');
-    expect(queueStatusLabel('SYNCED'), 'اتسجلت في كيان');
+    expect(queueStatusLabel('SYNCED'), 'اتسجلت في المروه');
   });
 
   test('the clock on the connection card is the shop clock', () {

@@ -92,5 +92,5 @@ export function toKayanSale(
 
 /** One line for the screen when KAYAN's value replaced a different local one. */
 export function overwriteNote(name: string, what: string, was: string, now: string): string {
-  return `«${name}»: ${what} كان ${was} في لايت واتغيّر لـ ${now} لأن كيان هو الأساس.`;
+  return `«${name}»: ${what} كان ${was} في لايت واتغيّر لـ ${now} لأن المروه هو الأساس.`;
 }

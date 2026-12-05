@@ -37,9 +37,9 @@ class KayanState {
   /// The one line under the till's header. Empty when the till was never paired: nothing nags.
   String get shortLine {
     if (!configured) return '';
-    if (!connected) return 'مفيش اتصال بكيان. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.';
+    if (!connected) return 'مفيش اتصال بالمروه. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.';
     if (waiting > 0) return queuePhrase(waiting);
-    return 'متصل بكيان. الفواتير بتترحّل أول بأول.';
+    return 'متصل بالمروه. الفواتير بتترحّل أول بأول.';
   }
 }
 
@@ -57,9 +57,9 @@ String decisionPhrase(int n) => countPhrase(n, one: 'فاتورة محتاجة �
 
 /// What a queue row says. The words never show a code: the reason is turned into a sentence.
 String queueStatusLabel(String? status) => switch (status) {
-      'SYNCED' => 'اتسجلت في كيان',
-      'HELD' => 'موقوفة في كيان لحد ما تتحل',
-      'REFUSED' => 'كيان رفضها',
+      'SYNCED' => 'اتسجلت في المروه',
+      'HELD' => 'موقوفة في المروه لحد ما تتحل',
+      'REFUSED' => 'المروه رفضها',
       'DECISION' => 'محتاجة قرار من المكتب',
       _ => 'في انتظار الترحيل',
     };
@@ -69,29 +69,29 @@ String reasonText(String? reason, String? message) {
   final m = (message ?? '').trim();
   switch (reason) {
     case 'KAYAN_ITEM_MISSING':
-      return 'الصنف ده مش موجود في كيان.';
+      return 'الصنف ده مش موجود في المروه.';
     case 'POS_ITEM_NOT_FOUND':
-      return 'الصنف ده اتشال من كيان.';
+      return 'الصنف ده اتشال من المروه.';
     case 'STOCK_SHORT':
-      return 'المخزون في كيان مش كافي للفاتورة دي.';
+      return 'المخزون في المروه مش كافي للفاتورة دي.';
     case 'POS_CLIENT_KEY_REUSED':
-      return 'نفس رقم الفاتورة مسجل في كيان بمحتوى مختلف.';
+      return 'نفس رقم الفاتورة مسجل في المروه بمحتوى مختلف.';
     case 'LITE_SALE_MISSING':
       return 'الفاتورة مش موجودة على الجهاز.';
     case 'LITE_SALE_NOT_POSTED':
       return 'الفاتورة اتلغت قبل ما تترحّل.';
     default:
-      return m.isEmpty ? 'كيان ما أخدش الفاتورة.' : m;
+      return m.isEmpty ? 'المروه ما أخدش الفاتورة.' : m;
   }
 }
 
 /// The pairing answers, said the way the till says them.
 String pairErrorText(Object error) {
   final m = error is ApiError ? error.message : '$error';
-  if (m.contains('صلاحية') || m.contains('انتهت')) return 'صلاحية الكود انتهت. اطلب كود جديد من شاشة الأجهزة في كيان.';
+  if (m.contains('صلاحية') || m.contains('انتهت')) return 'صلاحية الكود انتهت. اطلب كود جديد من شاشة الأجهزة في المروه.';
   if (m.contains('كود') || m.contains('التهيئة')) return 'الكود مش صح. راجع الكود وجرّب تاني.';
-  if (m.contains('محاولات')) return 'محاولات كتير. استنى شوية واطلب كود جديد من كيان.';
-  return 'مش قادر أوصل لكيان. اتأكد من العنوان ومن الشبكة وجرّب تاني.';
+  if (m.contains('محاولات')) return 'محاولات كتير. استنى شوية واطلب كود جديد من المروه.';
+  return 'مش قادر أوصل لالمروه. اتأكد من العنوان ومن الشبكة وجرّب تاني.';
 }
 
 String clockText(DateTime? d) {

@@ -84,7 +84,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   async pair(server: string, deviceCode: string, pairingCode: string) {
     const url = normalizeServerUrl(server);
     if (!url) fail('عنوان السيرفر غير صحيح.', 'اكتب العنوان زي 192.168.1.20:3000.');
-    if (!String(deviceCode ?? '').trim() || !String(pairingCode ?? '').trim()) fail('كود الجهاز وكود التهيئة مطلوبين.', 'خدهم من شاشة أجهزة نقاط البيع في كيان.');
+    if (!String(deviceCode ?? '').trim() || !String(pairingCode ?? '').trim()) fail('كود الجهاز وكود التهيئة مطلوبين.', 'خدهم من شاشة أجهزة نقاط البيع في المروه.');
     const prev = await this.get(K.server);
     await this.put(K.server, url);
     this.access = '';
@@ -93,9 +93,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       paired = await this.call('POST', '/pos/pair', { deviceCode: String(deviceCode).trim().toUpperCase(), pairingCode: String(pairingCode).trim() }, false);
     } catch (e: any) {
       await this.put(K.server, prev);
-      if (e?.status === 429) fail('محاولات كتير.', 'استنى ربع ساعة واطلب كود جديد من كيان.');
-      if (e?.status) fail('كود التهيئة غلط أو انتهت صلاحيته.', 'اطلب كود جديد من شاشة الأجهزة في كيان.');
-      fail('مش قادر أوصل لسيرفر كيان.', 'اتأكد من العنوان ومن الشبكة.');
+      if (e?.status === 429) fail('محاولات كتير.', 'استنى ربع ساعة واطلب كود جديد من المروه.');
+      if (e?.status) fail('كود التهيئة غلط أو انتهت صلاحيته.', 'اطلب كود جديد من شاشة الأجهزة في المروه.');
+      fail('مش قادر أوصل لسيرفر المروه.', 'اتأكد من العنوان ومن الشبكة.');
     }
     await this.put(K.device, String(paired.deviceCode ?? paired.device?.code ?? deviceCode).trim().toUpperCase());
     await this.put(K.user, String(paired.username));
@@ -106,7 +106,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     await this.put(K.lastSaleId, String(last?.id ?? 0));
     await this.put(K.overwrites, '[]');
     await this.put(K.lastError, '');
-    await audit(this.db, { action: 'kayan_pair', detail: `ربط لايت بسيرفر كيان (${url})` });
+    await audit(this.db, { action: 'kayan_pair', detail: `ربط لايت بسيرفر المروه (${url})` });
     await this.sync();
     return this.status();
   }
@@ -115,7 +115,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   async unpair() {
     for (const k of Object.values(K)) await this.db.setting.deleteMany({ where: { key: k } });
     this.access = '';
-    await audit(this.db, { action: 'kayan_unpair', detail: 'فصل لايت عن سيرفر كيان' });
+    await audit(this.db, { action: 'kayan_unpair', detail: 'فصل لايت عن سيرفر المروه' });
     return this.status();
   }
 
@@ -210,7 +210,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const gone = maps.filter(m => !present.has(m.kayanId));
     if (gone.length) {
       await this.db.item.updateMany({ where: { id: { in: gone.map(g => g.itemId) }, active: true }, data: { active: false } });
-      notes.push(`${gone.length} صنف اتشال من كيان، فاتقفل على الكاشير ومبقاش يتباع.`);
+      notes.push(`${gone.length} صنف اتشال من المروه، فاتقفل على الكاشير ومبقاش يتباع.`);
     }
     for (const c of boot.cashiers ?? []) await this.takeCashier(c, notes);
     if (notes.length) {
@@ -240,7 +240,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (u.kayanBadgeHash !== (c.badgeHash ?? null)) data.kayanBadgeHash = c.badgeHash ?? null;
     if (c.badgeHash && u.badgeHash) {
       data.badgeHash = null; data.badgeSetAt = null;
-      notes.push(`كارت «${u.fullName}» اتغيّر لكارت كيان لأن كيان هو الأساس. كارت لايت القديم اتلغى.`);
+      notes.push(`كارت «${u.fullName}» اتغيّر لكارت المروه لأن المروه هو الأساس. كارت لايت القديم اتلغى.`);
     }
     if (Object.keys(data).length) await this.db.user.update({ where: { id: u.id }, data });
   }
@@ -288,7 +288,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         create: { saleId: s.id, activityId: act, clientKey: `${device}-L${act}-${s.number}` },
       });
     }
-    await audit(this.db, { action: 'kayan_resend', detail: `إعادة إرسال ${sales.length} فاتورة من الجهاز بعد استرجاع نسخة على كيان` });
+    await audit(this.db, { action: 'kayan_resend', detail: `إعادة إرسال ${sales.length} فاتورة من الجهاز بعد استرجاع نسخة على المروه` });
     await this.sync();
     return this.status();
   }
@@ -318,7 +318,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); continue; }
       const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, id => kayanOf.get(id));
       if (!m.body) {
-        await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من كيان. الفاتورة محفوظة ومستنية قرار من المكتب: الصنف يرجع ولا الفاتورة تتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
+        await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. الفاتورة محفوظة ومستنية قرار من المكتب: الصنف يرجع ولا الفاتورة تتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
         continue;
       }
       bodies.push({ row, body: m.body });
