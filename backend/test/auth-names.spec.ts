@@ -48,21 +48,21 @@ describe('login names and passwords: Arabic, spaces, 6-character minimum', () =>
     expect((await login('كاشير٢', 'abcd12')).status).toBe(201);
   });
 
-  it('a 4-character Arabic password with a space works; spaces are part of it and are not trimmed', async () => {
+  it('an Arabic password with spaces works; spaces are part of it and are not trimmed', async () => {
     await free();
-    await mk({ username: 'نور', password: 'س ص ع' }).expect(201);
-    expect((await login('نور', 'س ص ع')).status).toBe(201);
-    expect((await login('نور', 'س ص ع ')).status).toBe(401); // a trailing space is a different password
-    expect((await login('نور', 'سصع')).status).toBe(401);
-    await mk({ username: 'ليلى', password: 'ا ب ' }).expect(201); // 4 characters, one is a space at the end
-    expect((await login('ليلى', 'ا ب ')).status).toBe(201);
+    await mk({ username: 'نور', password: 'س ص ع ف' }).expect(201);
+    expect((await login('نور', 'س ص ع ف')).status).toBe(201);
+    expect((await login('نور', 'س ص ع ف ')).status).toBe(401); // a trailing space is a different password
+    expect((await login('نور', 'سصعف')).status).toBe(401);
+    await mk({ username: 'ليلى', password: 'ا ب ت ث ' }).expect(201); // 8 characters, the last is a space
+    expect((await login('ليلى', 'ا ب ت ث ')).status).toBe(201);
   });
 
   it('5 characters is refused with a clear Arabic message; all spaces is refused; update and change-password follow the same rule', async () => {
     await free();
     const r = await mk({ username: 'قصير', password: 'abc' });
     expect(r.status).toBe(400); expect(r.body.message).toContain('قصيرة'); expect(JSON.stringify(r.body)).toContain('6');
-    const sp = await mk({ username: 'فاضي', password: '     ' });
+    const sp = await mk({ username: 'فاضي', password: '        ' });
     expect(sp.status).toBe(400); expect(JSON.stringify(sp.body)).toContain('مسافات');
     const u = (await db.user.findFirst({ where: { username: 'نور' } }))!;
     await db.user.update({ where: { id: u.id }, data: { active: true } });
