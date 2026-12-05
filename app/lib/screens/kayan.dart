@@ -244,7 +244,8 @@ class KayanStatusChip extends StatelessWidget {
     if (!state.configured) return const SizedBox.shrink();
     final th = Theme.of(context);
     final ok = state.connected;
-    final text = ok ? (state.waiting > 0 ? queuePhrase(state.waiting) : 'متصل بكيان') : 'مفيش اتصال بكيان';
+    // the chip carries the mockups' words: «متصل», «غير متصل», «محتاج قرار»
+    final text = !ok ? 'غير متصل' : state.decisions > 0 ? 'محتاج قرار' : state.waiting > 0 ? queuePhrase(state.waiting) : 'متصل';
     return Tooltip(
       message: state.shortLine,
       child: InkWell(
@@ -255,7 +256,7 @@ class KayanStatusChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), color: ok ? Colors.green.withValues(alpha: 0.15) : Colors.orange.withValues(alpha: 0.20), border: Border.all(color: ok ? Colors.green : Colors.orange)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(ok ? Icons.cloud_done : Icons.cloud_off, size: 16, color: ok ? Colors.green.shade800 : Colors.orange.shade900),
+            Icon(!ok ? Icons.cloud_off : state.decisions > 0 ? Icons.error_outline : Icons.cloud_done, size: 16, color: ok && state.decisions == 0 ? Colors.green.shade800 : Colors.orange.shade900),
             const SizedBox(width: 6),
             Text(text, style: th.textTheme.bodySmall?.copyWith(color: ok ? Colors.green.shade900 : Colors.orange.shade900, fontWeight: FontWeight.w600)),
           ]),
