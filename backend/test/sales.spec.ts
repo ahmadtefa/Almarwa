@@ -48,12 +48,23 @@ describe('Almarwa lite backend', () => {
     const c = await request(h).post('/shift/close').set(auth()).send({ countedPiasters: 5000 }); // 5000 float + 2000 net cash kept - 2000 cash refunded
     expect(c.body.expectedPiasters).toBe(5000); expect(c.body.differencePiasters).toBe(0);
   });
+  it('a credit sale for a customer with no phone is refused, because the phone is the customer', async () => {
+    const h = app.getHttpServer();
+    await request(h).post('/shift/open').set(auth()).send({ floatPiasters: 0 });
+    const item = (await request(h).post('/items').set(auth()).send({ name: 'سكر', pricePiasters: 700 })).body;
+    await request(h).post('/stock/receive').set(auth()).send({ itemId: item.id, qty: 3 });
+    const noPhone = (await request(h).post('/parties').set(auth()).send({ name: 'من غير رقم', kind: 'CUSTOMER' })).body;
+    const r = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 0, partyId: noPhone.id });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toContain('رقم تليفون');
+  });
+
   it('invoice detail: paidPiasters = total - credit on a part-paid sale', async () => {
     const h = app.getHttpServer();
     await request(h).post('/shift/open').set(auth()).send({ floatPiasters: 0 });
     const item = (await request(h).post('/items').set(auth()).send({ name: 'زيت', pricePiasters: 1000 })).body;
     await request(h).post('/stock/receive').set(auth()).send({ itemId: item.id, qty: 5 });
-    const cust = (await request(h).post('/parties').set(auth()).send({ name: 'عميل آجل', kind: 'CUSTOMER' })).body;
+    const cust = (await request(h).post('/parties').set(auth()).send({ name: 'عميل آجل', kind: 'CUSTOMER', phone: '01000000001' })).body;
     const s = await request(h).post('/sales').set(auth()).send({ lines: [{ itemId: item.id, qty: 2 }], cashPiasters: 500, partyId: cust.id });
     expect(s.status).toBe(201); expect(s.body.creditPiasters).toBe(1500);
     const d = await request(h).get(`/sales/${s.body.number}`).set(auth());

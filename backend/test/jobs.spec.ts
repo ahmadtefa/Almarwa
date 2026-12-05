@@ -78,7 +78,7 @@ describe('job presets with editable ticks', () => {
     const c = await mk('big', 'CASHIER', ['sell', 'return', 'credit_sale', 'discount_unlimited']);
     const b = await login('big', 'passw0rd1');
     await request(h).post('/shift/open').set(A(b.token)).send({ floatPiasters: 0 }).expect(201);
-    const party = (await request(h).post('/parties').set(A(owner)).send({ name: 'عميل', kind: 'CUSTOMER' })).body;
+    const party = (await request(h).post('/parties').set(A(owner)).send({ name: 'عميل', kind: 'CUSTOMER', phone: '01000000002' })).body;
     const sale = await request(h).post('/sales').set(A(b.token)).send({ lines: [{ itemId: 1, qty: 1 }], cashPiasters: 0, partyId: party.id });
     expect([sale.status, sale.body.what ?? '']).toEqual([201, '']);
     // approver must hold return_unlimited

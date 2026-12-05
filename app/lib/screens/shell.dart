@@ -100,13 +100,13 @@ class _ShellState extends State<Shell> {
       ),
     );
   }
-  @override
   /// The manager opens the connection screen; the till keeps selling behind it.
   Future<void> _openKayan() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => KayanScreen(api: widget.api)));
     if (mounted) _kayan.refresh();
   }
 
+  @override
   void dispose() { _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
