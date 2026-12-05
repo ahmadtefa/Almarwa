@@ -58,7 +58,7 @@ class _KayanScreenState extends State<KayanScreen> {
     setState(() {
       _scanning = false;
       if (found != null) { _server.text = found; _serverMsg = 'لقيت كيان على $found. راجع العنوان وكمّل الاقتران.'; }
-      else { _serverMsg = mine.isEmpty ? 'الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش كيان. اكتب عنوانه بإيدك، أو اتأكد إن جهاز كيان شغال على نفس الشبكة.'; }
+      else { _serverMsg = mine.isEmpty ? 'الجهاز مش متصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش كيان. اكتب عنوانه بإيدك، أو اتأكد إن جهاز كيان شغال على نفس الشبكة.'; }
     });
   }
 

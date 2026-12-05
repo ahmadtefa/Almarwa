@@ -186,7 +186,7 @@ class _SetupScreenState extends State<SetupScreen> {
                         Align(alignment: AlignmentDirectional.centerStart,
                           child: FilledButton(key: const Key('setupSaveShop'), onPressed: _saveShop, child: const Text('احفظ بيانات المحل'))),
                       ], done: shopDone),
-                      _step(3, 'أول الأصناف', itemsCount > 0 ? 'في $itemsCount صنف جاهز للبيع.' : 'برنامج من غير أصناف مش هينفع تبيع بيه. أضف صنف واحد على الأقل، أو استورد ملف الأصناف بعد كده من شاشة الأصناف.', [
+                      _step(3, 'أول الأصناف', itemsCount > 0 ? 'في $itemsCount صنف جاهز للبيع.' : 'برنامج من غير أصناف مش ممكن تبيع بيه. أضف صنف واحد على الأقل، أو استورد ملف الأصناف بعد كده من شاشة الأصناف.', [
                         TextField(key: const Key('setupItemName'), controller: itemName,
                           decoration: const InputDecoration(labelText: 'اسم الصنف', hintText: 'شيبسي كبير')),
                         const SizedBox(height: 8),

@@ -128,7 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final mine = lan ?? await localLanAddresses();
     final f = mine.isEmpty ? null : await findServerOnLan(mine);
     if (!mounted) return;
-    setState(() { scanning = false; if (f != null) { server.text = f; serverMsg = 'لقيت السيرفر: $f. اضغط «حفظ العنوان».'; } else { serverMsg = mine.isEmpty ? 'الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش السيرفر. اتأكد إن جهاز السيرفر شغال ومتوصل بنفس الشبكة، أو اكتب عنوانه بإيدك.'; } });
+    setState(() { scanning = false; if (f != null) { server.text = f; serverMsg = 'لقيت السيرفر: $f. اضغط «حفظ العنوان».'; } else { serverMsg = mine.isEmpty ? 'الجهاز مش متصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش السيرفر. اتأكد إن جهاز السيرفر شغال ومتصل بنفس الشبكة، أو اكتب عنوانه بإيدك.'; } });
   }
 
   @override
@@ -213,7 +213,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final r = await guard(context, () => widget.api.put('/settings', {'backupExternalDir': dir}));
     if (r == null || !mounted) return;
     if (dir.isEmpty) { toast(context, 'اتشال الفولدر الخارجي. النسخ هتتحفظ على الجهاز بس.'); _load(); return; }
-    // بنجرّب الكتابة فيه على طول: الفلاشة المقفولة أو المش متوصلة تبان من أول مرة
+    // بنجرّب الكتابة فيه على طول: الفلاشة المقفولة أو المش متصلة تبان من أول مرة
     final ok = await guard(context, () => widget.api.post('/backup/external-check', {'dir': dir}));
     if (ok != null && mounted) toast(context, 'تمام: النسخة اليومية هتتنسخ على $dir كمان.');
     _load();
@@ -269,7 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ])),
       const SizedBox(height: 8),
       row('العنوان على الجهاز ده', 'http://localhost:$_port'),
-      if (l != null && l.isEmpty) const Padding(padding: EdgeInsets.only(top: 6), child: Text('الجهاز مش متوصل بشبكة. وصّل الكابل أو الواي فاي وبعدين اضغط «حدّث».', key: Key('lanNone'))),
+      if (l != null && l.isEmpty) const Padding(padding: EdgeInsets.only(top: 6), child: Text('الجهاز مش متصل بشبكة. وصّل الكابل أو الواي فاي وبعدين اضغط «حدّث».', key: Key('lanNone'))),
       if (l != null) for (var i = 0; i < l.length; i++) row('عنوان الشبكة (${l[i].name})', 'http://${l[i].ip}:$_port', key: i == 0 ? const Key('lanAddress') : null),
       if (l != null && l.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('لو دا جهاز السيرفر: اكتب عنوان الشبكة على باقي الأجهزة في خانة «عنوان السيرفر». لو جهاز تاني مش قادر يتصل، اسمح للبرنامج في جدار الحماية (Firewall).', style: th.textTheme.bodySmall)),
     ];

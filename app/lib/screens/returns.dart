@@ -133,7 +133,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       if (auto && !pp.autoPrint) return;
       await printReceipt(data, prefs: pp, silent: auto);
     } catch (_) {
-      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب «طباعة إيصال المرتجع».', error: true);
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة وجرّب «طباعة إيصال المرتجع».', error: true);
     }
   }
 
@@ -143,7 +143,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       if (widget.print != null) { await widget.print!(data); return; }
       await printReceipt(data, silent: false);
     } catch (_) {
-      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة وجرّب تاني.', error: true);
     }
   }
 

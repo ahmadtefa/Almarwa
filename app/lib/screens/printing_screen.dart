@@ -57,12 +57,12 @@ class _PrintingScreenState extends State<PrintingScreen> {
     final r = ReceiptData(shopName: shopName, footer: '', address: address, phone: phone, logo: decodeLogo(logo), cashier: widget.api.name, paperMm: pp.paperMm, paperKind: pp.paperKind,
       number: 0, at: now, lines: [ReceiptLine('صنف تجريبي', '2', 1000, 2000)], subtotal: 2000, discount: 0, total: 2000, cash: 2000, card: 0, change: 0);
     try { await printReceipt(r, prefs: pp, silent: true); }
-    catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وإنها الطابعة المختارة.', error: true); }
+    catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة ومتعرفة على الجهاز وإنها الطابعة المختارة.', error: true); }
   }
 
   Future<void> _testLabel() async {
     try { await printLabels([LabelItem('صنف تجريبي', '1234567890', 1000, 1)], prefs: pp); }
-    catch (_) { if (mounted) toast(context, 'تعذرت طباعة الملصق. تأكد إن طابعة الملصقات متوصلة ومختارة صح.', error: true); }
+    catch (_) { if (mounted) toast(context, 'تعذرت طباعة الملصق. تأكد إن طابعة الملصقات متصلة ومختارة صح.', error: true); }
   }
 
   Future<void> _previewReceipt() async {
@@ -75,7 +75,7 @@ class _PrintingScreenState extends State<PrintingScreen> {
     await showPdfPreview(context, 'label-preview', () => buildLabelsPdf([LabelItem('صنف تجريبي', '1234567890', 1000, 1)], wmm: pp.labelWmm.toDouble(), hmm: pp.labelHmm.toDouble()));
   }
 
-  /// طابعة واحدة مختارة، أو «اسأل كل مرة». الطابعة المحفوظة من قبل بتفضل ظاهرة حتى لو مش متوصلة دلوقتي.
+  /// طابعة واحدة مختارة، أو «اسأل كل مرة». الطابعة المحفوظة من قبل بتفضل ظاهرة حتى لو مش متصلة دلوقتي.
   Widget _picker({required Key key, required String? url, required String? name, required ValueChanged<String?> onPick}) =>
       DropdownButtonFormField<String?>(
         key: key,

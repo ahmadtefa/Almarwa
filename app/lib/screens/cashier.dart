@@ -400,7 +400,7 @@ class _CashierScreenState extends State<CashierScreen> {
         vatPct: sale['vatPct'] as int? ?? 0, vatPiasters: sale['vatPiasters'] as int? ?? 0);
       await printReceipt(data, prefs: pp, silent: silent);
     } catch (_) {
-      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة ومتعرفة على الجهاز وجرّب «طباعة الإيصال» تاني.', error: true);
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة ومتعرفة على الجهاز وجرّب «طباعة الإيصال» تاني.', error: true);
     }
   }
 
@@ -409,7 +409,7 @@ class _CashierScreenState extends State<CashierScreen> {
     final d = await guard(context, () => widget.api.get('/sales/mine/last'));
     if (d == null) { if (mounted) toast(context, 'مفيش فاتورة سابقة ليك.', error: true); return; }
     try { await printReceipt(receiptFromSale(d as Map<String, dynamic>, shopInfo, reprint: true), prefs: pp, silent: false); }
-    catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true); }
+    catch (_) { if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة وجرّب تاني.', error: true); }
   }
 
   Future<void> _refreshPrices() async {

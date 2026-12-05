@@ -52,16 +52,16 @@ void main() {
     expect(find.byKey(const Key('extDirError')), findsNothing);
   });
 
-  testWidgets('فلاشة مش متوصلة: التنبيه بالعربي ظاهر في الإعدادات', (t) async {
+  testWidgets('فلاشة مش متصلة: التنبيه بالعربي ظاهر في الإعدادات', (t) async {
     SharedPreferences.setMockInitialValues({'menuPos': 'top'});
     final api = Api('http://x', client: MockClient((r) async => _handle(r, status: {
       'folder': 'C:/AlmarwaLite/backups', 'keep': 7, 'daily': true, 'externalDir': 'E:/نسخ',
-      'lastExternalError': 'الفولدر «E:/نسخ» مش موجود (الفلاشة مش متوصلة؟). وصّلها أو اختار فولدر تاني من الإعدادات.',
+      'lastExternalError': 'الفولدر «E:/نسخ» مش موجود (الفلاشة مش متصلة؟). وصّلها أو اختار فولدر تاني من الإعدادات.',
     })))..token = 't'..role = 'OWNER';
     await _pump(t, api);
     expect(find.textContaining('الفولدر الخارجي: E:/نسخ'), findsOneWidget);
     expect(find.byKey(const Key('extDirError')), findsOneWidget);
-    expect(find.textContaining('الفلاشة مش متوصلة'), findsOneWidget);
+    expect(find.textContaining('الفلاشة مش متصلة'), findsOneWidget);
     expect(find.byKey(const Key('clearExtDir')), findsOneWidget);
   });
 }

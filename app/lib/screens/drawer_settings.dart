@@ -30,9 +30,9 @@ class _DrawerSettingsState extends State<DrawerSettings> {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('لو الدرج متوصل بطابعة الإيصال بكابل، البرنامج يقدر يفتحه. سيبه مقفول لو درايفر الطابعة بيفتحه لوحده (عشان ما يتفتحش مرتين).', style: TextStyle(fontSize: 13)),
+        const Text('لو الدرج متصل بطابعة الإيصال بكابل، البرنامج يقدر يفتحه. سيبه مقفول لو درايفر الطابعة بيفتحه لوحده (عشان ما يتفتحش مرتين).', style: TextStyle(fontSize: 13)),
         SwitchListTile(key: const Key('drawerAutoOpen'), contentPadding: EdgeInsets.zero, title: const Text('افتح الدرج بعد البيع النقدي'), value: auto, onChanged: (v) => setState(() => auto = v)),
-        TextField(key: const Key('drawerPrinter'), controller: printer, decoration: const InputDecoration(labelText: 'اسم الطابعة اللي الدرج متوصل بيها (زي ما هو في ويندوز)', helperText: 'بيشتغل على جهاز المحل بس.')),
+        TextField(key: const Key('drawerPrinter'), controller: printer, decoration: const InputDecoration(labelText: 'اسم الطابعة اللي الدرج متصل بيها (زي ما هو في ويندوز)', helperText: 'بيشتغل على جهاز المحل بس.')),
         Align(alignment: AlignmentDirectional.centerEnd, child: Padding(padding: const EdgeInsets.only(top: 8), child: OutlinedButton(key: const Key('saveDrawer'), onPressed: _save, child: const Text('حفظ')))),
       ]);
 }

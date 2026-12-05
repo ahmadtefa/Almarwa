@@ -305,7 +305,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     try {
       await printLabels([LabelItem(it['name'], code, it['pricePiasters'], copies)], prefs: pp);
     } catch (_) {
-      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة وجرّب تاني.', error: true);
     }
   }
 

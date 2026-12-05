@@ -77,7 +77,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     try {
       await printLabels(out);
     } catch (_) {
-      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متوصلة وجرّب تاني.', error: true);
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد إن الطابعة متصلة وجرّب تاني.', error: true);
       return;
     }
     if (skipped.isNotEmpty && mounted) toast(context, 'اتخطّى ${skipped.length} صنف من غير باركود: ${skipped.join('، ')}. اطبع ملصقاتهم من شاشة الأصناف.');
