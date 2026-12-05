@@ -53,7 +53,7 @@ describe('ALM1 licence', () => {
   it('refuses: KAYAN keys, malformed, forged, other machine', async () => {
     const mk = (extra: any) => ({ ...base('ACTIVATION', 'lic_refuse01'), machineId, term: { kind: 'MONTHS', months: 12 }, seats: { mode: 'CAP', value: 2 }, ...extra });
     const kayan = await activate(issue(kp.privateKey, mk({}), 'KYN1'));
-    expect(kayan.status).toBe(400); expect(kayan.body.what).toContain('كيان');
+    expect(kayan.status).toBe(400); expect(kayan.body.what).toContain('المروه');
     expect((await activate('garbage')).body.fix).toContain('ALM1');
     const forged = await activate(issue(wrong.privateKey, mk({})));
     expect(forged.body.what).toContain('غير صحيح');
