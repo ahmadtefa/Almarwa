@@ -63,7 +63,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     this.timer = setInterval(() => { void this.refresh().catch(() => undefined); }, REFRESH_MS);
     this.timer.unref?.();
     // Send on the queue's own backoff, checked every 5 seconds.
-    this.pushTimer = setInterval(() => { void this.pushIfDue().catch(() => undefined); }, PUSH_TICK_MS);
+    this.pushTimer = setInterval(() => { void this.pushIfDue().catch((e: any) => this.trace(`tick failed: ${e?.message ?? e}`)); }, PUSH_TICK_MS);
     this.pushTimer.unref?.();
   }
   onModuleDestroy() {
@@ -280,6 +280,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /// Sends only when the queue's own clock says it is due: 5s, 15s, 45s,
   /// 2 minutes, then every 30 minutes, eight tries in all (710 row 38).
   private async pushIfDue(): Promise<void> {
+    this.trace('tick');
     if (this.busy) { this.trace('busy'); return; }
     if (!(await this.configured())) { this.trace('not configured'); return; }
     const problem = await this.versionProblem();

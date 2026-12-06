@@ -607,9 +607,11 @@ async function ensureCashAccount(token) {
 
     // The till's own log: what its five-second send loop decided while the sale sat there.
     try {
-      const lines = fs.readFileSync('/tmp/lite.log', 'utf8').split('\n').filter((l) => /kayan/i.test(l));
+      const all = fs.readFileSync('/tmp/lite.log', 'utf8').split('\n');
+      const lines = all.filter((l) => /kayan/i.test(l));
       log(`the till's log mentions kayan ${lines.length} time(s); last lines:`);
-      for (const line of lines.slice(-25)) log(`till log: ${line.slice(0, 300)}`);
+      for (const line of lines.slice(-120)) log(`till log: ${line.slice(0, 300)}`);
+      log(`the till's log ends with: ${all.slice(-6).join(' | ').slice(0, 800)}`);
     } catch (e) { log(`till log: ${e.message}`); }
 
     // ---------- 5d) the roles check dialog, with a real accountant role that holds extra permissions ----------
