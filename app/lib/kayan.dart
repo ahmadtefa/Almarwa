@@ -1,19 +1,54 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'api.dart';
+import 'version.dart';
 
 /// The optional link to KAYAN. Nothing here runs until the manager pairs the till: with no connection the till is
 /// exactly the Lite it always was, and every screen that shows the connection stays quiet.
 
 /// What every signed-in user may see: is it connected, and how many invoices wait.
+/// Compares two dotted versions. Negative when `a` is older, zero when they
+/// agree, positive when `a` is newer. A part that is not a number counts as
+/// zero, so «1.2» and «1.2.0» are the same version.
+int compareVersions(String a, String b) {
+  final left = a.split('.'), right = b.split('.');
+  final len = left.length > right.length ? left.length : right.length;
+  for (var i = 0; i < len; i++) {
+    final one = int.tryParse(i < left.length ? left[i] : '0') ?? 0;
+    final two = int.tryParse(i < right.length ? right[i] : '0') ?? 0;
+    if (one != two) return one - two;
+  }
+  return 0;
+}
+
 class KayanState {
-  const KayanState({required this.configured, required this.connected, required this.pending, required this.failed, required this.decisions, this.lastSync});
+  const KayanState({required this.configured, required this.connected, required this.pending, required this.failed, required this.decisions, this.lastSync, this.serverVersion, this.minClientVersion});
   final bool configured;
   final bool connected;
   final int pending; // waiting to be sent
   final int failed; // KAYAN answered and did not take it
   final int decisions; // needs a person at the office
   final DateTime? lastSync;
+  /// The office's own version and the oldest till it accepts.
+  final String? serverVersion, minClientVersion;
+
+  /// The sentence the till shows, and stops on, when the two programs do not
+  /// match: 409 v5.21 row 77 when this till is older than the office accepts,
+  /// row 78 when the office itself is older. Null when they agree.
+  String? get versionProblem {
+    final server = (serverVersion ?? '').trim();
+    final minimum = ((minClientVersion ?? '') .trim().isEmpty ? server : (minClientVersion ?? '').trim());
+    if (minimum.isNotEmpty && compareVersions(kAppVersion, minimum) < 0) {
+      return 'عدم توافق الإصدار: إصدار البرنامج على الجهاز ($kAppVersion) مش متوافق مع إصدار السيرفر (${server.isEmpty ? minimum : server}). الترحيل متوقف لحد تحديث البرنامج.';
+    }
+    if (server.isNotEmpty && compareVersions(server, kAppVersion) < 0) {
+      return 'إصدار السيرفر أقدم من إصدار الجهاز. التحديث على السيرفر، وده شغل المسؤول.';
+    }
+    return null;
+  }
+
+  /// Selling and syncing both stop while the versions disagree.
+  bool get canWork => versionProblem == null;
 
   static const off = KayanState(configured: false, connected: false, pending: 0, failed: 0, decisions: 0);
 
@@ -28,6 +63,8 @@ class KayanState {
       failed: (j['failed'] as num?)?.toInt() ?? 0,
       decisions: (j['decisions'] as num?)?.toInt() ?? 0,
       lastSync: DateTime.tryParse('${j['lastSync']}')?.toLocal(),
+      serverVersion: j['serverVersion'] as String?,
+      minClientVersion: j['minClientVersion'] as String?,
     );
   }
 
@@ -37,6 +74,7 @@ class KayanState {
   /// The one line under the till's header. Empty when the till was never paired: nothing nags.
   String get shortLine {
     if (!configured) return '';
+    if (versionProblem != null) return versionProblem!;
     if (!connected) return 'مفيش اتصال بالمروه. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.';
     if (waiting > 0) return queuePhrase(waiting);
     return 'متصل بالمروه. الفواتير بتترحّل أول بأول.';

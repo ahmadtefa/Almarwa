@@ -54,6 +54,39 @@ void main() {
     }
   });
 
+  test('a version mismatch stops the till and says it in the approved words', () {
+    // Older than the office accepts: 409 v5.21 row 77.
+    final old = KayanState.fromJson({
+      'configured': true,
+      'connected': true,
+      'serverVersion': '0.2.0',
+      'minClientVersion': '0.2.0',
+    });
+    expect(old.versionProblem, isNotNull);
+    expect(old.versionProblem, contains('عدم توافق الإصدار'));
+    expect(old.versionProblem, contains('(0.1.0)'));
+    expect(old.versionProblem, contains('(0.2.0)'));
+    expect(old.versionProblem, endsWith('الترحيل متوقف لحد تحديث البرنامج.'));
+    expect(old.canWork, isFalse);
+    expect(old.shortLine, old.versionProblem);
+
+    // The office is older than this till: row 78, different sentence.
+    final server = KayanState.fromJson({'configured': true, 'connected': true, 'serverVersion': '0.0.9'});
+    expect(server.versionProblem, 'إصدار السيرفر أقدم من إصدار الجهاز. التحديث على السيرفر، وده شغل المسؤول.');
+
+    // The same version on both sides: nothing is said and nothing stops.
+    final same = KayanState.fromJson({'configured': true, 'connected': true, 'serverVersion': '0.1.0', 'minClientVersion': '0.1.0'});
+    expect(same.versionProblem, isNull);
+    expect(same.canWork, isTrue);
+  });
+
+  test('versions are compared by number, not by text', () {
+    expect(compareVersions('0.1.0', '0.1.0'), 0);
+    expect(compareVersions('0.1.0', '0.10.0'), lessThan(0));
+    expect(compareVersions('0.10.0', '0.9.9'), greaterThan(0));
+    expect(compareVersions('1.2', '1.2.0'), 0);
+  });
+
   test('the clock on the connection card is the shop clock', () {
     expect(clockText(null), 'لسه ماحصلش');
     expect(clockText(DateTime(2026, 12, 5, 9, 4)), '09:04');

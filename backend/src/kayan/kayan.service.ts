@@ -12,6 +12,7 @@ const K = {
   server: 'kayanServer', device: 'kayanDevice', user: 'kayanUser', pass: 'kayanPass', activity: 'kayanActivity',
   company: 'kayanCompanyId', lastSync: 'kayanLastSync', lastError: 'kayanLastError', lastSaleId: 'kayanLastSaleId',
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
+  serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion',
 } as const;
 
 const BATCH = 50;
@@ -131,7 +132,16 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       this.db.kayanSale.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
       this.db.kayanSale.count({ where: { activityId: act, status: 'DECISION' } }),
     ]);
-    return { configured: true, connected: (await this.get(K.connected)) === '1', pending, failed, decisions, lastSync: (await this.get(K.lastSync)) || null };
+    return {
+      configured: true,
+      connected: (await this.get(K.connected)) === '1',
+      pending,
+      failed,
+      decisions,
+      lastSync: (await this.get(K.lastSync)) || null,
+      serverVersion: (await this.get(K.serverVersion)) || null,
+      minClientVersion: (await this.get(K.minClientVersion)) || null,
+    };
   }
 
   /** The settings screen (manager only). */
@@ -152,6 +162,10 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /** Pull the catalogue and cashiers, then push the sales. Safe to call at any time: one run at a time, never throws. */
   async sync() {
     if (this.busy || !(await this.configured())) return this.state();
+    // The machine's own version decides before anything is sent: an old till
+    // records data in an old shape, and a queue full of refusals is worse than
+    // a till that waits for its update.
+    if (await this.versionProblem()) return this.state();
     this.busy = true;
     const act = Number(await this.get(K.activity)) || 0;
     try {
@@ -181,8 +195,39 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     return this.state();
   }
 
+  /// The approved sentence when this till and the office disagree about the
+  /// program version, or null when they agree. The till stops on it.
+  async versionProblem(): Promise<string | null> {
+    const server = (await this.get(K.serverVersion)).trim();
+    const stated = (await this.get(K.minClientVersion)).trim();
+    const minimum = stated || server;
+    const mine = '0.1.0'; // kept in step with app/lib/version.dart
+    const older = (a: string, b: string): number => {
+      const left = a.split('.');
+      const right = b.split('.');
+      for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+        const one = Number.parseInt(left[i] ?? '0', 10) || 0;
+        const two = Number.parseInt(right[i] ?? '0', 10) || 0;
+        if (one !== two) return one - two;
+      }
+      return 0;
+    };
+    if (minimum && older(mine, minimum) < 0) {
+      return `عدم توافق الإصدار: إصدار البرنامج على الجهاز (${mine}) مش متوافق مع إصدار السيرفر (${server || minimum}). الترحيل متوقف لحد تحديث البرنامج.`;
+    }
+    if (server && older(server, mine) < 0) {
+      return 'إصدار السيرفر أقدم من إصدار الجهاز. التحديث على السيرفر، وده شغل المسؤول.';
+    }
+    return null;
+  }
+
   private async pull(act: number) {
     const boot = await this.call('GET', '/pos/bootstrap');
+    // The office says which program it is and the oldest till it accepts: a
+    // till that is older stops selling and syncing instead of sending data the
+    // office would record in an old shape.
+    if (boot?.serverVersion) await this.put(K.serverVersion, String(boot.serverVersion));
+    if (boot?.minClientVersion) await this.put(K.minClientVersion, String(boot.minClientVersion));
     if (boot?.company?.id) await this.put(K.company, String(boot.company.id));
     const notes: string[] = [];
     // The company's catalogue is copied, never merged: the till's own items,

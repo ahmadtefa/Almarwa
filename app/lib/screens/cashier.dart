@@ -537,6 +537,27 @@ class _CashierScreenState extends State<CashierScreen> {
 
   Future<void> _pay() async {
     if (cart.isEmpty) return;
+    // The two programs disagree about the version: the till stops selling and
+    // says why in the approved words, instead of recording a sale the office
+    // would read in an old shape.
+    final versionProblem = widget.kayan?.state.versionProblem;
+    if (versionProblem != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(versionProblem, key: const Key('kayanVersionProblem')),
+          actions: [
+            TextButton(
+              key: const Key('kayanVersionOk'),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      );
+      _refocus();
+      return;
+    }
     final pay = await showDialog<Map<String, dynamic>>(context: context, builder: (_) => PayDialog(api: widget.api, subtotal: cart.subtotal, discount: cart.discountPiasters));
     if (pay == null) { _refocus(); return; }
     // a customer card discount was picked in the dialog: it replaces any manual invoice discount
