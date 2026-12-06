@@ -4,7 +4,18 @@ import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
 import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
 
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountPct: '10', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatPct: '0', backupExternalDir: '', ...SCALE_DEFAULTS };
+// «مسجل في القيمة المضافة» (vatRegistered) decides whether tax is computed at all; the rate lives
+// in vatPct so turning registration off and on again does not lose it. The cashier's discount
+// ceiling is a mode plus one number: no limit (the default), a percentage, or a money amount.
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', ...SCALE_DEFAULTS };
+
+/** The discount ceiling every caller reads the same way: an explicit mode wins; a shop that saved a
+ *  percentage before the mode existed keeps its percentage; a shop that never set anything has no limit. */
+export function discountModeOf(stored: Map<string, string>): string {
+  const mode = stored.get('maxDiscountMode');
+  if (mode === 'PCT' || mode === 'AMOUNT' || mode === 'NONE') return mode;
+  return stored.has('maxDiscountPct') ? 'PCT' : 'NONE';
+}
 
 @Controller('settings')
 export class SettingsController {
@@ -13,6 +24,7 @@ export class SettingsController {
     const rows = await this.db.setting.findMany({ where: { key: { in: Object.keys(DEFAULTS) } } });
     const out = { ...DEFAULTS };
     for (const r of rows) out[r.key] = r.value;
+    out.maxDiscountMode = discountModeOf(new Map(rows.map((r) => [r.key, r.value])));
     return out;
   }
   @OwnerOnly() @Put() async put(@Body() b: Record<string, string>) {
@@ -28,6 +40,9 @@ export class SettingsController {
     if (b.minMarginPct !== undefined && !(Number.isInteger(Number(b.minMarginPct)) && Number(b.minMarginPct) >= 0 && Number(b.minMarginPct) <= 90)) fail('أقل هامش ربح غير صحيح.', 'اكتب رقم صحيح من 0 إلى 90 (0 = من غير تنبيه).');
     if (b.backupExternalDir !== undefined && String(b.backupExternalDir).length > 400) fail('مسار الفولدر الخارجي طويل.', 'اختار الفولدر من زر «اختار الفولدر» بدل ما تكتب المسار بإيدك.');
     if (b.vatPct !== undefined && !(Number.isInteger(Number(b.vatPct)) && Number(b.vatPct) >= 0 && Number(b.vatPct) <= 99)) fail('نسبة الضريبة غير صحيحة.', 'اكتب رقم صحيح من 0 إلى 99 (0 = مش مسجّل في الضريبة).');
+    if (b.vatRegistered !== undefined && !['0', '1'].includes(String(b.vatRegistered))) fail('اختيار «مسجل في القيمة المضافة» غير صحيح.', 'اختار «مسجل» أو «مش مسجل» من شاشة الإعدادات.');
+    if (b.maxDiscountMode !== undefined && !['NONE', 'PCT', 'AMOUNT'].includes(String(b.maxDiscountMode))) fail('اختيار «أقصى خصم للكاشير» غير صحيح.', 'اختار «بدون حد» أو «نسبة» أو «مبلغ» من شاشة الإعدادات.');
+    if (b.maxDiscountAmountPiasters !== undefined && !(Number.isInteger(Number(b.maxDiscountAmountPiasters)) && Number(b.maxDiscountAmountPiasters) >= 0 && Number(b.maxDiscountAmountPiasters) <= 100_000_000)) fail('أقصى خصم بالمبلغ غير صحيح.', 'اكتب رقم صحيح من 0 إلى 1,000,000 جنيه.');
     checkScaleSettings(b, await this.get());
     for (const k of Object.keys(DEFAULTS))
       if (b[k] !== undefined) await this.db.setting.upsert({ where: { key: k }, create: { key: k, value: String(b[k]) }, update: { value: String(b[k]) } });

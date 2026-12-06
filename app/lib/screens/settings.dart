@@ -113,6 +113,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool seesDrawer = true;
+  // «مسجل في القيمة المضافة» decides whether tax is computed at all; the rate is kept while it is off.
+  bool vatRegistered = false;
+  // The cashier's discount ceiling: no limit, a percentage, or a money amount.
+  String discMode = 'NONE';
+  final discAmount = TextEditingController();
   final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController(), vat = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
@@ -145,7 +150,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; logoBytes = decodeLogo(logo);
     setState(() {
-      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}'; }
+      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
+        vatRegistered = s['vatRegistered'] == '1';
+        discMode = '${s['maxDiscountMode'] ?? 'NONE'}';
+        discAmount.text = fmtMoney(int.tryParse('${s['maxDiscountAmountPiasters']}') ?? 0).replaceAll(',', ''); }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
@@ -283,11 +291,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       LabeledField('العنوان (يظهر على الإيصال)', TextField(controller: addr, decoration: const InputDecoration())),
       LabeledField('التليفون (يظهر على الإيصال)', TextField(controller: phone, decoration: const InputDecoration())),
       LabeledField('سطر آخر الإيصال', TextField(controller: footer, decoration: const InputDecoration())),
-      LabeledField('أقصى خصم للكاشير %', TextField(controller: disc, decoration: const InputDecoration())),
-      LabeledField('ضريبة القيمة المضافة % (الأسعار شاملة الضريبة، 0 = مش مسجّل)', TextField(key: const Key('vatPct'), controller: vat, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      const SizedBox(height: 8),
+      Text('الضريبة', style: Theme.of(context).textTheme.titleMedium),
+      SwitchListTile(key: const Key('vatRegistered'), contentPadding: EdgeInsets.zero, value: vatRegistered, onChanged: (v) => setState(() => vatRegistered = v),
+        title: const Text('مسجل في القيمة المضافة'),
+        subtitle: const Text('لو مقفول: مفيش ضريبة بتتحسب ولا بتظهر على الإيصال. لو مفتوح: بتتحسب بالنسبة اللي تحت على الفواتير وبتظهر في تقرير المبيعات.')),
+      LabeledField('نسبة الضريبة % (الأسعار شاملة الضريبة)', TextField(key: const Key('vatPct'), controller: vat, enabled: vatRegistered, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      const SizedBox(height: 8),
+      Text('أقصى خصم للكاشير', style: Theme.of(context).textTheme.titleMedium),
+      SegmentedButton<String>(key: const Key('maxDiscountMode'), segments: const [
+        ButtonSegment(value: 'NONE', label: Text('بدون حد')),
+        ButtonSegment(value: 'PCT', label: Text('نسبة')),
+        ButtonSegment(value: 'AMOUNT', label: Text('مبلغ')),
+      ], selected: {discMode}, onSelectionChanged: (v) => setState(() => discMode = v.first)),
+      Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: Text('«بدون حد»: الكاشير يخصم اللي هو عايزه. «نسبة»: سقف بنسبة من إجمالي الفاتورة قبل الخصم. «مبلغ»: سقف بمبلغ ثابت على الخصم.', style: Theme.of(context).textTheme.bodySmall)),
+      if (discMode == 'PCT') LabeledField('نسبة أقصى خصم %', TextField(key: const Key('maxDiscountPct'), controller: disc, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      if (discMode == 'AMOUNT') LabeledField('أقصى خصم بالمبلغ', TextField(key: const Key('maxDiscountAmount'), controller: discAmount, keyboardType: TextInputType.number, decoration: const InputDecoration())),
       const SizedBox(height: 8),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton(key: const Key('saveSettings'), onPressed: () async {
-        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'shopAddress': addr.text, 'shopPhone': phone.text, 'vatPct': vat.text}));
+        final amount = parseMoney(discAmount.text);
+        if (discMode == 'AMOUNT' && (amount == null || amount < 0)) { toast(context, 'أقصى خصم بالمبلغ غير صحيح. اكتب مبلغ بالأرقام.', error: true); return; }
+        final r = await guard(context, () => widget.api.put('/settings', {'shopName': shop.text, 'receiptFooter': footer.text, 'maxDiscountPct': disc.text, 'maxDiscountMode': discMode,
+          'maxDiscountAmountPiasters': '${amount ?? 0}', 'shopAddress': addr.text, 'shopPhone': phone.text, 'vatRegistered': vatRegistered ? '1' : '0', 'vatPct': vat.text}));
         if (r != null && mounted) toast(context, 'اتحفظت الإعدادات.');
       }, child: const Text('حفظ'))),
       const Divider(height: 32),

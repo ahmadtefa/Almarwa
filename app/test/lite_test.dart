@@ -77,8 +77,9 @@ void main() {
       'totals': {'count': 2, 'grossPiasters': 15000, 'cashPiasters': 10000, 'cardPiasters': 5000, 'discountPiasters': 0, 'returnsPiasters': 1000, 'netPiasters': 14000, 'profitPiasters': 4000}};
     final t = tableFor('day', d);
     expect(t.rows.single[2], '150.00');
-    expect(t.totals![3], '0.00'); // منها جملة
-    expect(t.totals![8], '140.00');
+    expect(t.totals![3], '0.00'); // منها ض.ق.م — the mock sale carries no tax
+    expect(t.totals![4], '0.00'); // منها جملة
+    expect(t.totals![9], '140.00'); // الصافي
     final csv = csvOf(t);
     expect(csv.startsWith('\uFEFF'), isTrue);
     expect(csv, contains('"150.00"'));

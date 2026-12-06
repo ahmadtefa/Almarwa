@@ -46,10 +46,12 @@ export class ReportsController {
   private async dayRows(q: { from: string; to: string; start: Date; end: Date }) {
     const { sales, returns } = await this.load(q);
     const days = new Map<string, any>();
-    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0 }); return days.get(k); };
+    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, vatPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0 }); return days.get(k); };
     for (const s of sales) {
       const r = row(dayKey(s.at));
       r.count++; r.grossPiasters += s.totalPiasters; r.cashPiasters += s.cashPiasters - s.changePiasters; r.cardPiasters += s.cardPiasters;
+      // the tax inside the totals, at the rate each sale stored: zero for a shop that is not registered
+      r.vatPiasters += s.vatPiasters ?? 0;
       r.discountPiasters += s.discountPiasters; r.profitPiasters += s.totalPiasters - this.saleCost(s);
       // retail and wholesale are classified per line, so a mixed invoice lands on both lines of the split
       for (const l of (s.lines ?? [])) {
@@ -63,7 +65,7 @@ export class ReportsController {
     const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters, profitAfterExpensesPiasters: r.profitPiasters - r.expensesPiasters }));
     const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
     return { rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
-      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), retailPiasters: sum('retailPiasters'), wholesalePiasters: sum('wholesalePiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters') } };
+      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), retailPiasters: sum('retailPiasters'), wholesalePiasters: sum('wholesalePiasters'), vatPiasters: sum('vatPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters') } };
   }
 
   /**

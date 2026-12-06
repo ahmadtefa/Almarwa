@@ -777,16 +777,27 @@ class _CashierScreenState extends State<CashierScreen> {
 
   /// The shop's discount ceiling, and whether this user is above it. The server
   /// is still the guard; this only tells him before he presses pay.
-  int get _capPct => int.tryParse('${shop['maxDiscountPct'] ?? ''}') ?? 10;
+  /// The ceiling as the owner set it: no limit, a percentage of the total before
+  /// any discount, or a money amount on the discount itself.
+  String get _capMode => '${shop['maxDiscountMode'] ?? 'NONE'}';
+  int get _capPct => int.tryParse('${shop['maxDiscountPct'] ?? ''}') ?? 0;
+  int get _capAmount => int.tryParse('${shop['maxDiscountAmountPiasters'] ?? ''}') ?? 0;
+  /// How the ceiling reads to the cashier: a percentage or a money amount.
+  String get _capLabel => _capMode == 'AMOUNT' ? fmtMoney(_capAmount) : '$_capPct%';
   bool get _capFree => widget.api.can('discount_unlimited');
   int get _lineDiscounts => cart.lines.fold<int>(0, (a, l) => a + l.lineDiscountPiasters);
   /// The line and the invoice discount share one ceiling, measured on the total before any discount.
+  bool _overCapTotal(int discountTotal, int gross) {
+    if (_capFree || gross <= 0 || discountTotal <= 0) return false;
+    if (_capMode == 'PCT') return discountTotal * 100 > gross * _capPct;
+    if (_capMode == 'AMOUNT') return discountTotal > _capAmount;
+    return false;
+  }
   String? _overCap(int invoiceDiscount) {
     if (_capFree) return null;
     final gross = cart.subtotal + _lineDiscounts;
-    if (gross <= 0) return null;
-    if ((invoiceDiscount + _lineDiscounts) * 100 <= gross * _capPct) return null;
-    return 'الخصم أكبر من المسموح ($_capPct%). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».';
+    if (!_overCapTotal(invoiceDiscount + _lineDiscounts, gross)) return null;
+    return 'الخصم أكبر من المسموح ($_capLabel). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».';
   }
 
   Future<void> _discount() async {
@@ -1287,15 +1298,13 @@ class _CashierScreenState extends State<CashierScreen> {
     final amount = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : fmtMoney(l.lineDiscountPiasters).replaceAll(',', ''));
     final percent = TextEditingController(text: l.lineDiscountPiasters == 0 ? '' : (l.lineDiscountPiasters * 100 / gross).toStringAsFixed(2));
     var current = LineDiscount(piasters: l.lineDiscountPiasters, percent: l.lineDiscountPiasters * 100 / gross);
-    final capPct = _capPct;
     final unlimited = _capFree;
     final ok = await showDialog<bool>(context: context, builder: (ctx) {
       return StatefulBuilder(builder: (ctx, setD) {
         final overCap = !unlimited && (() {
           final gross2 = cart.subtotal + _lineDiscounts;
-          if (gross2 <= 0) return false;
           final withThisLine = cart.discountPiasters + _lineDiscounts - l.lineDiscountPiasters + current.piasters;
-          return withThisLine * 100 > gross2 * capPct;
+          return _overCapTotal(withThisLine, gross2);
         })();
         void recompute({required bool fromPercent}) {
           if (fromPercent) {
@@ -1323,9 +1332,9 @@ class _CashierScreenState extends State<CashierScreen> {
             Text('إجمالي السطر بعد الخصم: ${fmtMoney(gross - current.piasters)}', key: const Key('lineDiscAfter')),
             if (!unlimited) ...[
               const SizedBox(height: 6),
-              Text('أقصى خصم مسموح في المحل: $capPct% — خصم السطر وخصم الفاتورة بيتحسبوا مع بعض.', key: const Key('lineDiscCap'), style: const TextStyle(fontSize: 12)),
+              Text('أقصى خصم مسموح في المحل: $_capLabel — خصم السطر وخصم الفاتورة بيتحسبوا مع بعض.', key: const Key('lineDiscCap'), style: const TextStyle(fontSize: 12)),
               if (overCap)
-                Text('الخصم أكبر من المسموح ($capPct%). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».', key: const Key('lineDiscOverCap'), style: const TextStyle(fontSize: 12, color: Colors.red)),
+                Text('الخصم أكبر من المسموح ($_capLabel). قلّله أو اطلب من صاحب المحل يزوّد الحد أو يفعّل لك «خصم بلا حد».', key: const Key('lineDiscOverCap'), style: const TextStyle(fontSize: 12, color: Colors.red)),
             ],
           ]),
           actions: [

@@ -137,18 +137,33 @@ export class SalesService {
       });
       const discount = input.discountPiasters ?? 0;
       if (discount < 0 || discount > subtotal) fail('خصم الفاتورة غير صحيح.', 'الخصم لازم يكون من صفر لحد إجمالي الفاتورة.');
-      const maxPct = Number((await tx.setting.findUnique({ where: { key: 'maxDiscountPct' } }))?.value ?? 100);
+      // The cashier's ceiling as the owner set it: no limit, a percentage of the total before any
+      // discount, or a money amount on the discount itself. A shop that saved a percentage before
+      // the mode existed keeps it; a shop that never set anything has no limit.
+      const capRows = await tx.setting.findMany({ where: { key: { in: ['maxDiscountMode', 'maxDiscountPct', 'maxDiscountAmountPiasters'] } } });
+      const capMap = new Map(capRows.map((r: any) => [r.key, r.value]));
+      const capMode = capMap.get('maxDiscountMode') === 'PCT' || capMap.get('maxDiscountMode') === 'AMOUNT' || capMap.get('maxDiscountMode') === 'NONE'
+        ? String(capMap.get('maxDiscountMode'))
+        : (capMap.has('maxDiscountPct') ? 'PCT' : 'NONE');
+      const maxPct = Number(capMap.get('maxDiscountPct') ?? 0);
+      const maxAmount = Number(capMap.get('maxDiscountAmountPiasters') ?? 0);
       // the customer's standing discount was set by the owner on his card: it is pre-approved, so it is
       // outside the cashier's cap and outside the «خصم فوق الحد» log. Anything beyond it follows the usual rules.
       const cardDisc = cardPct > 0 ? Math.round((subtotal * cardPct) / 100) : 0;
       const isCardDisc = cardDisc > 0 && discount === cardDisc && lineDiscAll === 0;
       const cappedDisc = isCardDisc ? 0 : discount + lineDiscAll;
-      // cap covers line discounts AND invoice discount together, measured on the undiscounted total
-      if (!can(user!, 'discount_unlimited') && cappedDisc * 100 > grossAll * maxPct)
-        fail(`الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
+      // the cap covers line discounts AND the invoice discount together
+      const overPctCap = capMode === 'PCT' && cappedDisc * 100 > grossAll * maxPct;
+      const overAmountCap = capMode === 'AMOUNT' && cappedDisc > maxAmount;
+      if (!can(user!, 'discount_unlimited') && (overPctCap || overAmountCap))
+        fail(capMode === 'AMOUNT' ? `الخصم أكبر من المسموح (${(maxAmount / 100).toFixed(2)}).` : `الخصم أكبر من المسموح (${maxPct}%).`, 'قلّل الخصم أو اطلب صاحب المحل.', 403);
       const total = subtotal - discount;
       // VAT snapshot at sale time: prices are tax-inclusive, so the receipt shows the split from the stored rate
-      const vatPct = Number((await tx.setting.findUnique({ where: { key: 'vatPct' } }))?.value ?? 0);
+      // Tax is computed only when the shop says it is registered: the rate is kept while it is off,
+      // so turning registration back on restores the same percentage without retyping it.
+      const taxRows = await tx.setting.findMany({ where: { key: { in: ['vatRegistered', 'vatPct'] } } });
+      const taxMap = new Map(taxRows.map((r: any) => [r.key, r.value]));
+      const vatPct = taxMap.get('vatRegistered') === '1' ? Number(taxMap.get('vatPct') ?? 0) : 0;
       const vatPiasters = vatPct > 0 ? Math.round((total * vatPct) / (100 + vatPct)) : 0;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
       if (cash < 0 || card < 0 || card > total) fail('مبلغ الدفع غير صحيح.', 'مبلغ الكارت لا يزيد عن الإجمالي والنقدي صفر أو أكبر.');
@@ -177,8 +192,8 @@ export class SalesService {
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);
       if (overriddenLines.length) await audit(tx, { userId, action: 'price_override', ref: String(sale.number), detail: overriddenLines.join('، ') });
-      if (cappedDisc > 0 && cappedDisc * 100 > grossAll * maxPct)
-        await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${cappedDisc / 100} على إجمالي ${grossAll / 100} (أكبر من ${maxPct}%)`, amountPiasters: cappedDisc });
+      if (cappedDisc > 0 && (overPctCap || overAmountCap))
+        await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${cappedDisc / 100} على إجمالي ${grossAll / 100} (أكبر من ${capMode === 'AMOUNT' ? `${maxAmount / 100} جنيه` : `${maxPct}%`})`, amountPiasters: cappedDisc });
       return sale;
     });
   }

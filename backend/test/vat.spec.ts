@@ -5,10 +5,23 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
 
-describe('VAT (item 12, off by default: vatPct 0 = not registered)', () => {
+/**
+ * Tax is a setting with two halves: «مسجل في القيمة المضافة» decides whether it is
+ * computed at all, and the rate says how much. The rate is kept while registration
+ * is off, so turning it back on restores the same percentage without retyping it.
+ */
+describe('VAT registration (item 12, off by default)', () => {
   let app: INestApplication, db: PrismaService, tok = '', itemId = 0;
   const h = () => app.getHttpServer();
   const A = () => ({ Authorization: `Bearer ${tok}` });
+  const today = () => new Date().toISOString().slice(0, 10);
+  const sale = (piasters = 11400) =>
+    request(h()).post('/sales').set(A()).send({ lines: [{ itemId, qty: 1 }], cashPiasters: piasters }).expect(201);
+  const totals = async () => {
+    const d = today();
+    return (await request(h()).get(`/reports/by-day?from=${d}&to=${d}`).set(A()).expect(200)).body.totals;
+  };
+
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init();
@@ -24,19 +37,31 @@ describe('VAT (item 12, off by default: vatPct 0 = not registered)', () => {
   });
   afterAll(async () => { await app.close(); });
 
-  it('vatPct is validated and defaults to off', async () => {
+  it('the settings are validated, and a new shop is not registered', async () => {
     const st = (await request(h()).get('/settings').set(A()).expect(200)).body;
+    expect(st.vatRegistered).toBe('0');
     expect(st.vatPct).toBe('0');
     for (const bad of [-1, 100, 2.5, 'كتير']) {
       const r = await request(h()).put('/settings').set(A()).send({ vatPct: bad as any });
       expect(r.status).toBe(400); expect(r.body.fix).toContain('0 إلى 99');
     }
+    const wrong = await request(h()).put('/settings').set(A()).send({ vatRegistered: 'نعم' });
+    expect(wrong.status).toBe(400); expect(wrong.body.fix).toContain('مسجل');
     await request(h()).put('/settings').set(A()).send({ vatPct: '14' }).expect(200);
   });
 
-  it('a sale stores the VAT split of its inclusive total; a reprint keeps the rate at sale time', async () => {
+  it('not registered: a sale stores no tax, even with a rate saved', async () => {
+    const s = await sale();
+    expect(s.body.totalPiasters).toBe(11400);
+    expect(s.body.vatPct).toBe(0);
+    expect(s.body.vatPiasters).toBe(0);
+    expect((await totals()).vatPiasters).toBe(0);
+  });
+
+  it('registered: the sale stores the split of its inclusive total, and a reprint keeps the rate at sale time', async () => {
+    await request(h()).put('/settings').set(A()).send({ vatRegistered: '1' }).expect(200);
     // 114.00 inclusive at 14% → VAT is exactly 14.00
-    const s = await request(h()).post('/sales').set(A()).send({ lines: [{ itemId, qty: 1 }], cashPiasters: 11400 }).expect(201);
+    const s = await sale();
     expect(s.body.totalPiasters).toBe(11400);
     expect(s.body.vatPct).toBe(14);
     expect(s.body.vatPiasters).toBe(1400);
@@ -47,15 +72,23 @@ describe('VAT (item 12, off by default: vatPct 0 = not registered)', () => {
     await request(h()).put('/settings').set(A()).send({ vatPct: '5' }).expect(200);
     const again = (await request(h()).get(`/sales/${s.body.number}`).set(A()).expect(200)).body;
     expect(again.vatPct).toBe(14);
-    const s2 = await request(h()).post('/sales').set(A()).send({ lines: [{ itemId, qty: 1 }], cashPiasters: 11400 }).expect(201);
+    const s2 = await sale();
     expect(s2.body.vatPct).toBe(5);
     expect(s2.body.vatPiasters).toBe(Math.round((11400 * 5) / 105));
+    // the report totals carry the tax inside the takings
+    expect((await totals()).vatPiasters).toBe(1400 + Math.round((11400 * 5) / 105));
   });
 
-  it('vatPct 0 stores nothing', async () => {
-    await request(h()).put('/settings').set(A()).send({ vatPct: '0' }).expect(200);
-    const s = await request(h()).post('/sales').set(A()).send({ lines: [{ itemId, qty: 1 }], cashPiasters: 11400 }).expect(201);
+  it('turned off again: no tax is stored, and the saved rate is still there for when it goes back on', async () => {
+    await request(h()).put('/settings').set(A()).send({ vatRegistered: '0' }).expect(200);
+    const s = await sale();
     expect(s.body.vatPct).toBe(0);
     expect(s.body.vatPiasters).toBe(0);
+    // the percentage was not thrown away by turning registration off
+    expect((await request(h()).get('/settings').set(A()).expect(200)).body.vatPct).toBe('5');
+    await request(h()).put('/settings').set(A()).send({ vatRegistered: '1' }).expect(200);
+    const back = await sale();
+    expect(back.body.vatPct).toBe(5);
+    await request(h()).put('/settings').set(A()).send({ vatRegistered: '0' }).expect(200);
   });
 });
