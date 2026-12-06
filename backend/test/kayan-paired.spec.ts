@@ -5,6 +5,7 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
 import { KayanService } from '../src/kayan/kayan.service';
+import { __testOnlySetDefaultActivity } from '../src/common/activity-context';
 
 /**
  * The six connected scenarios of 1068 v3, as far as the till's own code can
@@ -166,6 +167,23 @@ describe('Lite paired with the office (1068 v3)', () => {
     // nothing is queued yet: the queue is filled by the send itself
     expect(await db.kayanSale.count({ where: { saleId: made.body.id } })).toBe(0);
     await (kayan as any).pushIfDue();
+    expect(pushes).toBe(before + 1);
+    expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
+  });
+
+  it('the five-second tick sends a sale with no request in flight (5.2)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const before = pushes;
+    const made = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
+    expect(made.status).toBe(201);
+    // The timer is the one caller with no request behind it: the till's activity has to come from
+    // its own settings. Without that, the queue query is refused and the sale stays on the till.
+    __testOnlySetDefaultActivity(null);
+    try {
+      await (kayan as any).pushIfDue();
+    } finally {
+      __testOnlySetDefaultActivity(1);
+    }
     expect(pushes).toBe(before + 1);
     expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
   });

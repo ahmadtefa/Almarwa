@@ -286,16 +286,23 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const problem = await this.versionProblem();
     if (problem) { this.trace(`stopped: ${problem}`); return; }
     const act = Number(await this.get(K.activity)) || 0;
+    if (!act) { this.trace('no activity'); return; }
     // A sale made since the last send is not in the queue yet: the queue is filled by the send
     // itself, so a new sale with an empty queue has to be able to start one. Without this, the
     // first sale after pairing sat on the till until someone pressed «أرسل» by hand.
-    const unsent = await this.hasUnsentSales(act);
-    const lastSaleId = await this.get(K.lastSaleId);
-    if (!unsent) {
+    // The timer runs outside any request, and a sale belongs to an activity: asked with no activity
+    // in hand, the query below is refused and the sale is never sent. The till's own activity is the
+    // one in its settings, so the whole decision runs as that activity.
+    const decision = await runInActivity(act, async () => {
+      const lastSaleId = await this.get(K.lastSaleId);
+      const unsent = await this.hasUnsentSales(act);
+      if (unsent) return `sending (unsent=true, lastSaleId=${lastSaleId || '0'}, activity=${act})`;
       const due = await this.nextPushDueAt(act);
-      if (!due || due.getTime() > Date.now()) { this.trace(`nothing due (lastSaleId=${lastSaleId || '0'})`); return; }
-    }
-    this.trace(`sending (unsent=${unsent}, lastSaleId=${lastSaleId || '0'}, activity=${act})`);
+      if (!due || due.getTime() > Date.now()) return `nothing due (lastSaleId=${lastSaleId || '0'})`;
+      return `sending (unsent=false, due=${due.toISOString()}, activity=${act})`;
+    });
+    this.trace(decision);
+    if (!decision.startsWith('sending')) return;
     await this.sync();
   }
 
