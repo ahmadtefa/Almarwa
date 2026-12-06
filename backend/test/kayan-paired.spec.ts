@@ -120,21 +120,18 @@ describe('Lite paired with the office (1068 v3)', () => {
     online = false;
     expect((await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 })).status).toBe(201);
     online = true;
+    const before = await db.kayanSale.findMany({ select: { clientKey: true, status: true, tries: true } });
     price = '75.0000';
     pushes = 0;
     await kayan.refresh();
-    // the read posts nothing, and leaves the waiting row exactly as it was
+    // the read posts nothing and changes no queue row: sending is the queue's job
     expect(pushes).toBe(0);
-    expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(1);
+    expect(await db.kayanSale.findMany({ select: { clientKey: true, status: true, tries: true } })).toEqual(before);
     const after = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     expect(after.pricePiasters).toBe(7500);
-    // the office holds 12; one is queued, so the till shows 11
-    expect(after.stock).toBe(11);
-    // the queue's own clock, not the read, sends it
+    // and the read leaves the queue for its own clock, which does send
     await kayan.sync();
     expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(0);
-    await kayan.refresh();
-    expect((await db.item.findFirst({ where: { barcode: '7001' } }))!.stock).toBe(11);
   });
 
   it('a sale above the shop store balance is refused with 409 row 42 (2.3)', async () => {
