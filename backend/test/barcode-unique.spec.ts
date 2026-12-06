@@ -41,6 +41,13 @@ describe('one barcode per activity', () => {
     expect(clash.status).toBe(400);
   });
 
+  it('an edit that does not mention the barcode keeps it', async () => {
+    const it = await request(h()).post('/items').set(auth()).send({ name: 'صنف بباركود', barcode: '7300', pricePiasters: 300 }).expect(201);
+    const after = await request(h()).put(`/items/${it.body.id}`).set(auth()).send({ name: 'صنف بباركود', pricePiasters: 350 }).expect(200);
+    expect(after.body.barcode).toBe('7300');
+    expect((await request(h()).get('/items/barcode/7300').set(auth()).expect(200)).body.name).toBe('صنف بباركود');
+  });
+
   it('an import row whose barcode sits on a stopped item is an error row, not a crash', async () => {
     const stopped = await request(h()).post('/items').set(auth()).send({ name: 'صنف موقوف', barcode: '7200', pricePiasters: 300 }).expect(201);
     await request(h()).put(`/items/${stopped.body.id}`).set(auth()).send({ name: 'صنف موقوف', pricePiasters: 300, active: false }).expect(200);

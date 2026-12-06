@@ -250,7 +250,7 @@ export class ItemsController {
     const priceMoved = before !== null && b.pricePiasters !== undefined && before.pricePiasters !== b.pricePiasters;
     if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
     const costMoved = before !== null && b.costPiasters !== undefined && before.costPiasters !== b.costPiasters;
-    const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, code: b.code === undefined ? undefined : ((b.code ?? '').trim() || null), barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
+    const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, code: b.code === undefined ? undefined : ((b.code ?? '').trim() || null), barcode: b.barcode === undefined ? undefined : ((b.barcode ?? '').trim() || null), unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId } });
     const parts: string[] = [];
