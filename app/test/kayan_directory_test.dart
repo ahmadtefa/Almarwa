@@ -96,6 +96,18 @@ void main() {
     expect(find.text('شاي كيان'), findsNothing);
   });
 
+  testWidgets('«مسح» empties the search and brings the whole list back', (t) async {
+    await openDialog(t);
+    await t.enterText(find.byKey(const Key('kayanDirSearch')), 'سكر');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(find.text('شاي كيان'), findsNothing);
+    await t.tap(find.byKey(const Key('kayanDirClear')));
+    await t.pumpAndSettle();
+    expect(find.text('شاي كيان'), findsOneWidget);
+    expect(find.text('سكر كيان'), findsOneWidget);
+  });
+
   testWidgets('the till shows the directory button only when it is paired', (t) async {
     t.view.physicalSize = const Size(1280, 900);
     t.view.devicePixelRatio = 1;

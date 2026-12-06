@@ -73,7 +73,13 @@ class _KayanDirectoryState extends State<_KayanDirectory> with SingleTickerProvi
             decoration: InputDecoration(
               hintText: 'اكتب اسم أو كود أو باركود أو تليفون',
               prefixIcon: const Icon(Icons.search),
-              suffixIcon: IconButton(key: const Key('kayanDirGo'), onPressed: _load, icon: const Icon(Icons.arrow_forward)),
+              // A search that is cleared, not a second way to run it: Enter
+              // searches, and «مسح» empties the box.
+              suffixIcon: TextButton(
+                key: const Key('kayanDirClear'),
+                onPressed: () { _search.clear(); _load(); },
+                child: const Text('مسح'),
+              ),
             ),
           ),
           const SizedBox(height: 8),
