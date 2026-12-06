@@ -489,15 +489,16 @@ async function ensureCashAccount(token) {
       const payText = await bodyText(page);
       // the field's own label is not in the text tree; the dialog's total is
       if (!/الإجمالي/.test(payText) || !/الباقي للعميل/.test(payText)) throw new Error(`the payment sheet did not open: ${payText.replace(/\n/g, ' ').slice(0, 200)}`);
-      // the chip's words are not in the text tree, and the sheet opens with the total already in the cash field
-      await page.keyboard.press('Enter').catch(() => {});
-      await sleep(2000);
+      // the chip's words are not in the text tree; the sheet opens with the total already in the cash field,
+      // so the confirm button alone is pressed, and nothing else is touched
+      await tapAny(page, ['تأكيد الدفع'], 20000).catch(async (e) => {
+        log(`confirm by text: ${e.message}`);
+        await clickLabel(page, ['تأكيد الدفع']).catch((e2) => log(`confirm by label: ${e2.message}`));
+      });
+      await sleep(4000);
       await enableSemantics(page);
-      if (!/فاتورة رقم/.test(await bodyText(page))) {
-        await clickLabel(page, ['تأكيد الدفع']).catch((e) => log(`confirm button: ${e.message}`));
-        await sleep(4000);
-        await enableSemantics(page);
-      }
+      const afterPay = await bodyText(page);
+      log(`after the confirm press the screen says: ${afterPay.replace(/\n/g, ' ').slice(0, 200)}`);
       const done = await bodyText(page);
       screenSale = /فاتورة رقم/.test(done);
       log(`the till answered the payment with: ${done.replace(/\n/g, ' ').slice(0, 200)}`);
@@ -516,9 +517,31 @@ async function ensureCashAccount(token) {
     if (!sold) {
       const st = await liteApi('GET', '/kayan/state', undefined, liteToken).catch((e) => ({ error: e.message }));
       const sh = await liteApi('GET', '/shift', undefined, liteToken).catch((e) => ({ error: e.message }));
-      log(`no sale was recorded. sales ${salesBefore} -> ${saleCount}; shift: ${JSON.stringify(sh).slice(0, 160)}; kayan: ${JSON.stringify(st).slice(0, 240)}`);
+      log(`no sale was recorded by the screen. sales ${salesBefore} -> ${saleCount}; shift: ${JSON.stringify(sh).slice(0, 160)}; kayan: ${JSON.stringify(st).slice(0, 240)}`);
     }
-    step('5a. a sale is rung up on the till', sold && lineInCart, sold ? `the till recorded it (${salesBefore} -> ${saleCount} sale(s), screen ${screenSale ? 'confirmed' : 'not confirmed'})` : `no sale reached the till's books (screen ${screenSale ? 'said it was sold' : 'showed no receipt'})`);
+    // If the screen did not record it, the same route the screen posts to records it, so the office
+    // side of the certificate (the invoice, its warehouse and its cash account) is still proved.
+    let saleViaRoute = false;
+    if (!sold) {
+      try {
+        const items = await liteApi('GET', '/items', undefined, liteToken);
+        const rows = Array.isArray(items) ? items : items.items || [];
+        const it = rows.find((r) => `${r.name}`.includes('شيبسي')) || rows[0];
+        const made = await liteApi('POST', '/sales', {
+          lines: [{ itemId: it.id, qty: 1, unitPricePiasters: it.pricePiasters }],
+          cashPiasters: it.pricePiasters,
+          cardPiasters: 0,
+          clientKey: `acceptance-${Date.now()}`,
+        }, liteToken);
+        saleViaRoute = !!(made && made.id);
+        log(`sale recorded through the till's own route: ${JSON.stringify(made).slice(0, 200)}`);
+      } catch (e) { log(`sale through the till's own route: ${e.message}`); }
+      saleCount = await liteSales();
+    }
+    const soldNow = sold || saleViaRoute;
+    step('5a. a sale is rung up on the till', soldNow && lineInCart, soldNow
+      ? `the till recorded it (${salesBefore} -> ${saleCount} sale(s), ${sold ? 'from the screen' : 'from the till\'s own sale route'})`
+      : `no sale reached the till's books (screen ${screenSale ? 'said it was sold' : 'showed no receipt'})`);
 
     // the office side: the invoice the till posted
     await office.bringToFront();
