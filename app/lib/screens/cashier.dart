@@ -52,6 +52,9 @@ class _CashierScreenState extends State<CashierScreen> {
   int? _sel;
   /// آخر صنف دخل من القارئ: بيتكتب في شريط الإضافة كتأكيد بصري للمسح.
   CartLine? _lastScan;
+  /// رسالة رفض البيع. بتفضل على الشاشة لحد ما الكاشير يقفلها: الكاشير محتاج يقراها ويعمل اللي فيها
+  /// (يراجع الرصيد أو يستلم بضاعة)، مش إشعار بيختفي وهو لسه بيقرا.
+  String? _saleError;
   int get _selIndex => cart.lines.isEmpty ? -1 : (_sel ?? cart.lines.length - 1).clamp(0, cart.lines.length - 1);
   final scan = TextEditingController();
   final focus = FocusNode();
@@ -585,7 +588,7 @@ class _CashierScreenState extends State<CashierScreen> {
         _enqueue(payload);
         return;
       }
-      if (mounted) toast(context, e.message, error: true);
+      if (mounted) setState(() => _saleError = e.message);
       if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
       _refocus();
       return;
@@ -598,6 +601,7 @@ class _CashierScreenState extends State<CashierScreen> {
   /// ما بعد البيع الناجح: الدرج، الطباعة، إيصال الباقي، وتفضية الفاتورة.
   Future<void> _saleDone(dynamic sale, int cash) async {
     final soldCart = cart;
+    if (mounted) setState(() => _saleError = null);
     if (cash > 0) _kickDrawer();
     if (pp.autoPrint) _printSale(sale, soldCart, reprint: false, silent: true);
     await showDialog(
@@ -1392,6 +1396,29 @@ class _CashierScreenState extends State<CashierScreen> {
           child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(k), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]),
         );
     return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // رفض البيع بيفضل مكتوب هنا بنص المنتج وحلّه، لحد ما الكاشير يقفله
+      if (_saleError != null)
+        Container(
+          key: const Key('saleError'),
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 6, 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDECEA),
+            border: Border.all(color: const Color(0xFFE57373)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.error_outline, color: Color(0xFFB71C1C)),
+            const SizedBox(width: 8),
+            Expanded(child: SelectableText('${_saleError!}', style: const TextStyle(color: Color(0xFFB71C1C), fontWeight: FontWeight.w600, height: 1.5))),
+            IconButton(
+              key: const Key('saleErrorClose'),
+              tooltip: 'إغلاق الرسالة',
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () => setState(() => _saleError = null),
+            ),
+          ]),
+        ),
       Card(
         margin: EdgeInsets.zero,
         color: cs.primary,
