@@ -24,7 +24,15 @@ class CashierScreen extends StatefulWidget {
 }
 
 class _CashierScreenState extends State<CashierScreen> {
-  Cart cart = Cart();
+  /// The bills open at the counter. Two is what a person can hold in his head
+  /// at a busy till: a customer who forgot something, and the one behind him.
+  /// F6 (تعليق) and F7 (استدعاء) keep working exactly as they did - a held bill
+  /// is out of the way, not one of these two.
+  static const maxOpen = 2;
+  final List<Cart> _open = [Cart()];
+  int _active = 0;
+  Cart get cart => _open[_active];
+  set cart(Cart value) { _open[_active] = value; }
   final List<Cart> held = [];
   final scan = TextEditingController();
   final focus = FocusNode();
@@ -370,7 +378,15 @@ class _CashierScreenState extends State<CashierScreen> {
         ],
       ),
     );
-    setState(() => cart = Cart());
+    setState(() {
+      // The bill is paid and gone: its tab closes, and the other stays open.
+      if (_open.length > 1) {
+        _open.removeAt(_active);
+        if (_active >= _open.length) _active = _open.length - 1;
+      } else {
+        cart = Cart();
+      }
+    });
     _refocus();
   }
 
@@ -432,17 +448,84 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   /// F1: start a fresh invoice. A filled cart asks first, so a tap never loses a sale by accident.
-  Future<void> _newInvoice() async {
+  /// Opens another bill beside this one. A bill already in the hand is never
+  /// thrown away to make room for it.
+  void _openTab() {
     if (_frozen()) return;
-    if (cart.isEmpty) { _refocus(); return; }
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
-      title: const Text('فاتورة جديدة؟'),
-      content: const Text('الفاتورة الحالية هتتمسح. لو عايز تحتفظ بيها اضغط F6 (تعليق) الأول.'),
-      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('newInvoiceConfirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('امسح وابدأ جديدة'))],
-    ));
-    if (ok == true) setState(() => cart = Cart());
+    if (_open.length >= maxOpen) {
+      toast(context, 'عندك فاتورتين مفتوحتين. اقفل واحدة الأول (F6 بيعلّق اللي في إيدك).');
+      _refocus();
+      return;
+    }
+    setState(() { _open.add(Cart()); _active = _open.length - 1; });
     _refocus();
   }
+
+  /// Moves to another open bill, with everything in it where he left it.
+  void _switchTab(int index) {
+    if (_frozen()) return;
+    if (index < 0 || index >= _open.length || index == _active) return;
+    setState(() => _active = index);
+    _refocus();
+  }
+
+  /// Closes the bill in the hand. An empty one goes without a word; one with
+  /// items asks first, because closing it is the same as throwing it away.
+  Future<void> _closeTab() async {
+    if (_frozen()) return;
+    if (_open.length == 1) {
+      if (cart.isEmpty) { _refocus(); return; }
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+        title: const Text('فاتورة جديدة؟'),
+        content: const Text('الفاتورة الحالية هتتمسح. لو عايز تحتفظ بيها اضغط F6 (تعليق) الأول.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('newInvoiceConfirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('امسح وابدأ جديدة'))],
+      ));
+      if (ok == true) setState(() => cart = Cart());
+      _refocus();
+      return;
+    }
+    if (!cart.isEmpty) {
+      final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+        title: const Text('تقفل الفاتورة دي؟'),
+        content: const Text('اللي فيها هيتمسح. لو محتاجها اضغط F6 (تعليق) الأول.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('closeTabConfirm'), onPressed: () => Navigator.pop(ctx, true), child: const Text('اقفلها'))],
+      ));
+      if (ok != true) { _refocus(); return; }
+    }
+    setState(() {
+      _open.removeAt(_active);
+      if (_active >= _open.length) _active = _open.length - 1;
+    });
+    _refocus();
+  }
+
+  /// The strip of open bills. One bill shows as a single quiet label, so the
+  /// ordinary till looks exactly as it did before.
+  Widget _tabsBar(ColorScheme cs) => Row(children: [
+        for (var i = 0; i < _open.length; i++) ...[
+          InkWell(
+            key: ValueKey('tab$i'),
+            onTap: () => _switchTab(i),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: i == _active ? cs.secondaryContainer : cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: i == _active ? cs.primary : Colors.transparent),
+              ),
+              child: Text(
+                'فاتورة ${i + 1}${_open[i].isEmpty ? '' : ' • ${fmtMoney(_open[i].total)}'}',
+                style: TextStyle(fontWeight: i == _active ? FontWeight.bold : FontWeight.normal),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+        if (_open.length < maxOpen)
+          IconButton(key: const Key('tabAdd'), tooltip: 'فاتورة تانية (F9)', onPressed: _openTab, icon: const Icon(Icons.add)),
+        if (_open.length > 1)
+          IconButton(key: const Key('tabClose'), tooltip: 'اقفل الفاتورة دي', onPressed: _closeTab, icon: const Icon(Icons.close)),
+      ]);
 
   Future<void> _return() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReturnsScreen(api: widget.api, shop: shopInfo)));
@@ -514,7 +597,8 @@ class _CashierScreenState extends State<CashierScreen> {
     final cs = Theme.of(context).colorScheme;
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f1): _newInvoice,
+        const SingleActivator(LogicalKeyboardKey.f1): _closeTab,
+        const SingleActivator(LogicalKeyboardKey.f9): _openTab,
         const SingleActivator(LogicalKeyboardKey.f2): () { if (!cart.isEmpty) _pay(); },
         const SingleActivator(LogicalKeyboardKey.f4): () { if (!cart.isEmpty) _discount(); },
         const SingleActivator(LogicalKeyboardKey.f5): _return,
@@ -529,6 +613,7 @@ class _CashierScreenState extends State<CashierScreen> {
           key: const Key('phoneSell'), color: cs.surfaceContainerLowest, padding: const EdgeInsets.all(8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_pendingSale != null) _offlineBar(),
+            _tabsBar(cs), const SizedBox(height: 6),
             _scanBox(cs), _catBar(), const SizedBox(height: 6),
             Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
             const SizedBox(height: 6),
@@ -542,6 +627,8 @@ class _CashierScreenState extends State<CashierScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (_pendingSale != null) _offlineBar(),
+              _tabsBar(cs),
+              const SizedBox(height: 6),
               _scanBox(cs),
               _catBar(),
               const SizedBox(height: 8),
@@ -576,16 +663,43 @@ class _CashierScreenState extends State<CashierScreen> {
     if (_frozen()) return;
     if (cart.isEmpty) return;
     cart.heldAt = DateTime.now();
-    setState(() { held.add(cart); cart = Cart(); });
+    setState(() {
+      held.add(cart);
+      // The bill leaves the counter: the other open one takes its place, or a
+      // fresh bill is ready if it was the only one.
+      if (_open.length > 1) {
+        _open.removeAt(_active);
+        if (_active >= _open.length) _active = _open.length - 1;
+      } else {
+        cart = Cart();
+      }
+    });
     _saveHeld();
     _refocus();
   }
 
+  /// F7: brings a held bill back. It lands in the bill in hand if that one is
+  /// empty, and otherwise in a free tab - the bill being typed is never lost.
   Future<void> _resume() async {
-    if (held.isEmpty || !cart.isEmpty) return;
+    if (held.isEmpty) return;
+    if (!cart.isEmpty && _open.length >= maxOpen) {
+      toast(context, 'عندك فاتورتين مفتوحتين. اقفل واحدة (F1) أو علّقها (F6) وبعدين استدعي المعلّقة.');
+      _refocus();
+      return;
+    }
     final i = held.length == 1 ? 0 : await pickHeld(context, held);
-    if (i == null || !mounted || i >= held.length || !cart.isEmpty) return;
-    setState(() => cart = held.removeAt(i));
+    if (i == null || !mounted || i >= held.length) return;
+    final back = held[i];
+    if (!cart.isEmpty && _open.length >= maxOpen) { _refocus(); return; }
+    setState(() {
+      if (cart.isEmpty) {
+        cart = back;
+      } else {
+        _open.add(back);
+        _active = _open.length - 1;
+      }
+      held.removeAt(i);
+    });
     _saveHeld();
     _refreshPrices(); // prices may have changed while it was held: the price at payment time wins
     _refocus();
