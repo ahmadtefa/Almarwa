@@ -56,7 +56,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer(); kayan = app.get(KayanService);
     kayan.fetcher = fakeKayan as any;
-    await db.$executeRawUnsafe('TRUNCATE "KayanItem","KayanSale","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
+    await db.$executeRawUnsafe('TRUNCATE "KayanCount","KayanItem","KayanSale","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
     tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
     await post('/auth/change-password', { oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);

@@ -594,6 +594,28 @@ model AuditLog {
 // ---- Optional connection to a KAYAN server. Lite never needs these tables to open or to sell.
 
 /// Which KAYAN item a Lite item is. Plain columns, not scoped by the proxy: the sync reads them in the background.
+/// A stock count made at the till, on its way to the office (1068 v5, 2.4).
+/// The office records it as a count document and a manager posts it, so the
+/// till never moves the office's stock: it only reports what it counted.
+model KayanCount {
+  id            Int      @id @default(autoincrement())
+  activityId    Int
+  clientKey     String   @unique
+  status        String   @default("PENDING") // PENDING | SYNCED | HELD | REFUSED
+  documentNumber String?
+  reason        String?
+  message       String?
+  tries         Int      @default(0)
+  lastTryAt     DateTime?
+  /// [{kayanId, counted, delta}] - the delta keeps the till's own figure while
+  /// the office has not accepted the count yet.
+  lines         String
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@index([activityId, status])
+}
+
 model KayanItem {
   activityId Int
   kayanId    String

@@ -23,6 +23,7 @@ describe('Lite paired with the office (1068 v3)', () => {
 
   let online = true, revoked = false, pushes = 0, price = '45.0000', active = true;
   const transfers: any[] = [];
+  const counts: any[] = [];
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
   const fake = async (url: any, init: any) => {
     if (!online) throw new Error('fetch failed');
@@ -54,6 +55,11 @@ describe('Lite paired with the office (1068 v3)', () => {
         ],
       });
     }
+    if (path === '/pos/counts') {
+      const body = JSON.parse(init.body);
+      counts.push(body);
+      return reply(201, { documentId: 'doc-count-1', documentNumber: 'CNT-0001', status: 'WAITING_APPROVAL' });
+    }
     if (path === '/pos/transfers') {
       const body = JSON.parse(init.body);
       transfers.push(body);
@@ -73,7 +79,7 @@ describe('Lite paired with the office (1068 v3)', () => {
     app = m.createNestApplication(); await app.init();
     db = app.get(PrismaService); h = app.getHttpServer(); kayan = app.get(KayanService);
     kayan.fetcher = fake as any;
-    await db.$executeRawUnsafe('TRUNCATE "KayanItem","KayanSale","KayanReturn","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
+    await db.$executeRawUnsafe('TRUNCATE "KayanCount","KayanItem","KayanSale","KayanReturn","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
     tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
     await post('/auth/change-password', { oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
@@ -232,6 +238,32 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect(transfers).toHaveLength(1); // only the refused one reached the office
   });
 
+  it('a count at a paired till goes to the office as a count document, and stays counted until the office takes it (2.4)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    counts.length = 0;
+    // the shelf says 11 here; the office still says 12
+    const r = await post('/stock/count-many', { counts: [{ itemId: item.id, counted: 11 }], note: 'جرد المحل' });
+    expect(r.status).toBe(201);
+    const queued = await db.kayanCount.findFirst({ orderBy: { id: 'desc' } });
+    expect(queued).toMatchObject({ status: 'PENDING' });
+    expect(JSON.parse(queued!.lines)[0]).toMatchObject({ kayanId: 'k-tea', counted: 11, delta: -1 });
+
+    // the 30-second read does not undo a count the office has not taken yet
+    await kayan.refresh();
+    expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(11);
+
+    await kayan.sync();
+    expect(counts).toHaveLength(1);
+    expect(counts[0]).toMatchObject({ lines: [{ itemId: 'k-tea', countedQuantity: '11' }] });
+    expect((await db.kayanCount.findUnique({ where: { id: queued!.id } }))!.status).toBe('SYNCED');
+
+    // the office now holds the document and a manager posts it there: until
+    // then the office's own figure is the one the till shows, which is why the
+    // count document, not the till, is what changes the balance.
+    await kayan.refresh();
+    expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(12);
+  });
+
   it('the link is not cut while the office is still owed a movement (6.6)', async () => {
     await db.kayanSale.create({ data: { saleId: 999002, activityId: 1, clientKey: 'WAIT-2', status: 'PENDING' } });
     const r = await del('/kayan/pair');
@@ -243,6 +275,15 @@ describe('Lite paired with the office (1068 v3)', () => {
     // standalone again: the till keeps its items and its edit doors are open
     const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     await put(`/items/${item.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 5000, costPiasters: 3000 }).expect(200);
+  });
+
+  it('a standalone till counts locally and claims nothing at the office (6.1)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const before = await db.kayanCount.count();
+    const r = await post('/stock/count-many', { counts: [{ itemId: item.id, counted: 12 }] });
+    expect(r.status).toBe(201);
+    expect(await db.kayanCount.count()).toBe(before);
+    expect((await db.item.findUnique({ where: { id: item.id } }))!.stock).toBe(12);
   });
 
   it('a standalone till refuses a warehouse transfer: the warehouses are the office\'s (6.3)', async () => {

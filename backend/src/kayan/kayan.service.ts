@@ -194,13 +194,15 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const act = Number(await this.get(K.activity)) || 0;
     // Sales and returns wait in the same screen, so they count together: a
     // return the office refused must never hide behind a quiet sales queue.
-    const [salePending, saleFailed, saleDecisions, returnPending, returnFailed, returnDecisions] = await Promise.all([
+    const [salePending, saleFailed, saleDecisions, returnPending, returnFailed, returnDecisions, countPending, countFailed] = await Promise.all([
       this.db.kayanSale.count({ where: { activityId: act, status: 'PENDING' } }),
       this.db.kayanSale.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
       this.db.kayanSale.count({ where: { activityId: act, status: 'DECISION' } }),
       this.db.kayanReturn.count({ where: { activityId: act, status: 'PENDING' } }),
       this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
       this.db.kayanReturn.count({ where: { activityId: act, status: 'DECISION' } }),
+      this.db.kayanCount.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } } }),
+      this.db.kayanCount.count({ where: { activityId: act, status: 'REFUSED' } }),
     ]);
     const lastRefresh = (await this.get(K.lastRefresh)) || '';
     const stale = lastRefresh ? (Date.now() - new Date(lastRefresh).getTime()) > 24 * 3600 * 1000 : true;
@@ -213,8 +215,8 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       deviceRevoked: (await this.get('kayanDeviceRevoked')) !== '',
       lastRefresh,
     };
-    const pending = salePending + returnPending;
-    const failed = saleFailed + returnFailed;
+    const pending = salePending + returnPending + countPending;
+    const failed = saleFailed + returnFailed + countFailed;
     const decisions = saleDecisions + returnDecisions;
     return {
       configured: true,
@@ -287,11 +289,12 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async nextPushDueAt(act: number): Promise<Date | null> {
-    const [sales, returns] = await Promise.all([
+    const [sales, returns, counts] = await Promise.all([
       this.db.kayanSale.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { saleId: 'asc' }, take: 1, select: { tries: true, lastTryAt: true } }),
       this.db.kayanReturn.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { returnId: 'asc' }, take: 1, select: { tries: true, lastTryAt: true } }),
+      this.db.kayanCount.findMany({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } }, orderBy: { id: 'asc' }, take: 1, select: { tries: true, lastTryAt: true } }),
     ]);
-    const waiting = [...sales, ...returns].filter((row) => row.tries < PUSH_MAX_TRIES);
+    const waiting = [...sales, ...returns, ...counts].filter((row) => row.tries < PUSH_MAX_TRIES);
     if (!waiting.length) return null;
     const times = waiting.map((row) => {
       const tried = row.lastTryAt ? row.lastTryAt.getTime() : Date.now();
@@ -466,6 +469,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const notes: string[] = [];
     const stock = new Map<string, number>((boot.stock ?? []).map((s: any) => [String(s.itemId), Number(s.quantity)]));
     const waiting = await this.pendingQuantities(act);
+    // A count the office has not taken yet still counts at the till: without
+    // this, the next read would undo what the cashier just counted.
+    const counted = await this.pendingCountDeltas(act);
     const known = new Map<string, number>();   // kayanId -> local item id
     for (const row of await this.db.kayanItem.findMany({ where: { activityId: act } })) known.set(row.kayanId, row.itemId);
 
@@ -476,7 +482,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       const name = String(k.nameAr ?? k.nameEn ?? '').trim() || 'صنف';
       const price = toPiasters(k.salePrice);
       const active = k.isActive !== false;
-      const balance = Math.max(0, Math.round(stock.get(kayanId) ?? 0) - (waiting.get(kayanId) ?? 0));
+      const balance = Math.max(0, Math.round(stock.get(kayanId) ?? 0) - (waiting.get(kayanId) ?? 0) + (counted.get(kayanId) ?? 0));
 
       let itemId = known.get(kayanId) ?? null;
       if (itemId) {
@@ -595,6 +601,82 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         : `المشكلة: التحويل ما اتسجلش في المروه. ${message.slice(0, 160)}\n` +
           'طريقة التصحيح: راجع الاتصال ورصيد مخزن الصرف، وبعدها جرّب تاني.');
     }
+  }
+
+  /**
+   * A stock count made at the till goes to the office as a count document
+   * (1068 v5, 2.4). Only items the office knows are sent; an item the office
+   * has never seen is counted locally and nothing is claimed about it there.
+   *
+   * `delta` is what the count changed locally. While the row is still waiting
+   * it is added to the office's balance in the mirror, so the count the cashier
+   * just made is not undone by the next read; once the office has taken the
+   * document the till shows the office's own figure again.
+   */
+  async enqueueCount(lines: Array<{ itemId: number; counted: number; before: number }>, note?: string): Promise<{ queued: number }> {
+    if (!(await this.paired()) || !lines.length) return { queued: 0 };
+    const act = Number(await this.get(K.activity)) || 0;
+    const maps = await this.db.kayanItem.findMany({ where: { activityId: act } });
+    const kayanOf = new Map(maps.map((m) => [m.itemId, m.kayanId]));
+    const rows = lines
+      .filter((line) => kayanOf.has(line.itemId))
+      .map((line) => ({ kayanId: kayanOf.get(line.itemId)!, counted: line.counted, delta: line.counted - line.before }));
+    if (!rows.length) return { queued: 0 };
+    await this.db.kayanCount.create({
+      data: {
+        activityId: act,
+        clientKey: `COUNT-${randomBytes(8).toString('hex')}`,
+        lines: JSON.stringify(rows),
+        note: note ? String(note).slice(0, 200) : null,
+      },
+    });
+    return { queued: 1 };
+  }
+
+  /** Sends the counts the office has not taken yet. Each is its own document. */
+  private async pushCounts(act: number): Promise<void> {
+    const waiting = await this.db.kayanCount.findMany({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } }, orderBy: { id: 'asc' }, take: 20 });
+    for (const row of waiting) {
+      let lines: Array<{ kayanId: string; counted: number }> = [];
+      try { lines = JSON.parse(row.lines); } catch { lines = []; }
+      if (!lines.length) {
+        await this.db.kayanCount.update({ where: { id: row.id }, data: { status: 'REFUSED', message: 'الجرد مالوش أصناف معروفة في المروه.' } });
+        continue;
+      }
+      try {
+        const answer = await this.call('POST', '/pos/counts', {
+          idempotencyKey: row.clientKey,
+          documentDate: row.createdAt.toISOString().slice(0, 10),
+          ...(row.note ? { note: row.note } : {}),
+          lines: lines.map((line) => ({ itemId: line.kayanId, countedQuantity: String(line.counted) })),
+        });
+        await this.db.kayanCount.update({
+          where: { id: row.id },
+          data: { status: 'SYNCED', documentNumber: answer?.documentNumber ? String(answer.documentNumber) : null, reason: null, message: null, tries: { increment: 1 }, lastTryAt: new Date() },
+        });
+      } catch (e: any) {
+        // The office's own sentence is what the shop reads (two lines: the
+        // problem, then the fix). A refusal is final; anything else retries.
+        const message = `${e?.message ?? e}`.slice(0, 300);
+        const final = typeof e?.status === 'number' && e.status >= 400 && e.status < 500;
+        await this.db.kayanCount.update({
+          where: { id: row.id },
+          data: { status: final ? 'REFUSED' : 'HELD', message, reason: e?.code ? String(e.code) : null, tries: { increment: 1 }, lastTryAt: new Date() },
+        });
+      }
+    }
+  }
+
+  /** What the counts still waiting change, per office item, for the mirror. */
+  private async pendingCountDeltas(act: number): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const rows = await this.db.kayanCount.findMany({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } } });
+    for (const row of rows) {
+      let lines: Array<{ kayanId: string; delta: number }> = [];
+      try { lines = JSON.parse(row.lines); } catch { continue; }
+      for (const line of lines) out.set(line.kayanId, (out.get(line.kayanId) ?? 0) + (Number(line.delta) || 0));
+    }
+    return out;
   }
 
   /** The office's warehouses, as the last read saw them. Read only. */
@@ -774,6 +856,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async push(act: number) {
+    // Counts first: they are few, and a count the office is waiting for blocks
+    // nothing, but sending it early keeps the till's figures honest.
+    await this.pushCounts(act);
     const device = await this.get(K.device);
     // 1. every sale made since pairing becomes a row to send
     const from = Number(await this.get(K.lastSaleId)) || 0;
