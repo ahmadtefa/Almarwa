@@ -13,7 +13,9 @@ import '../print_actions.dart';
 import '../printing_pdf.dart';
 import '../receipts.dart';
 import 'returns.dart';
+import '../pending.dart';
 import '../theme.dart';
+import 'pending_sales.dart';
 import 'table.dart';
 import 'ui.dart';
 
@@ -59,10 +61,11 @@ class _CashierScreenState extends State<CashierScreen> {
   String? logoB64;
   PrintPrefs pp = PrintPrefs();
   ShopInfo get shopInfo => ShopInfo.fromSettings(shop, logoB64);
-  /// فاتورة اتدفعت وما وصلتش للسيرفر (انقطاع): الفاتورة بتفضل ظاهرة ومتقفل ضد التعديل،
-  /// وبنحاول نسجّلها كل 15 ثانية بنفس مفتاح الحماية من التكرار، فمتحصلش مرتين.
-  Map<String, dynamic>? _pendingSale;
+  /// طابور الفواتير اللي اتدفعت والسيرفر مكانش واصل. الكاشير بيكمل بيع عادي،
+  /// وكل فاتورة بتتحفظ بمفتاحها، والطابور بيتحاول لوحده كل 15 ثانية.
+  final List<PendingSale> _queue = [];
   Timer? _retryTimer;
+  bool _retrying = false;
 
   @override
   void initState() {
@@ -76,67 +79,117 @@ class _CashierScreenState extends State<CashierScreen> {
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
     PrintPrefs.load().then((v) { if (mounted) pp = v; });
-    _loadPending();
+    _loadQueue();
   }
 
-  /// فاتورة مستنية من المرة اللي فاتت (البرنامج اتقفل قبل ما السيرفر يرجع): رجّعها وكمل المحاولة.
-  Future<void> _loadPending() async {
+  /// الفواتير المستنية من مرة فاتت (البرنامج اتقفل والسيرفر لسه مش واصل): ترجع للطابور وبنكمل.
+  Future<void> _loadQueue() async {
     try {
-      final raw = (await SharedPreferences.getInstance()).getString('pendingSale');
-      if (raw == null || !mounted) return;
-      final j = jsonDecode(raw) as Map<String, dynamic>;
-      setState(() {
-        cart = Cart.fromJson(j['cart'] as Map<String, dynamic>);
-        _pendingSale = Map<String, dynamic>.from(j['sale'] as Map);
-      });
-      _startRetry();
+      final prefs = await SharedPreferences.getInstance();
+      final list = <PendingSale>[];
+      final raw = prefs.getString('pendingSales');
+      if (raw != null) {
+        for (final j in jsonDecode(raw) as List) {
+          final p = PendingSale.fromJson(j);
+          if (p != null) list.add(p);
+        }
+      }
+      // النسخة القديمة كانت بتحفظ فاتورة واحدة بس: ننقلها للطابور بدل ما تضيع
+      final oldOne = prefs.getString('pendingSale');
+      if (oldOne != null) {
+        try {
+          final j = jsonDecode(oldOne) as Map<String, dynamic>;
+          final p = PendingSale.fromJson({'sale': j['sale'], 'cart': j['cart'], 'at': DateTime.now().toIso8601String()});
+          if (p != null) list.add(p);
+        } catch (_) {}
+        await prefs.remove('pendingSale');
+      }
+      if (!mounted) return;
+      setState(() => _queue..clear()..addAll(list));
+      if (_queue.isNotEmpty) _startRetry();
     } catch (_) {/* ملف مش مقروء: البيع يكمل عادي */}
   }
 
-  void _keepPending(Map<String, dynamic> payload) {
-    setState(() => _pendingSale = payload);
-    SharedPreferences.getInstance().then((p) => p.setString('pendingSale', jsonEncode({'sale': payload, 'cart': cart.toJson()})));
-    _startRetry();
+  Future<void> _saveQueue() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('pendingSales', jsonEncode([for (final s in _queue) s.toJson()]));
+    } catch (_) {/* مش قادرين نكتب: الفاتورة لسه في الذاكرة والطابور شغال */}
   }
 
-  void _clearPending() {
-    _retryTimer?.cancel(); _retryTimer = null;
-    SharedPreferences.getInstance().then((p) => p.remove('pendingSale'));
-    _pendingSale = null;
-    if (mounted) setState(() {});
+  /// الفاتورة ما وصلتش للسيرفر: بتتحفظ في الطابور وتخرج من الشاشة، والكاشير بيكمل بيع عادي.
+  void _enqueue(Map<String, dynamic> payload) {
+    final p = PendingSale(payload: payload, cart: cart, at: DateTime.now());
+    setState(() { _queue.add(p); cart = Cart(); _sel = null; });
+    _saveQueue();
+    _startRetry();
+    toast(context, 'السيرفر مش واصل: الفاتورة اتحفظت في طابور المستني (${_queue.length}). '
+        'هتتسجل لوحدها أول ما يرجع، ومتقدرش تتسجل مرتين.');
   }
 
   void _startRetry() {
     _retryTimer?.cancel();
-    _retryTimer = Timer.periodic(const Duration(seconds: 15), (_) => _retryPending());
+    _retryTimer = Timer.periodic(const Duration(seconds: 15), (_) => _retryQueue());
   }
 
-  Future<void> _retryPending() async {
-    final p = _pendingSale;
-    if (p == null) return;
-    dynamic sale;
+  /// بيسجل الطابور بالترتيب. أول فاتورة السيرفر رفضها بتتعلّم «محتاجة مراجعة» وبنقف،
+  /// عشان ما نضربش السيرفر بفاتورة مرفوضة كل 15 ثانية.
+  Future<void> _retryQueue() async {
+    if (_retrying || _queue.isEmpty) return;
+    _retrying = true;
+    var done = 0;
     try {
-      sale = await widget.api.post('/sales', p);
-    } on ApiError catch (e) {
-      if (e.status != 0) {
-        // السيرفر رد ورفض (سعر اتغير مثلاً): وقف المحاولة، الفاتورة لسه على الشاشة
-        _clearPending();
-        if (mounted) toast(context, e.message, error: true);
-        if (e.status == 409) await _refreshPrices();
+      while (_queue.isNotEmpty) {
+        final p = _queue.first;
+        if (p.error != null) break;
+        dynamic sale;
+        try {
+          sale = await widget.api.post('/sales', p.payload);
+        } on ApiError catch (e) {
+          if (e.status == 0) return; // لسه مفيش شبكة: نحاول في المرة الجاية
+          p.error = e.message;
+          await _saveQueue();
+          if (mounted) toast(context, 'فاتورة في الطابور محتاجة مراجعة: ${e.message}', error: true);
+          return;
+        } catch (_) { return; }
+        _queue.removeAt(0);
+        done++;
+        await _saveQueue();
+        if (mounted) toast(context, 'اتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])} — تقدر تطبعها من شاشة الفواتير.');
       }
-      return;
-    } catch (_) { return; }
-    _clearPending();
-    if (!mounted) return;
-    toast(context, 'السيرفر رجع واتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])}');
-    await _saleDone(sale, (p['cashPiasters'] as num).toInt());
+    } finally {
+      _retrying = false;
+      if (done > 0 && mounted) setState(() {});
+      if (_queue.isEmpty) { _retryTimer?.cancel(); _retryTimer = null; }
+    }
   }
 
-  /// ما ينفعش نعدّل فاتورة مستنية السيرفر: لو اتغيرت، مفتاح الحماية بيتغير وممكن تتسجل مرتين.
-  bool _frozen() {
-    if (_pendingSale == null) return false;
-    toast(context, 'الفاتورة دي محفوظة ومستنية السيرفر. لما يرجع هتتسجل لوحدها، وبعدين تقدر تعدّل عادي.', error: true);
-    return true;
+  /// شاشة المستني: كل فاتورة بإجماليها وحالتها، ومحاولة واحدة أو للكل، وشيل اللي مش هتتحسب.
+  Future<void> _openPending() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => PendingSalesScreen(
+      queue: _queue,
+      onRetry: (p) async {
+        try {
+          final sale = await widget.api.post('/sales', p.payload);
+          _queue.remove(p);
+          await _saveQueue();
+          if (mounted) toast(context, 'اتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])} — تقدر تطبعها من شاشة الفواتير.');
+        } on ApiError catch (e) {
+          if (e.status == 0) { if (mounted) toast(context, 'لسه مفيش اتصال بالسيرفر. جرّب تاني بعد شوية.', error: true); return; }
+          p.error = e.message;
+          await _saveQueue();
+          if (mounted) toast(context, e.message, error: true);
+        }
+      },
+      onRetryAll: () async {
+        for (final p in _queue) { p.error = null; }
+        await _saveQueue();
+        await _retryQueue();
+      },
+      onForget: (p) async { _queue.remove(p); await _saveQueue(); if (mounted) setState(() {}); },
+    )));
+    if (mounted) setState(() {});
+    _refocus();
   }
 
   /// Adds an item; weight items ask for the weight in kg first.
@@ -145,7 +198,6 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   Future<void> _addItem(Map<String, dynamic> i) async {
-    if (_frozen()) return;
     final isW = i['unitType'] == 'WEIGHT';
     var qty = 1;
     // a carton/roll barcode already says which unit; otherwise an item with extra units asks once
@@ -200,7 +252,6 @@ class _CashierScreenState extends State<CashierScreen> {
 
   /// An unknown barcode at the till: the cashier registers the item in one step and it lands in the cart.
   Future<void> _quickAdd(String code) async {
-    if (_frozen()) return;
     if (!widget.api.can('items_edit')) {
       toast(context, 'الباركود $code مش مسجل، وتسجيل الأصناف مش من صلاحياتك. اطلب من المدير يسجّله من شاشة الأصناف بنفس الباركود، أو اضغط الصنف بالاسم.',
           error: true);
@@ -372,7 +423,7 @@ class _CashierScreenState extends State<CashierScreen> {
     } on ApiError catch (e) {
       if (e.status == 0) {
         // السيرفر مش واصل: الفاتورة بتفضل على الشاشة وبنحاول تاني لوحدنا بنفس المفتاح
-        _keepPending(payload);
+        _enqueue(payload);
         return;
       }
       if (mounted) toast(context, e.message, error: true);
@@ -486,7 +537,6 @@ class _CashierScreenState extends State<CashierScreen> {
   /// Opens another bill beside this one. A bill already in the hand is never
   /// thrown away to make room for it.
   void _openTab() {
-    if (_frozen()) return;
     if (_open.length >= maxOpen) {
       toast(context, 'عندك فاتورتين مفتوحتين. اقفل واحدة الأول (F6 بيعلّق اللي في إيدك).');
       _refocus();
@@ -498,7 +548,6 @@ class _CashierScreenState extends State<CashierScreen> {
 
   /// Moves to another open bill, with everything in it where he left it.
   void _switchTab(int index) {
-    if (_frozen()) return;
     if (index < 0 || index >= _open.length || index == _active) return;
     setState(() => _active = index);
     _refocus();
@@ -507,7 +556,6 @@ class _CashierScreenState extends State<CashierScreen> {
   /// Closes the bill in the hand. An empty one goes without a word; one with
   /// items asks first, because closing it is the same as throwing it away.
   Future<void> _closeTab() async {
-    if (_frozen()) return;
     if (_open.length == 1) {
       if (cart.isEmpty) { _refocus(); return; }
       final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
@@ -582,7 +630,6 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   Future<void> _discount() async {
-    if (_frozen()) return;
     final s = await ask(context, 'خصم على الفاتورة', label: 'مبلغ الخصم');
     _refocus();
     if (s == null) return;
@@ -657,7 +704,7 @@ class _CashierScreenState extends State<CashierScreen> {
         if (_narrow) return Container(
           key: const Key('phoneSell'), color: cs.surfaceContainerLowest, padding: const EdgeInsets.all(8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_pendingSale != null) _offlineBar(),
+            if (_queue.isNotEmpty) _offlineBar(),
             _topBar(cs), const SizedBox(height: 6),
             _catBar(),
             Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
@@ -674,7 +721,7 @@ class _CashierScreenState extends State<CashierScreen> {
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_pendingSale != null) _offlineBar(),
+              if (_queue.isNotEmpty) _offlineBar(),
               _topBar(cs),
               const SizedBox(height: 6),
               _catBar(),
@@ -711,7 +758,6 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   void _hold() {
-    if (_frozen()) return;
     if (cart.isEmpty) return;
     cart.heldAt = DateTime.now();
     setState(() {
@@ -767,8 +813,10 @@ class _CashierScreenState extends State<CashierScreen> {
       child: Row(children: [
         Icon(Icons.cloud_off, color: cs.onErrorContainer),
         const SizedBox(width: 8),
-        Expanded(child: Text('السيرفر مش متصل. الفاتورة محفوظة على الجهاز، هنكمل أول ما يرجع', style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer))),
-        TextButton(key: const Key('retryNow'), onPressed: _retryPending, child: const Text('حاول دلوقتي')),
+        Expanded(child: Text('السيرفر مش متصل. ${_queue.length} فاتورة مستنية على الجهاز، والبيع شغال عادي',
+          key: const Key('pendingCount'), style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer))),
+        TextButton(key: const Key('retryNow'), onPressed: _retryQueue, child: const Text('حاول دلوقتي')),
+        TextButton(key: const Key('openPending'), onPressed: _openPending, child: const Text('عرض المستني')),
       ]),
     );
   }
@@ -880,7 +928,6 @@ class _CashierScreenState extends State<CashierScreen> {
 
   /// Ctrl+= و Ctrl+- على آخر صنف في الفاتورة: الصنف اللي لسه اتضاف.
   void _stepLast(int dir) {
-    if (_frozen()) return;
     if (cart.lines.isEmpty) { _refocus(); return; }
     final l = cart.lines[_selIndex];
     final step = l.isWeight ? 100 : 1;
@@ -889,7 +936,6 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   void _removeLast() {
-    if (_frozen()) return;
     if (cart.lines.isEmpty) { _refocus(); return; }
     final l = cart.lines[_selIndex];
     setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId));
@@ -946,9 +992,9 @@ class _CashierScreenState extends State<CashierScreen> {
               child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
           ]),
           Row(children: [
-            IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
+            IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
             SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
-            IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
+            IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
             if (l.overridePricePiasters != null)
               Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
             InkWell(onTap: () => _priceTap(l),
@@ -959,7 +1005,7 @@ class _CashierScreenState extends State<CashierScreen> {
                 Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
               Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             ])),
-            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
+            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
           ]),
         ]),
       ));
