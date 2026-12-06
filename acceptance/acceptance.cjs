@@ -605,7 +605,7 @@ async function ensureCashAccount(token) {
     log(`the office's invoice list: ${JSON.stringify(officeAfter).slice(0, 600)}`);
     const arrived = !!(answered && invoiceRow);
     step('5b. the office received the till\'s sale', arrived,
-      `the office answered the till: ${tillRow ? `${tillRow.status} ${tillRow.invoiceNumber || ''}` : `no row for ${clientKey}`}; the office's list: ${officeAfter.map((r) => r.invoiceNumber).join(', ') || 'empty'}; before the sale: ${officeBefore.map((r) => r.invoiceNumber).join(', ') || 'empty'}`);
+      `the office answered the till: ${tillRow ? `${tillRow.status} ${tillRow.invoiceNumber || ''}` : `no row for ${clientKey}`}; the office's list: ${officeAfter.map((r) => r.invoiceNumber).join(', ') || 'empty'}`);
 
     // What the office stored for that sale: the total, the stock it took out of the till's own
     // warehouse, and the cash account on the entry it posted.
