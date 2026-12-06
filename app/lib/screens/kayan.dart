@@ -308,7 +308,7 @@ class _KayanScreenState extends State<KayanScreen> {
       ]),
       trailing: number != null
           ? Text(number, textDirection: TextDirection.ltr, style: th.textTheme.bodySmall)
-          : (queueRowFailed(status)
+          : (queueRowRetryable(status)
               ? IconButton(
                   key: ValueKey(retryKey),
                   tooltip: 'إعادة الترحيل',

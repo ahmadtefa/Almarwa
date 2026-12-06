@@ -642,7 +642,6 @@ model CompanyCustomer {
   @@index([activityId, phone])
 }
 
-/// One Lite sale on its way to KAYAN. PENDING is waiting (no network, or settling); the others are KAYAN's answer.
 /// A return rung at the till that KAYAN has not accepted yet. It is the sale
 /// queue's twin: the same keys, the same answers, so the screen can show both
 /// with the same words.
@@ -658,9 +657,11 @@ model KayanReturn {
   lastTryAt     DateTime?
   createdAt     DateTime @default(now())
 
-  @@index([status])
+  // The queue reads one activity's returns by status; the index follows that.
+  @@index([activityId, status])
 }
 
+/// One Lite sale on its way to KAYAN. PENDING is waiting (no network, or settling); the others are KAYAN's answer.
 model KayanSale {
   saleId        Int      @id
   activityId    Int

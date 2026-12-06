@@ -63,8 +63,9 @@ class KayanState {
       failed: (j['failed'] as num?)?.toInt() ?? 0,
       decisions: (j['decisions'] as num?)?.toInt() ?? 0,
       lastSync: DateTime.tryParse('${j['lastSync']}')?.toLocal(),
-      serverVersion: j['serverVersion'] as String?,
-      minClientVersion: j['minClientVersion'] as String?,
+      // A field the office sends as a number must not cost the whole state.
+      serverVersion: j['serverVersion']?.toString(),
+      minClientVersion: j['minClientVersion']?.toString(),
     );
   }
 
@@ -102,6 +103,11 @@ String attemptsLine(int tries, DateTime? lastTryAt) => '${attemptsPhrase(tries)}
 /// A row that needs a person: the office refused it, holds it, or asks for a
 /// decision. Only those carry the attempts line.
 bool queueRowFailed(String status) => status == 'HELD' || status == 'REFUSED' || status == 'DECISION';
+
+/// A row the manager can send again from the till. A decision is the office's
+/// to make, so its row carries no send button: a button that always refuses
+/// teaches the manager to ignore it.
+bool queueRowRetryable(String status) => status == 'HELD' || status == 'REFUSED';
 
 /// What a queue row says. The words never show a code: the reason is turned into a sentence.
 String queueStatusLabel(String? status) => switch (status) {

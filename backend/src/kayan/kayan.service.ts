@@ -137,11 +137,19 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   async state() {
     if (!(await this.configured())) return { configured: false };
     const act = Number(await this.get(K.activity)) || 0;
-    const [pending, failed, decisions] = await Promise.all([
+    // Sales and returns wait in the same screen, so they count together: a
+    // return the office refused must never hide behind a quiet sales queue.
+    const [salePending, saleFailed, saleDecisions, returnPending, returnFailed, returnDecisions] = await Promise.all([
       this.db.kayanSale.count({ where: { activityId: act, status: 'PENDING' } }),
       this.db.kayanSale.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
       this.db.kayanSale.count({ where: { activityId: act, status: 'DECISION' } }),
+      this.db.kayanReturn.count({ where: { activityId: act, status: 'PENDING' } }),
+      this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
+      this.db.kayanReturn.count({ where: { activityId: act, status: 'DECISION' } }),
     ]);
+    const pending = salePending + returnPending;
+    const failed = saleFailed + returnFailed;
+    const decisions = saleDecisions + returnDecisions;
     return {
       configured: true,
       connected: (await this.get(K.connected)) === '1',
@@ -175,7 +183,14 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // The machine's own version decides before anything is sent: an old till
     // records data in an old shape, and a queue full of refusals is worse than
     // a till that waits for its update.
-    if (await this.versionProblem()) return this.state();
+    if (await this.versionProblem()) {
+      // The till cannot send, but it must still hear the office. The versions
+      // that stopped it are written by the pull that never ran, so read them
+      // here: an office upgrade, or a minimum the office drops, lets the till
+      // work again on its own instead of waiting to be unpaired by hand.
+      await this.refreshVersions();
+      if (await this.versionProblem()) return this.state();
+    }
     this.busy = true;
     const act = Number(await this.get(K.activity)) || 0;
     try {
@@ -231,13 +246,28 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
+  /// The one thing a stopped till is still allowed to do: ask the office which
+  /// program it is. It changes nothing else and never throws.
+  private async refreshVersions() {
+    try {
+      const boot = await this.call('GET', '/pos/bootstrap');
+      await this.put(K.serverVersion, String(boot?.serverVersion ?? ''));
+      await this.put(K.minClientVersion, String(boot?.minClientVersion ?? ''));
+    } catch {
+      // the till stays stopped, and the screen keeps saying why
+    }
+  }
+
   private async pull(act: number) {
     const boot = await this.call('GET', '/pos/bootstrap');
     // The office says which program it is and the oldest till it accepts: a
     // till that is older stops selling and syncing instead of sending data the
     // office would record in an old shape.
-    if (boot?.serverVersion) await this.put(K.serverVersion, String(boot.serverVersion));
-    if (boot?.minClientVersion) await this.put(K.minClientVersion, String(boot.minClientVersion));
+    // Written on every pull, never only when present: an office that stops
+    // naming a minimum has lifted it, and a value left behind would keep the
+    // till stopped for ever.
+    await this.put(K.serverVersion, String(boot?.serverVersion ?? ''));
+    await this.put(K.minClientVersion, String(boot?.minClientVersion ?? ''));
     if (boot?.company?.id) await this.put(K.company, String(boot.company.id));
     const notes: string[] = [];
     // The company's catalogue is copied, never merged: the till's own items,
@@ -536,10 +566,21 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   private async pushReturns(act: number, device: string) {
     const from = Number(await this.get(K.lastReturnId)) || 0;
     const fresh = await this.db.sale.findMany({ where: { id: { gt: from }, returnOfId: { not: null } }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
+    let recorded = 0;
     for (const s of fresh) {
-      await this.db.kayanReturn.create({ data: { returnId: s.id, activityId: act, clientKey: returnKey(device, act, s.number) } }).catch(() => undefined);
+      try {
+        await this.db.kayanReturn.create({ data: { returnId: s.id, activityId: act, clientKey: returnKey(device, act, s.number) } });
+      } catch {
+        // A row that is already there (the same return, recorded by an earlier
+        // run) is not a failure. Anything else stops the walk here, so the
+        // return is tried again next run instead of being skipped for ever.
+        const there = await this.db.kayanReturn.findUnique({ where: { returnId: s.id } }).catch(() => null);
+        if (!there) break;
+      }
+      recorded += 1;
     }
-    if (fresh.length) await this.put(K.lastReturnId, String(fresh[fresh.length - 1].id));
+    // The watermark moves only over returns that are really recorded.
+    if (recorded) await this.put(K.lastReturnId, String(fresh[recorded - 1].id));
 
     const waiting = await this.db.kayanReturn.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { returnId: 'asc' }, take: BATCH });
     if (!waiting.length) return;
@@ -552,10 +593,10 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
     for (const row of waiting) {
       const ret = await this.db.sale.findUnique({ where: { id: row.returnId }, include: { lines: true } });
-      if (!ret) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_MISSING', message: 'المرتجع مش موجود على الجهاز.' } }); continue; }
-      if (ret.status !== 'POSTED' || !ret.returnOfId) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_NOT_POSTED', message: 'المرتجع اتلغى قبل ما يتبعت.' } }); continue; }
+      if (!ret) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_MISSING', message: 'المرتجع مش موجود على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
+      if (ret.status !== 'POSTED' || !ret.returnOfId) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_NOT_POSTED', message: 'المرتجع اتلغى قبل ما يتبعت.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
       const original = await this.db.sale.findUnique({ where: { id: ret.returnOfId }, select: { id: true, number: true } });
-      if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.' } }); continue; }
+      if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
       const itemIds = [...new Set(ret.lines.map(l => l.itemId))];
       const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
       const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
@@ -569,7 +610,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         const code = codeOf.get(liteItemId);
         return code ? kayanByCode.get(code) : undefined;
       };
-      const m = toKayanReturn({ ...ret, originalNumber: original.number }, device, kayanFor);
+      const m = toKayanReturn({ ...ret, activityId: act, originalNumber: original.number }, device, kayanFor);
       if (!m.body) {
         await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. المرتجع محفوظ ومستني قرار من المكتب: الصنف يرجع ولا المرتجع يتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
         continue;

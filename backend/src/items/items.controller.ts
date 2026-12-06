@@ -236,9 +236,12 @@ export class ItemsController {
     // One barcode per activity: editing an item to a barcode another item or
     // unit already carries is refused here, with the same words as create,
     // instead of failing on the database rule with an unreadable error.
-    if (b.barcode) {
-      const takenItem = await this.db.item.findFirst({ where: { activityId: act(), barcode: b.barcode, NOT: { id } }, select: { id: true } });
-      const takenUnit = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } });
+    // The check reads the barcode as it will be stored: trimmed, empty as none.
+    // Checking the raw value let ' 7001 ' pass and then collide on save.
+    const barcode = b.barcode === undefined ? undefined : ((b.barcode ?? '').trim() || null);
+    if (barcode) {
+      const takenItem = await this.db.item.findFirst({ where: { activityId: act(), barcode, NOT: { id } }, select: { id: true } });
+      const takenUnit = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode } } });
       if (takenItem || takenUnit) fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
     }
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
@@ -250,7 +253,7 @@ export class ItemsController {
     const priceMoved = before !== null && b.pricePiasters !== undefined && before.pricePiasters !== b.pricePiasters;
     if (priceMoved) await this.db.itemPriceLog.create({ data: { activityId: act(), itemId: id, userId: r.user.sub, oldPiasters: before!.pricePiasters, newPiasters: b.pricePiasters, source: 'EDIT' } });
     const costMoved = before !== null && b.costPiasters !== undefined && before.costPiasters !== b.costPiasters;
-    const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, code: b.code === undefined ? undefined : ((b.code ?? '').trim() || null), barcode: b.barcode === undefined ? undefined : ((b.barcode ?? '').trim() || null), unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
+    const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, code: b.code === undefined ? undefined : ((b.code ?? '').trim() || null), barcode, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId } });
     const parts: string[] = [];
