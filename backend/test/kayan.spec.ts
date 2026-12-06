@@ -18,6 +18,8 @@ describe('Lite connected to a KAYAN server (optional)', () => {
   // the fake KAYAN server
   let online = true, received: any[] = [], salePrice = '12.5000', cashierBadge: string | null = null, answer: 'SYNCED' | 'SETTLING' | 'HELD' = 'SYNCED';
   let catalogue = true; // false = the item was deleted in KAYAN
+  // The office's customers: the till has to know them to name a credit sale.
+  let customersOn: any[] = [{ id: 'k-cust-1', code: 'C-1', nameAr: 'أحمد القليتى', nameEn: 'Ahmed', phone: '0100 123 4567', isActive: true }];
   const invoices = new Map<string, string>(); let invoiceSeq = 100;
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
   const fakeKayan = async (url: any, init: any) => {
@@ -31,6 +33,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
       stock: [{ itemId: 'k-tea', quantity: '40.0000' }],
       items: catalogue ? [{ id: 'k-tea', code: 'T1', barcode: '7001', nameAr: 'شاي كيان', salePrice, isActive: true }] : [],
       cashiers: [{ userId: 'k-user-1', username: 'mahmoud', nameAr: 'محمود', badgeHash: cashierBadge ? kayanBadgeHash(COMPANY, cashierBadge) : null }],
+      customers: customersOn,
     });
     if (path === '/pos/sales') {
       received.push(...body.sales);
@@ -56,7 +59,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer(); kayan = app.get(KayanService);
     kayan.fetcher = fakeKayan as any;
-    await db.$executeRawUnsafe('TRUNCATE "KayanItem","KayanSale","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
+    await db.$executeRawUnsafe('TRUNCATE "KayanParty","KayanItem","KayanSale","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
     tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
     await post('/auth/change-password', { oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
@@ -90,6 +93,31 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect(tea).toMatchObject({ name: 'شاي كيان', pricePiasters: 1250, stock: 40 });
     const u = await db.user.findUnique({ where: { username: 'mahmoud' } });
     expect(u).toMatchObject({ role: 'CASHIER', kayanUserId: 'k-user-1', mustChangePassword: false });
+  });
+
+  it('the office customers come down to the till, one person per KAYAN id', async () => {
+    const first = await db.party.findFirst({ where: { phone: '0100 123 4567', kind: 'CUSTOMER' } });
+    expect(first).toMatchObject({ name: 'أحمد القليتى', active: true });
+
+    // The office renames him and adds a second customer: the rename updates the
+    // same person, and the new one arrives without a second row for the old name.
+    customersOn = [
+      { id: 'k-cust-1', code: 'C-1', nameAr: 'أحمد القليتى محمد', nameEn: 'Ahmed', phone: '0100 123 4567', isActive: true },
+      { id: 'k-cust-2', code: 'C-2', nameAr: 'منى', nameEn: 'Mona', phone: '01119998888', isActive: true },
+    ];
+    await kayan.sync();
+    const renamed = await db.party.findMany({ where: { kind: 'CUSTOMER' } });
+    expect(renamed).toHaveLength(2);
+    expect(renamed.find((row) => row.name === 'أحمد القليتى محمد')).toMatchObject({ id: first!.id });
+    expect(renamed.find((row) => row.name === 'منى')).toMatchObject({ phone: '01119998888' });
+    // The overwrite is on the screen, the way a changed price is.
+    expect((await kayan.status() as any).overwrites.join(' ')).toContain('أحمد القليتى محمد');
+
+    // A customer the office deactivated is closed on the till, never deleted:
+    // his old sales still name him.
+    customersOn = [{ id: 'k-cust-1', code: 'C-1', nameAr: 'أحمد القليتى محمد', nameEn: 'Ahmed', phone: '0100 123 4567', isActive: false }];
+    await kayan.sync();
+    expect(await db.party.findUnique({ where: { id: first!.id } })).toMatchObject({ active: false });
   });
 
   it('the badge set in KAYAN signs the cashier in at Lite; an unknown one does not', async () => {

@@ -597,6 +597,18 @@ model KayanItem {
   @@index([activityId, itemId])
 }
 
+/// A KAYAN customer as the till knows him. Keyed by KAYAN's own id so a
+/// rename or a phone correction in the office updates the same person instead
+/// of leaving a twin behind with the old name.
+model KayanParty {
+  activityId Int
+  kayanId    String
+  partyId    Int
+
+  @@id([activityId, kayanId])
+  @@index([activityId, partyId])
+}
+
 /// One Lite sale on its way to KAYAN. PENDING is waiting (no network, or settling); the others are KAYAN's answer.
 model KayanSale {
   saleId        Int      @id
