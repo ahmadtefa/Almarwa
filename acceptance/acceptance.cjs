@@ -90,6 +90,26 @@ async function kayanApi(token, pathname, init = {}) {
   return body;
 }
 
+// A shop that has just been set up has a chart of accounts but no cash box yet; the till
+// form asks for one. Creating it is ordinary shop setup, not part of what is being proved.
+async function ensureCashAccount(token) {
+  if (!token) return null;
+  const list = await kayanApi(token, '/cash/accounts');
+  const rows = Array.isArray(list) ? list : list.items || list.data || [];
+  const cash = rows.find((a) => String(a.kind).toUpperCase() === 'CASH' && a.isActive !== false);
+  if (cash) { log(`cash box already there: ${cash.code}`); return cash; }
+  const chart = await kayanApi(token, '/accounting/chart-of-accounts');
+  const accounts = Array.isArray(chart) ? chart : chart.items || chart.data || chart.rows || [];
+  const postable = accounts.filter((a) => a.isPostable !== false && !a.deletedAt);
+  const pick = postable.find((a) => /^101/.test(String(a.code))) ||
+    postable.find((a) => /cash|نقدية|نقد/i.test(`${a.nameEn || ''}${a.nameAr || ''}`)) ||
+    postable[0];
+  if (!pick) { log('no postable ledger account to attach a cash box to'); return null; }
+  const made = await kayanApi(token, '/cash/accounts', { method: 'POST', body: JSON.stringify({ code: 'CASH-01', nameEn: 'Main cash box', nameAr: 'الخزنة الرئيسية', kind: 'CASH', accountId: pick.id }) });
+  log(`cash box created on ledger ${pick.code}`);
+  return made;
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || 'chrome', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ar-EG' });
@@ -161,6 +181,8 @@ async function kayanApi(token, pathname, init = {}) {
       token = lb.accessToken || lb.token || lb.access_token || (lb.data && (lb.data.accessToken || lb.data.token)) || null;
       log(`api token: ${token ? 'yes' : 'no'} (${Object.keys(lb).join(',')})`);
     } catch (e) { log(`api login failed: ${e.message}`); }
+
+    if (token) { try { await ensureCashAccount(token); } catch (e) { log(`cash box: ${e.message}`); } }
 
     // open the tills screen: path, then hash, then the side menu
     const devicesTitle = ['أجهزة نقاط البيع', 'POS devices', 'POS Devices'];
@@ -289,7 +311,7 @@ async function kayanApi(token, pathname, init = {}) {
     await sleep(2000);
     await enableSemantics(page);
     await shot(page, '13-lite-cart');
-    await tapAny(page, ['الدفع', 'ادفع', 'إتمام الدفع']);
+    await tapAny(page, ['دفع (F2)', 'دفع']);
     await sleep(1500);
     await enableSemantics(page);
     try { await tapAny(page, ['المبلغ بالضبط']); } catch { /* cash field */ }
