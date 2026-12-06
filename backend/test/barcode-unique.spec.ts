@@ -42,11 +42,11 @@ describe('one barcode per activity', () => {
   });
 
   it('checks the barcode it will store, so a padded one cannot slip past and collide', async () => {
-    await request(h()).post('/items').set(auth()).send({ name: 'صنف بمسافة', barcode: '7200', pricePiasters: 700 }).expect(201);
-    const other = await request(h()).post('/items').set(auth()).send({ name: 'صنف تالت', barcode: '7300', pricePiasters: 800 }).expect(201);
-    // ' 7200 ' is the same barcode as 7200 once stored: refused here, in words,
+    await request(h()).post('/items').set(auth()).send({ name: 'صنف بمسافة', barcode: '7400', pricePiasters: 700 }).expect(201);
+    const other = await request(h()).post('/items').set(auth()).send({ name: 'صنف تالت', barcode: '7500', pricePiasters: 800 }).expect(201);
+    // ' 7400 ' is the same barcode as 7400 once stored: refused here, in words,
     // instead of failing on the database rule after the check said it was free.
-    const clash = await request(h()).put(`/items/${other.body.id}`).set(auth()).send({ name: 'صنف تالت', barcode: ' 7200 ', pricePiasters: 800 });
+    const clash = await request(h()).put(`/items/${other.body.id}`).set(auth()).send({ name: 'صنف تالت', barcode: ' 7400 ', pricePiasters: 800 });
     expect(clash.status).toBe(400);
     expect(clash.body.fix).toContain('غيّر الباركود');
   });
