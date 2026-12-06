@@ -54,6 +54,18 @@ Future<void> _pump(WidgetTester t, Api api) async {
 }
 
 void main() {
+  test('a shop call made before the list is known asks for it, then goes through', () async {
+    // The first-run wizard adds the shop's first item before the shell ever loads the
+    // activities, and the server refuses a shop call that names none. The refused call is
+    // sent once more with the activity the server names, so a new shop can finish its setup.
+    final s = _Server(two: false);
+    final api = Api('http://x', client: MockClient(s.handle))..token = 't';
+    final before = s.seen.length;
+    await api.post('/items', {'name': 'شيبسي كبير', 'pricePiasters': 1000});
+    expect(s.seen.sublist(before), ['/items @ null', '/activities @ null', '/items @ 1']);
+    expect(api.activityId, 1);
+  });
+
   testWidgets('one activity: no switcher is shown', (t) async {
     SharedPreferences.setMockInitialValues({});
     final s = _Server(two: false);

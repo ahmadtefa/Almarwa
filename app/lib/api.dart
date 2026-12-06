@@ -66,7 +66,26 @@ class Api {
     dataVersion.value++;
   }
 
+  /// A shop call is refused with this before any query runs when no activity is named.
+  static const _noActivityMark = 'مفيش نشاط';
+
+  /// The first-run wizard adds the shop's first item before the shell ever asks which activity
+  /// the shop is on, so that very first call was refused with «مفيش نشاط محدد في الطلب» and a new
+  /// shop could not finish its setup. The refusal happens before anything is written, so asking
+  /// for the list (the server creates the shop's first activity when it has none) and sending the
+  /// same call once more is safe.
   Future<dynamic> _send(String method, String path, [Object? body, Duration? timeout]) async {
+    try {
+      return await _sendOnce(method, path, body, timeout);
+    } on ApiError catch (e) {
+      if (e.status != 400 || !e.message.contains(_noActivityMark)) rethrow;
+      await loadActivities();
+      if (activityId == null) rethrow;
+      return _sendOnce(method, path, body, timeout);
+    }
+  }
+
+  Future<dynamic> _sendOnce(String method, String path, [Object? body, Duration? timeout]) async {
     final uri = Uri.parse('$baseUrl$path');
     http.Response r;
     try {
