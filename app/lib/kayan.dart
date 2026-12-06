@@ -55,6 +55,16 @@ String countPhrase(int n, {required String one, required String two, required St
 String queuePhrase(int n) => countPhrase(n, one: 'فاتورة واحدة في الانتظار', two: 'فاتورتين في الانتظار', few: 'فواتير في الانتظار', many: 'فاتورة في الانتظار', none: 'مفيش فواتير في الانتظار');
 String decisionPhrase(int n) => countPhrase(n, one: 'فاتورة محتاجة قرار من المكتب', two: 'فاتورتين محتاجين قرار من المكتب', few: 'فواتير محتاجة قرار من المكتب', many: 'فاتورة محتاجة قرار من المكتب');
 
+/// How many times a row was sent and when it was last tried. The same words
+/// for a sale and for a return: the two queues are one screen.
+String attemptsPhrase(int n) => countPhrase(n, one: 'محاولة واحدة', two: 'محاولتين', few: 'محاولات', many: 'محاولة');
+
+String attemptsLine(int tries, DateTime? lastTryAt) => '${attemptsPhrase(tries)} · آخر محاولة ${clockText(lastTryAt)}';
+
+/// A row that needs a person: the office refused it, holds it, or asks for a
+/// decision. Only those carry the attempts line.
+bool queueRowFailed(String status) => status == 'HELD' || status == 'REFUSED' || status == 'DECISION';
+
 /// What a queue row says. The words never show a code: the reason is turned into a sentence.
 String queueStatusLabel(String? status) => switch (status) {
       'SYNCED' => 'اتسجلت في المروه',

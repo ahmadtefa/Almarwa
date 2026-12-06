@@ -99,6 +99,48 @@ export function toKayanSale(
   return { body, missing: [] };
 }
 
+/** A return's own key, and the sale's key it belongs to: the office finds the invoice by that one. */
+export const returnKey = (device: string, activityId: number, number: number) => `${device}-R${activityId}-${number}`;
+
+export interface LiteReturnForKayan {
+  number: number;
+  activityId: number;
+  returnedAt: Date | null;
+  at: Date;
+  /// The receipt number of the sale being returned.
+  originalNumber: number;
+  refundCashPiasters: number;
+  refundCardPiasters: number;
+  lines: Array<{ itemId: number; qty: number; unitFactor: number }>;
+}
+
+/**
+ * What KAYAN's PosReturnDto takes for one Lite return. Quantities travel in
+ * base units, exactly as a sale sends them, so the office matches them to the
+ * invoice lines it made from that sale. The cash handed back travels with the
+ * return: the office pays it out of the till's drawer as a voucher.
+ */
+export function toKayanReturn(
+  ret: LiteReturnForKayan,
+  device: string,
+  kayanItemOf: (liteItemId: number) => string | undefined,
+): { body?: Record<string, unknown>; missing: number[] } {
+  const missing = ret.lines.filter(l => !kayanItemOf(l.itemId)).map(l => l.itemId);
+  if (missing.length) return { missing: [...new Set(missing)] };
+  const body: Record<string, unknown> = {
+    clientKey: returnKey(device, ret.activityId, ret.number),
+    saleClientKey: saleKey(device, ret.activityId, ret.originalNumber),
+    returnedAt: (ret.returnedAt ?? ret.at).toISOString(),
+    lines: ret.lines.map(l => ({
+      itemId: kayanItemOf(l.itemId),
+      quantity: String(l.qty * (l.unitFactor > 0 ? l.unitFactor : 1)),
+    })),
+  };
+  if (ret.refundCashPiasters > 0) body.cashAmount = fromPiasters(ret.refundCashPiasters);
+  if (ret.refundCardPiasters > 0) body.cardAmount = fromPiasters(ret.refundCardPiasters);
+  return { body, missing: [] };
+}
+
 /** One line for the screen when KAYAN's value replaced a different local one. */
 export function overwriteNote(name: string, what: string, was: string, now: string): string {
   return `«${name}»: ${what} كان ${was} في لايت واتغيّر لـ ${now} لأن المروه هو الأساس.`;

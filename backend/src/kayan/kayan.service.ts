@@ -5,13 +5,13 @@ import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 import { audit } from '../common/audit';
 import { activityId, runInActivity } from '../common/activity-context';
-import { normalizeServerUrl, overwriteNote, toKayanSale, toPiasters } from './kayan-map';
+import { normalizeServerUrl, overwriteNote, returnKey, toKayanReturn, toKayanSale, toPiasters } from './kayan-map';
 
 /** Settings keys. All of them empty = Lite is not connected and behaves exactly as it always did. */
 const K = {
   server: 'kayanServer', device: 'kayanDevice', user: 'kayanUser', pass: 'kayanPass', activity: 'kayanActivity',
   company: 'kayanCompanyId', lastSync: 'kayanLastSync', lastError: 'kayanLastError', lastSaleId: 'kayanLastSaleId',
-  overwrites: 'kayanOverwrites', connected: 'kayanConnected',
+  overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
 } as const;
 
 const BATCH = 50;
@@ -104,6 +104,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // only sales made from now on are sent: what was sold before stays Lite's own
     const last = await this.db.sale.findFirst({ orderBy: { id: 'desc' }, select: { id: true } });
     await this.put(K.lastSaleId, String(last?.id ?? 0));
+    await this.put(K.lastReturnId, String(last?.id ?? 0));
     await this.put(K.overwrites, '[]');
     await this.put(K.lastError, '');
     await audit(this.db, { action: 'kayan_pair', detail: `ربط لايت بسيرفر المروه (${url})` });
@@ -139,9 +140,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (!base.configured) return base;
     const act = Number(await this.get(K.activity)) || 0;
     const queue = await this.db.kayanSale.findMany({ where: { activityId: act, status: { not: 'SYNCED' } }, orderBy: { saleId: 'asc' }, take: 50 });
+    // The returns wait in their own list, with the same answers a sale gets.
+    const returns = await this.db.kayanReturn.findMany({ where: { activityId: act, status: { not: 'SYNCED' } }, orderBy: { returnId: 'asc' }, take: 50 });
     let overwrites: string[] = [];
     try { overwrites = JSON.parse((await this.get(K.overwrites)) || '[]'); } catch { /* keep empty */ }
-    return { ...base, server: await this.get(K.server), device: await this.get(K.device), lastError: (await this.get(K.lastError)) || null, queue, overwrites };
+    return { ...base, server: await this.get(K.server), device: await this.get(K.device), lastError: (await this.get(K.lastError)) || null, queue, returns, overwrites };
   }
 
   // ─────────────────────────────────────────────────────────────── sync ──
@@ -416,7 +419,10 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
 
     // 2. send what waits
     const waiting = await this.db.kayanSale.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { saleId: 'asc' }, take: BATCH });
-    if (!waiting.length) return;
+    if (!waiting.length) {
+      await this.pushReturns(act, device);
+      return;
+    }
     const maps = await this.db.kayanItem.findMany({ where: { activityId: act } });
     const kayanOf = new Map(maps.map(m => [m.itemId, m.kayanId]));
     // A till item is not the office's item: the two catalogues are separate.
@@ -462,5 +468,87 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       const status = r.status === 'SETTLING' ? 'PENDING' : String(r.status);
       await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { ...base, status, invoiceNumber: r.invoiceNumber ?? null, reason: r.reason ?? null, message: r.message ?? null } });
     }
+    // A return waits for its sale: sending it in the same run, after the
+    // sales, is what lets a return rung offline in the same shift land.
+    await this.pushReturns(act, device);
+  }
+
+  /**
+   * Sends the returns the till rung, oldest first, with the same key rules a
+   * sale uses. A return whose sale has not reached the office waits: KAYAN
+   * answers PENDING and the next run tries it again.
+   */
+  private async pushReturns(act: number, device: string) {
+    const from = Number(await this.get(K.lastReturnId)) || 0;
+    const fresh = await this.db.sale.findMany({ where: { id: { gt: from }, returnOfId: { not: null } }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
+    for (const s of fresh) {
+      await this.db.kayanReturn.create({ data: { returnId: s.id, activityId: act, clientKey: returnKey(device, act, s.number) } }).catch(() => undefined);
+    }
+    if (fresh.length) await this.put(K.lastReturnId, String(fresh[fresh.length - 1].id));
+
+    const waiting = await this.db.kayanReturn.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { returnId: 'asc' }, take: BATCH });
+    if (!waiting.length) return;
+
+    const maps = await this.db.kayanItem.findMany({ where: { activityId: act } });
+    const kayanOf = new Map(maps.map(m => [m.itemId, m.kayanId]));
+    const mirror = await this.db.companyItem.findMany({ where: { activityId: act } });
+    const kayanByBarcode = new Map(mirror.filter(m => m.barcode).map(m => [String(m.barcode), m.kayanId]));
+    const kayanByCode = new Map(mirror.filter(m => m.code).map(m => [String(m.code), m.kayanId]));
+    const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
+    for (const row of waiting) {
+      const ret = await this.db.sale.findUnique({ where: { id: row.returnId }, include: { lines: true } });
+      if (!ret) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_MISSING', message: 'المرتجع مش موجود على الجهاز.' } }); continue; }
+      if (ret.status !== 'POSTED' || !ret.returnOfId) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_NOT_POSTED', message: 'المرتجع اتلغى قبل ما يتبعت.' } }); continue; }
+      const original = await this.db.sale.findUnique({ where: { id: ret.returnOfId }, select: { id: true, number: true } });
+      if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.' } }); continue; }
+      const itemIds = [...new Set(ret.lines.map(l => l.itemId))];
+      const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
+      const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
+      const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
+      const kayanFor = (liteItemId: number) => {
+        const known = kayanOf.get(liteItemId);
+        if (known) return known;
+        const barcode = barcodeOf.get(liteItemId);
+        const byBarcode = barcode ? kayanByBarcode.get(barcode) : undefined;
+        if (byBarcode) return byBarcode;
+        const code = codeOf.get(liteItemId);
+        return code ? kayanByCode.get(code) : undefined;
+      };
+      const m = toKayanReturn({ ...ret, originalNumber: original.number }, device, kayanFor);
+      if (!m.body) {
+        await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. المرتجع محفوظ ومستني قرار من المكتب: الصنف يرجع ولا المرتجع يتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
+        continue;
+      }
+      bodies.push({ row, body: m.body });
+    }
+    if (!bodies.length) return;
+
+    const answer = await this.call('POST', '/pos/returns', { batchKey: `${device}-RB${Date.now()}-${randomBytes(3).toString('hex')}`, returns: bodies.map(b => b.body) });
+    const results = new Map<string, any>((answer?.returns ?? []).map((r: any) => [r.clientKey, r]));
+    for (const { row } of bodies) {
+      const r = results.get(row.clientKey);
+      const base = { tries: { increment: 1 }, lastTryAt: new Date() };
+      if (!r) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: base }); continue; }
+      const status = r.status === 'SETTLING' ? 'PENDING' : String(r.status);
+      await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { ...base, status, returnNumber: r.returnNumber ?? null, reason: r.reason ?? null, message: r.message ?? null } });
+    }
+  }
+
+  /**
+   * A manager sends one return again, exactly as one sale is sent again. A
+   * return the office needs a decision on is not retried here: that answer
+   * comes from the office, not from pressing the button again.
+   */
+  async retryReturn(returnId: number) {
+    const act = Number(await this.get(K.activity)) || 0;
+    const row = await this.db.kayanReturn.findFirst({ where: { activityId: act, returnId } });
+    if (!row) fail('المرتجع ده مش موجود في قائمة الإرسال.', 'حدّث الشاشة وحاول تاني.');
+    if (row!.status === 'SYNCED') return { returnId, status: 'SYNCED', requeued: false };
+    if (row!.status === 'DECISION') {
+      fail('المرتجع ده مستني قرار من المكتب (صنف اتشال من المروه).', 'مش بيتبعت تاني من الكاشير؛ القرار من المكتب.');
+    }
+    await this.db.kayanReturn.update({ where: { returnId }, data: { status: 'PENDING', reason: null, message: null } });
+    await audit(this.db, { action: 'kayan_retry_return', detail: `إعادة إرسال مرتجع واحد (${returnId})` });
+    return { returnId, status: 'PENDING', requeued: true };
   }
 }

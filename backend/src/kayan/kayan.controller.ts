@@ -20,6 +20,8 @@ export class KayanController {
   @Need('settings') @Delete('pair') unpair() { return this.s.unpair(); }
   /// One held sale, sent again on its own, by the manager.
   @Need('settings') @Post('retry/:saleId') retry(@Param('saleId') saleId: string) { return this.s.retrySale(Number(saleId)); }
+  /// One held return, sent again on its own, by the manager.
+  @Need('settings') @Post('retry-return/:returnId') retryReturn(@Param('returnId') returnId: string) { return this.s.retryReturn(Number(returnId)); }
   @Need('settings') @Get('resend/preview') preview(@Query('days') days?: string) { return this.s.resendPreview(Number(days ?? 30)); }
   @Need('settings') @Post('resend') resend(@Body() b: { days?: number }) { return this.s.resend(Number(b?.days ?? 30)); }
 }

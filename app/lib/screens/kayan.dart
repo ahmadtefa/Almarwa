@@ -65,6 +65,20 @@ class _KayanScreenState extends State<KayanScreen> {
     }
   }
 
+  /// One held return, sent again on its own, the way one sale is.
+  Future<void> _retryReturn(int returnId) async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.post('/kayan/retry-return/$returnId', {});
+      await _load(silent: true);
+      await _syncNow();
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _scan() async {
     setState(() { _scanning = true; _serverMsg = 'بدوّر على المروه في الشبكة...'; });
     final mine = _lan ?? await localLanAddresses();
@@ -195,6 +209,7 @@ class _KayanScreenState extends State<KayanScreen> {
     final decisions = (_status?['decisions'] as num?)?.toInt() ?? 0;
     final lastSync = DateTime.tryParse('${_status?['lastSync']}')?.toLocal();
     final queue = (_status?['queue'] as List?) ?? const [];
+    final returns = (_status?['returns'] as List?) ?? const [];
     final overwrites = ((_status?['overwrites'] as List?) ?? const []).map((e) => '$e').toList();
     final lastError = (_status?['lastError'] as String?) ?? '';
 
@@ -218,22 +233,29 @@ class _KayanScreenState extends State<KayanScreen> {
           OutlinedButton.icon(key: const Key('kayanRetry'), onPressed: _busy ? null : _syncNow, icon: const Icon(Icons.refresh), label: const Text('إعادة المحاولة')),
         ]),
         const SizedBox(height: 8),
-        for (final row in queue.take(50)) ListTile(
-          key: ValueKey('kayanRow-${row['saleId']}'),
-          dense: true, contentPadding: EdgeInsets.zero,
-          leading: Icon(switch ('${row['status']}') { 'SYNCED' => Icons.check_circle, 'DECISION' => Icons.help, 'REFUSED' => Icons.cancel, 'HELD' => Icons.pause_circle, _ => Icons.schedule }, size: 20),
-          title: Text('فاتورة رقم ${row['saleId']}  ·  ${queueStatusLabel('${row['status']}')}'),
-          subtitle: Text(reasonText(row['reason'] as String?, row['message'] as String?)),
-          trailing: row['invoiceNumber'] != null
-              ? Text('${row['invoiceNumber']}', textDirection: TextDirection.ltr, style: th.textTheme.bodySmall)
-              : (('${row['status']}' == 'HELD' || '${row['status']}' == 'REFUSED')
-                  ? IconButton(
-                      key: ValueKey('kayanRetryOne-${row['saleId']}'),
-                      tooltip: 'إرسال الفاتورة دي لوحدها',
-                      onPressed: _busy ? null : () => _retryOne(row['saleId'] as int),
-                      icon: const Icon(Icons.send, size: 18),
-                    )
-                  : null),
+        for (final row in queue.take(50)) _queueRow(
+          th,
+          key: 'kayanRow-${row['saleId']}',
+          status: '${row['status']}',
+          title: 'فاتورة رقم ${row['saleId']}  ·  ${queueStatusLabel('${row['status']}')}',
+          reason: reasonText(row['reason'] as String?, row['message'] as String?),
+          tries: (row['tries'] as num?)?.toInt() ?? 0,
+          lastTryAt: DateTime.tryParse('${row['lastTryAt']}')?.toLocal(),
+          number: row['invoiceNumber'] as String?,
+          retryKey: 'kayanRetryOne-${row['saleId']}',
+          onRetry: () => _retryOne(row['saleId'] as int),
+        ),
+        for (final row in returns.take(50)) _queueRow(
+          th,
+          key: 'kayanReturnRow-${row['returnId']}',
+          status: '${row['status']}',
+          title: 'مرتجع رقم ${row['returnId']}  ·  ${queueStatusLabel('${row['status']}')}',
+          reason: reasonText(row['reason'] as String?, row['message'] as String?),
+          tries: (row['tries'] as num?)?.toInt() ?? 0,
+          lastTryAt: DateTime.tryParse('${row['lastTryAt']}')?.toLocal(),
+          number: row['returnNumber'] as String?,
+          retryKey: 'kayanRetryReturn-${row['returnId']}',
+          onRetry: () => _retryReturn(row['returnId'] as int),
         ),
       ]),
       if (overwrites.isNotEmpty) ...[
@@ -256,6 +278,45 @@ class _KayanScreenState extends State<KayanScreen> {
         OutlinedButton.icon(key: const Key('kayanUnpair'), onPressed: _busy ? null : _unpair, icon: const Icon(Icons.link_off), label: const Text('إلغاء الاقتران')),
       ]),
     ];
+  }
+
+  /// One row of the queue, for a sale and for a return alike: the same icon,
+  /// the same status words, the same attempts line when it needs a person, and
+  /// the same «إعادة الترحيل».
+  Widget _queueRow(
+    ThemeData th, {
+    required String key,
+    required String status,
+    required String title,
+    required String reason,
+    required int tries,
+    required DateTime? lastTryAt,
+    required String? number,
+    required String retryKey,
+    required VoidCallback onRetry,
+  }) {
+    return ListTile(
+      key: ValueKey(key),
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(switch (status) { 'SYNCED' => Icons.check_circle, 'DECISION' => Icons.help, 'REFUSED' => Icons.cancel, 'HELD' => Icons.pause_circle, _ => Icons.schedule }, size: 20),
+      title: Text(title),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(reason),
+        if (queueRowFailed(status) && tries > 0)
+          Text(attemptsLine(tries, lastTryAt), key: ValueKey('kayanTries-$key'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.outline)),
+      ]),
+      trailing: number != null
+          ? Text(number, textDirection: TextDirection.ltr, style: th.textTheme.bodySmall)
+          : (queueRowFailed(status)
+              ? IconButton(
+                  key: ValueKey(retryKey),
+                  tooltip: 'إعادة الترحيل',
+                  onPressed: _busy ? null : onRetry,
+                  icon: const Icon(Icons.send, size: 18),
+                )
+              : null),
+    );
   }
 }
 

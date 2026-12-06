@@ -39,6 +39,21 @@ void main() {
     expect(queueStatusLabel('SYNCED'), 'اتسجلت في المروه');
   });
 
+  test('a failed row says how many times it was tried and when', () {
+    expect(attemptsPhrase(1), 'محاولة واحدة');
+    expect(attemptsPhrase(2), 'محاولتين');
+    expect(attemptsPhrase(3), '3 محاولات');
+    expect(attemptsPhrase(11), '11 محاولة');
+    expect(attemptsLine(3, DateTime(2026, 12, 6, 14, 32)), '3 محاولات · آخر محاولة 14:32');
+    expect(attemptsLine(1, null), 'محاولة واحدة · آخر محاولة لسه ماحصلش');
+    for (final status in ['HELD', 'REFUSED', 'DECISION']) {
+      expect(queueRowFailed(status), isTrue, reason: status);
+    }
+    for (final status in ['PENDING', 'SYNCED']) {
+      expect(queueRowFailed(status), isFalse, reason: status);
+    }
+  });
+
   test('the clock on the connection card is the shop clock', () {
     expect(clockText(null), 'لسه ماحصلش');
     expect(clockText(DateTime(2026, 12, 5, 9, 4)), '09:04');
