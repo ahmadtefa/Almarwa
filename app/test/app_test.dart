@@ -98,7 +98,7 @@ void main() {
 }
 
 void licenseTests() {
-  testWidgets('expired licence opens activation screen first; shows device code', (t) async {
+  testWidgets('expired licence: the shop opens with a red bar, and activation is one click away', (t) async {
     SharedPreferences.setMockInitialValues({});
     final client = MockClient((req) async {
       if (req.url.path == '/auth/login') {
@@ -114,6 +114,11 @@ void licenseTests() {
     await t.enterText(find.byKey(const Key('user')), 'admin');
     await t.enterText(find.byKey(const Key('pass')), 'whatever1');
     await t.tap(find.byKey(const Key('loginBtn')));
+    await t.pumpAndSettle();
+    // the owner reads his shop first: the bar says the trial ended, the data still opens
+    expect(find.byKey(const Key('licBanner')), findsOneWidget);
+    expect(find.textContaining('انتهت التجربة'), findsOneWidget);
+    await t.tap(find.byKey(const Key('licActivate')));
     await t.pumpAndSettle();
     expect(find.text('انتهت فترة التجربة أو الترخيص'), findsOneWidget);
     expect(find.text('KM-AAAA-BBBB-CCCC-DDDD'), findsOneWidget);
