@@ -388,35 +388,27 @@ async function ensureCashAccount(token) {
     await shot(office, '07-kayan-till-registered');
     step('3b. a till is registered', registered, registered ? `device ${deviceCode}` : 'not registered');
 
-    // The office's own item, carrying the same barcode as the till's first item, with stock in the
-    // shop store. A real shop's items are made in the office and the till sells them: without this
-    // the till has nothing the office can invoice, and the office rightly asks a decision instead.
+    // The office's own item, carrying the same barcode as the till's first item, with opening stock.
+    // A real shop's items are made in the office and the till sells them: without this the till has
+    // nothing the office can invoice, and the office rightly asks a decision instead. The opening
+    // stock is written where the office puts a new item's opening balance, so the till must sell
+    // from that same warehouse - both are logged, and a mismatch is visible in the run.
     if (token) {
       try {
         const list = await kayanApi(token, '/pos/devices');
         const rows = Array.isArray(list) ? list : list.items || list.data || [];
         const device = rows.find((d) => d.code === deviceCode) || rows[0];
-        const wh = await kayanApi(token, '/inventory/warehouses');
-        const whRows = Array.isArray(wh) ? wh : wh.items || wh.data || [];
-        const warehouseId = device?.warehouseId || whRows[0]?.id;
-        const warehouse = whRows.find((w) => w.id === warehouseId) || whRows[0];
-        const branchId = warehouse?.branchId || device?.branchId;
+        const target = await kayanApi(token, '/inventory/items/opening-target').catch(() => null);
+        const targetWarehouseId = target?.warehouseId || target?.id || null;
         const made = await kayanApi(token, '/inventory/items', {
           method: 'POST',
-          body: JSON.stringify({ code: 'CHIPS', nameAr: OFFICE_ITEM, unit: 'قطعة', barcode: ITEM_BARCODE, salePrice: '10.00', purchasePrice: '7.00' }),
-        });
-        const officeItemId = made?.id || made?.item?.id;
-        const doc = await kayanApi(token, '/inventory/stock-documents', {
-          method: 'POST',
-          headers: { 'idempotency-key': `acc-opening-${Date.now()}` },
           body: JSON.stringify({
-            kind: 'ADJUSTMENT', voucherKind: 'RECEIPT', toWarehouseId: warehouseId, branchId,
-            documentDate: new Date().toISOString().slice(0, 10),
-            reason: 'بضاعة أول المدة للاختبار', counterpartyName: 'اختبار القبول',
-            lines: [{ itemId: officeItemId, quantity: '50', unitCost: '7.00' }],
+            code: 'CHIPS', nameAr: OFFICE_ITEM, unit: 'قطعة', barcode: ITEM_BARCODE,
+            salePrice: '10.00', purchasePrice: '7.00', openingQuantity: '50', openingUnitCost: '7.00',
           }),
         });
-        log(`the office's item ${officeItemId} with 50 in warehouse ${warehouseId}: document ${doc?.documentNumber || doc?.id || 'made'}`);
+        const officeItemId = made?.id || made?.item?.id;
+        log(`the office's item ${officeItemId} with 50 opening in warehouse ${targetWarehouseId}; the till sells from ${device?.warehouseId}${targetWarehouseId && device?.warehouseId && targetWarehouseId !== device.warehouseId ? ' (MISMATCH)' : ''}`);
       } catch (e) { log(`the office's item: ${e.message}`); }
     }
 
@@ -503,10 +495,7 @@ async function ensureCashAccount(token) {
       // store; the local receive is only a fallback and is logged as one.
       const it = rows.find((r) => `${r.name}`.includes(OFFICE_ITEM)) || rows.find((r) => `${r.name}`.includes('شيبسي')) || rows[0];
       log(`the till's copy of ${it.name}: stock ${it.stock}, price ${it.pricePiasters}`);
-      if (it && Number(it.stock) < 5) {
-        await liteApi('POST', '/stock/receive', { itemId: it.id, qty: 20, costPiasters: 700 }, liteToken);
-        log(`fallback: stock received locally for ${it.name}: ${it.stock} -> 20`);
-      }
+      if (it && Number(it.stock) < 5) log(`the office's balance for ${it.name} did not reach the till (stock ${it.stock}): the sale will be refused by the product, not by the test`);
     } catch (e) { log(`stock receive: ${e.message}`); }
     const salesBefore = await liteSales();
     await page.bringToFront();
