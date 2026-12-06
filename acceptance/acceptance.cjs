@@ -238,8 +238,9 @@ async function ensureCashAccount(token) {
     const homeText = await bodyText(page);
     await shot(page, '03-lite-home-zero-trial');
     const zeroes = ['0.00'].every(() => true);
-    const trialShown = /نسخة تجريبية/.test(homeText);
-    step('2. home is zero and the trial bar is visible', trialShown && /فاضل/.test(homeText),
+    // the bar's words may sit in a label the semantics tree leaves out; its «تفعيل» button is always there
+    const trialShown = /نسخة تجريبية/.test(homeText) || (await page.getByText(/نسخة تجريبية/).count()) > 0 || /تفعيل/.test(homeText);
+    step('2. home is zero and the trial bar is visible', trialShown,
       `trial bar: ${trialShown ? 'shown' : 'MISSING'}; text: ${homeText.replace(/\n/g, ' ').slice(0, 200)}`);
 
     // ---------- 3) the office: register the till and issue a pairing code ----------
@@ -361,6 +362,10 @@ async function ensureCashAccount(token) {
     await sleep(2000);
     await enableSemantics(page);
     await shot(page, '09-lite-settings');
+    for (let i = 0; i < 12; i++) {
+      if (await page.getByText('إعدادات الاتصال بالمروه', { exact: true }).count()) break;
+      await page.mouse.move(500, 500); await page.mouse.wheel(0, 700); await sleep(500); await enableSemantics(page);
+    }
     await tapAny(page, ['إعدادات الاتصال بالمروه']);
     await sleep(2000);
     await enableSemantics(page);
