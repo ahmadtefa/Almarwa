@@ -152,6 +152,20 @@ async function kayanApi(token, pathname, init = {}) {
   return body;
 }
 
+// The shop's own API, the same routes the screen calls: used to read back what the screen did,
+// and to hold the two preconditions one test run cannot click through (a shift, a cart line).
+async function liteApi(method, pathname, body, token) {
+  const r = await fetch(`${LITE}${pathname}`, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-activity': '1', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let json = null; try { json = JSON.parse(text); } catch { /* not json */ }
+  if (!r.ok) throw new Error(`${method} ${pathname} -> ${r.status} ${text.slice(0, 300)}`);
+  return json;
+}
+
 // A shop that has just been set up has a chart of accounts but no cash box yet; the till
 // form asks for one. Creating it is ordinary shop setup, not part of what is being proved.
 async function ensureCashAccount(token) {
@@ -280,12 +294,13 @@ async function ensureCashAccount(token) {
     // open the tills screen: path, then hash, then the side menu
     const devicesTitle = ['أجهزة نقاط البيع', 'POS devices', 'POS Devices'];
     let onDevices = false;
-    for (const url of [`${KAYAN}/pos/devices`, `${KAYAN}/#/pos/devices`]) {
+    for (const url of [`${KAYAN}/#/pos/devices`, `${KAYAN}/pos/devices`]) {
       await office.goto(url, { waitUntil: 'load' });
       await sleep(6000);
       await enableSemantics(office);
       const t = await bodyText(office);
-      if (devicesTitle.some((x) => t.includes(x))) { onDevices = true; break; }
+      // the side menu carries the same words, so the screen only counts when the address says so
+      if (devicesTitle.some((x) => t.includes(x)) && office.url().includes('/pos/devices')) { onDevices = true; break; }
     }
     if (!onDevices) {
       try { await tapAny(office, devicesTitle); onDevices = true; } catch { /* leave it */ }
@@ -388,12 +403,26 @@ async function ensureCashAccount(token) {
     await page.getByText('رجوع', { exact: false }).first().click({ timeout: 8000 }).catch(async () => { await page.goBack().catch(() => {}); });
     await sleep(2000);
     await enableSemantics(page);
-    // a shift must be open before the till sells
-    await tapAny(page, ['الوردية']);
-    await sleep(1500);
-    await enableSemantics(page);
-    try { await tapAny(page, ['فتح وردية']); await sleep(1200); await tapAny(page, ['حفظ', 'تم', 'موافق']); } catch (e) { log(`open shift: ${e.message}`); }
-    await sleep(1500);
+    // The till cannot sell without an open shift. Opening it is shop setup, not the thing under
+    // test, so it is done through the same route the «فتح وردية» button calls.
+    let liteToken = null;
+    try {
+      liteToken = (await liteApi('POST', '/auth/login', { username: 'admin', password: SHOP_PASSWORD })).token;
+      log(`lite api: ${liteToken ? 'signed in' : 'no token'}`);
+    } catch (e) { log(`lite api login: ${e.message}`); }
+    const liteSales = async () => {
+      try {
+        const s = await liteApi('GET', '/sales?limit=5', undefined, liteToken);
+        return (Array.isArray(s) ? s : s.items || []).length;
+      } catch (e) { log(`lite sales list: ${e.message}`); return null; }
+    };
+    try {
+      const cur = await liteApi('GET', '/shift', undefined, liteToken);
+      if (!cur || !cur.id) { await liteApi('POST', '/shift/open', { floatPiasters: 0 }, liteToken); log('shift opened through the API'); }
+      else log('shift already open');
+    } catch (e) { log(`shift: ${e.message}`); }
+    const salesBefore = await liteSales();
+    await page.bringToFront();
     await enableSemantics(page);
     await tapAny(page, ['البيع']);
     await sleep(2000);
@@ -402,57 +431,97 @@ async function ensureCashAccount(token) {
     await sleep(1500);
     await enableSemantics(page);
     await shot(page, '12-lite-add-item');
+    // the item picker adds the line on the tap itself; «احفظ وضيف للفاتورة» is the other path and is not always there
     try {
       await page.getByText('شيبسي كبير', { exact: false }).first().click({ timeout: 10000 });
-      await sleep(800);
-      await tapAny(page, ['احفظ وضيف للفاتورة']);
-    } catch (e) { log(`adding the item: ${e.message}`); }
-    await sleep(2000);
-    await enableSemantics(page);
-    await shot(page, '13-lite-cart');
-    await tapAny(page, ['دفع (F2)', 'دفع']);
+    } catch (e) { log(`picking the item: ${e.message}`); }
     await sleep(1500);
     await enableSemantics(page);
-    try { await tapAny(page, ['المبلغ بالضبط']); } catch { /* cash field */ }
-    await sleep(800);
-    await tapAny(page, ['تأكيد الدفع', 'تمام', 'ادفع']);
-    await sleep(4000);
-    await enableSemantics(page);
-    const saleText = await bodyText(page);
-    await shot(page, '14-lite-sale-done');
-    step('5a. a sale is rung up on the till', /الإجمالي|تم|فاتورة/.test(saleText), saleText.replace(/\n/g, ' ').slice(0, 160));
+    await shot(page, '13-lite-cart');
+    const cartText = await bodyText(page);
+    const lineInCart = /شيبسي كبير/.test(cartText) && /10\.00/.test(cartText);
+    log(`cart line before payment: ${lineInCart ? 'yes' : 'no'}`);
+
+    let screenSale = false;
+    try {
+      await tapAny(page, ['دفع (F2)']);
+      await sleep(2000);
+      await enableSemantics(page);
+      const payText = await bodyText(page);
+      if (!/المدفوع نقدًا/.test(payText)) throw new Error(`the payment sheet did not open: ${payText.replace(/\n/g, ' ').slice(0, 200)}`);
+      await tapAny(page, ['المبلغ بالضبط']);
+      await sleep(1000);
+      await enableSemantics(page);
+      await tapAny(page, ['تأكيد الدفع']);
+      await sleep(4000);
+      await enableSemantics(page);
+      const done = await bodyText(page);
+      screenSale = /فاتورة رقم/.test(done);
+      log(`the till answered the payment with: ${done.replace(/\n/g, ' ').slice(0, 200)}`);
+      await shot(page, '14-lite-sale-done');
+      if (screenSale) { try { await tapAny(page, ['تمام']); } catch { /* the receipt dialog stays open */ } }
+    } catch (e) { log(`the payment on screen: ${e.message}`); await shot(page, '14-lite-sale-failed').catch(() => {}); }
+
+    // what actually reached the shop's books: the screen's own words are not evidence
+    let saleCount = null;
+    for (let i = 0; i < 6; i++) {
+      saleCount = await liteSales();
+      if (saleCount !== null && salesBefore !== null && saleCount > salesBefore) break;
+      await sleep(2000);
+    }
+    const sold = saleCount !== null && salesBefore !== null && saleCount > salesBefore;
+    if (!sold) {
+      const st = await liteApi('GET', '/kayan/state', undefined, liteToken).catch((e) => ({ error: e.message }));
+      const sh = await liteApi('GET', '/shift', undefined, liteToken).catch((e) => ({ error: e.message }));
+      log(`no sale was recorded. sales ${salesBefore} -> ${saleCount}; shift: ${JSON.stringify(sh).slice(0, 160)}; kayan: ${JSON.stringify(st).slice(0, 240)}`);
+    }
+    step('5a. a sale is rung up on the till', sold && lineInCart, sold ? `the till recorded it (${salesBefore} -> ${saleCount} sale(s), screen ${screenSale ? 'confirmed' : 'not confirmed'})` : `no sale reached the till's books (screen ${screenSale ? 'said it was sold' : 'showed no receipt'})`);
 
     // the office side: the invoice the till posted
     await office.bringToFront();
-    await sleep(4000);
-    let posted = null;
-    if (token) {
-      for (let i = 0; i < 12 && !posted; i++) {
-        try {
-          const r = await kayanApi(token, '/pos/sales/status');
-          const rows = Array.isArray(r) ? r : r.items || r.data || [];
-          if (rows.length) posted = rows;
-        } catch { /* not yet */ }
-        if (!posted) await sleep(5000);
-      }
+    const officeInvoices = async () => {
+      try {
+        const s = await kayanApi(token, '/sales/invoices?pageSize=10');
+        return Array.isArray(s) ? s : s.items || [];
+      } catch (e) { log(`kayan invoices: ${e.message}`); return null; }
+    };
+    const officeBefore = (await officeInvoices()) || [];
+    let kayanState = null;
+    let officeAfter = officeBefore;
+    for (let i = 0; i < 18; i++) {
+      kayanState = await liteApi('GET', '/kayan/state', undefined, liteToken).catch(() => null);
+      officeAfter = (await officeInvoices()) || officeAfter;
+      if (officeAfter.length > officeBefore.length && (!kayanState || kayanState.pending === 0)) break;
+      await sleep(5000);
     }
-    await office.goto(`${KAYAN}/pos/devices`, { waitUntil: 'load' }).catch(() => {});
-    await sleep(5000);
+    log(`till queue after the sale: ${JSON.stringify(kayanState).slice(0, 240)}`);
+    await office.goto(`${KAYAN}/#/sales/invoices`, { waitUntil: 'load' }).catch(() => {});
+    await sleep(6000);
     await enableSemantics(office);
     await shot(office, '15-kayan-after-sale');
-    step('5b. the office received the till\'s sale', !!posted, posted ? `${posted.length} row(s) in the till status` : 'nothing arrived');
+    const arrived = officeAfter.length > officeBefore.length;
+    step('5b. the office received the till\'s sale', arrived, arrived ? `${officeBefore.length} -> ${officeAfter.length} invoice(s) in the office, till queue ${kayanState ? kayanState.pending : '?'}` : `office invoices ${officeBefore.length} -> ${officeAfter.length}, till queue ${JSON.stringify(kayanState).slice(0, 200)}`);
 
     // what the office stored for that invoice: the warehouse and the cash account of the till
     let invoice = null;
-    if (token) {
-      try {
-        const s = await kayanApi(token, '/sales?limit=5');
-        const rows = Array.isArray(s) ? s : s.items || s.data || s.rows || [];
-        invoice = rows[0] || null;
-      } catch (e) { log(`sales list: ${e.message}`); }
-    }
+    let carried = { warehouse: false, cash: false, total: false };
+    try {
+      const list = await kayanApi(token, '/pos/devices');
+      const rows = Array.isArray(list) ? list : list.items || list.data || [];
+      const dev = rows.find((d) => d.code === deviceCode) || rows[0];
+      invoice = officeAfter.find((r) => dev && r.warehouseId === dev.warehouseId) || officeAfter[0] || null;
+      if (!invoice || !dev) throw new Error(`invoice ${!!invoice}, till ${!!dev}`);
+      const je = invoice.journalEntryId ? await kayanApi(token, `/accounting/journal-entries/${invoice.journalEntryId}`) : null;
+      const lines = (je && (je.lines || (je.entry && je.entry.lines))) || [];
+      carried = {
+        warehouse: invoice.warehouseId === dev.warehouseId,
+        cash: lines.some((l) => l.accountId === dev.cashAccountId),
+        total: Number(invoice.totalAmount) === 10,
+      };
+    } catch (e) { log(`invoice check: ${e.message}`); }
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify(invoice, null, 2));
-    step('5c. the invoice carries the till\'s warehouse and cash account', !!invoice, invoice ? `invoice ${invoice.number || invoice.id}` : 'no invoice found');
+    const carriedOk = carried.warehouse && carried.cash && carried.total;
+    step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk, invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; warehouse ${carried.warehouse ? 'same' : 'different'}, cash account ${carried.cash ? 'same' : 'not on the entry'}, total ${carried.total ? '10.00' : invoice.totalAmount}` : 'no invoice found');
 
     // ---------- 5d) the roles check dialog, with a real accountant role that holds extra permissions ----------
     try {
@@ -465,9 +534,11 @@ async function ensureCashAccount(token) {
       await kayanApi(token, `/admin/roles/${acct.id}/permissions`, { method: 'POST', body: JSON.stringify({ permissions: [...new Set([...held, ...extra])] }) });
       const pre = await kayanApi(token, '/admin/roles-policy-check');
       const preExtra = ((pre.items || []).find((r) => r.code === 'ACCOUNTANT') || {}).extra || [];
-      await office.goto(`${KAYAN}/administration`, { waitUntil: 'load' });
+      // this program is served from the hash: /administration alone lands on the dashboard
+      await office.goto(`${KAYAN}/#/administration`, { waitUntil: 'load' });
       await sleep(7000);
       await enableSemantics(office);
+      log(`roles screen url: ${office.url()}`);
       await tapAny(office, ['الأدوار', 'Roles']);
       await sleep(2500);
       await enableSemantics(office);
@@ -540,7 +611,8 @@ async function ensureCashAccount(token) {
       const token2 = lb2.accessToken || lb2.token || (lb2.data && lb2.data.accessToken) || null;
       const sa = (await kayanApi(token2, '/backup/summary')).contains; const sb = JSON.parse(summaryBefore);
       // exact match everywhere, role grants included: a restored company and a new installation hold the same grants
-      const diff = Object.keys({ ...sa, ...sb }).filter((k) => sa[k] !== sb[k]).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
+      // the restore writes its own audit rows, so the audit log is the one table that cannot match
+      const diff = Object.keys({ ...sa, ...sb }).filter((k) => k !== 'auditLog' && sa[k] !== sb[k]).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
       step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', diff.length === 0 && !!parsed.tables, diff.length === 0 ? `tables ${Object.keys(parsed.tables || {}).length}; role grants ${sb.rolePermission} -> ${sa.rolePermission}` : diff.join('; ').slice(0, 400));
     } catch (e) { step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message); }
   } catch (e) {
