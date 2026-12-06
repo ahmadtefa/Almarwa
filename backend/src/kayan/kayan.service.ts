@@ -182,35 +182,49 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const boot = await this.call('GET', '/pos/bootstrap');
     if (boot?.company?.id) await this.put(K.company, String(boot.company.id));
     const notes: string[] = [];
-    const maps = await this.db.kayanItem.findMany({ where: { activityId: act } });
-    const byKayan = new Map(maps.map(m => [m.kayanId, m.itemId]));
+    // The company's catalogue is copied, never merged: the till's own items,
+    // prices and stock stay exactly as they are. The copy is what a cashier
+    // with the permission may look at, and what a sale is matched against by
+    // barcode when the office has the same item.
     const stock = new Map<string, number>((boot.stock ?? []).map((s: any) => [String(s.itemId), Math.round(Number(s.quantity))]));
     for (const k of boot.items ?? []) {
-      const price = toPiasters(k.salePrice);
-      const barcode = k.barcode ? String(k.barcode) : null;
-      const active = k.isActive !== false;
-      let itemId = byKayan.get(k.id);
-      let item = itemId ? await this.db.item.findUnique({ where: { id: itemId } }) : null;
-      if (!item && barcode) item = await this.db.item.findFirst({ where: { barcode } });
-      if (!item) {
-        const created = await this.db.item.create({ data: { activityId: act, name: k.nameAr || k.nameEn || k.code, barcode, pricePiasters: price, active, stock: stock.get(k.id) ?? 0 } });
-        itemId = created.id;
-      } else {
-        itemId = item.id;
-        if (item.pricePiasters !== price) notes.push(overwriteNote(item.name, 'السعر', String(item.pricePiasters / 100), String(price / 100)));
-        const name = k.nameAr || k.nameEn || item.name;
-        if (item.name !== name) notes.push(overwriteNote(item.name, 'الاسم', item.name, name));
-        await this.db.item.update({ where: { id: item.id }, data: { name, pricePiasters: price, active, ...(barcode && item.barcode !== barcode ? { barcode } : {}) } });
-      }
-      if (!byKayan.has(k.id)) await this.db.kayanItem.create({ data: { activityId: act, kayanId: k.id, itemId: itemId! } }).catch(() => undefined);
+      const data = {
+        code: k.code ? String(k.code) : null,
+        barcode: k.barcode ? String(k.barcode) : null,
+        nameAr: k.nameAr ? String(k.nameAr) : null,
+        nameEn: k.nameEn ? String(k.nameEn) : null,
+        unit: k.unit ? String(k.unit) : null,
+        pricePiasters: toPiasters(k.salePrice),
+        stock: stock.get(String(k.id)) ?? 0,
+        active: k.isActive !== false,
+      };
+      await this.db.companyItem.upsert({
+        where: { activityId_kayanId: { activityId: act, kayanId: String(k.id) } },
+        create: { activityId: act, kayanId: String(k.id), ...data },
+        update: data,
+      });
     }
-    // An item that is gone from KAYAN is closed on the till: it can no longer be sold here, so no new sale is made for
-    // something the office deleted. Its old sales stay, named, in the queue for a person to decide on.
+    // An item the office deleted is marked inactive in the copy, not closed on
+    // the till: the till sells its own catalogue.
     const present = new Set<string>((boot.items ?? []).map((k: any) => String(k.id)));
-    const gone = maps.filter(m => !present.has(m.kayanId));
+    const stale = await this.db.companyItem.findMany({ where: { activityId: act, active: true } });
+    const gone = stale.filter((row) => !present.has(row.kayanId));
     if (gone.length) {
-      await this.db.item.updateMany({ where: { id: { in: gone.map(g => g.itemId) }, active: true }, data: { active: false } });
-      notes.push(`${gone.length} صنف اتشال من المروه، فاتقفل على الكاشير ومبقاش يتباع.`);
+      await this.db.companyItem.updateMany({ where: { activityId: act, kayanId: { in: gone.map((g) => g.kayanId) } }, data: { active: false } });
+    }
+    for (const c of boot.customers ?? []) {
+      const data = {
+        code: c.code ? String(c.code) : null,
+        nameAr: c.nameAr ? String(c.nameAr) : null,
+        nameEn: c.nameEn ? String(c.nameEn) : null,
+        phone: c.phone ? String(c.phone) : null,
+        active: c.isActive !== false,
+      };
+      await this.db.companyCustomer.upsert({
+        where: { activityId_kayanId: { activityId: act, kayanId: String(c.id) } },
+        create: { activityId: act, kayanId: String(c.id), ...data },
+        update: data,
+      });
     }
     for (const c of boot.cashiers ?? []) await this.takeCashier(c, notes);
     if (notes.length) {
@@ -334,12 +348,26 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (!waiting.length) return;
     const maps = await this.db.kayanItem.findMany({ where: { activityId: act } });
     const kayanOf = new Map(maps.map(m => [m.itemId, m.kayanId]));
+    // A till item is not the office's item: the two catalogues are separate.
+    // They meet on the barcode, which both sides already carry, so a sale of
+    // an item the office also has needs no hand-made mapping.
+    const mirror = await this.db.companyItem.findMany({ where: { activityId: act, barcode: { not: null } } });
+    const kayanByBarcode = new Map(mirror.map(m => [String(m.barcode), m.kayanId]));
     const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
     for (const row of waiting) {
       const sale = await this.db.sale.findUnique({ where: { id: row.saleId }, include: { lines: true, party: true, user: true } });
       if (!sale) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'البيعة مش موجودة في لايت.' } }); continue; }
       if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); continue; }
-      const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, id => kayanOf.get(id));
+      const itemIds = [...new Set(sale.lines.map(l => l.itemId))];
+      const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true } });
+      const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
+      const kayanFor = (liteItemId: number) => {
+        const known = kayanOf.get(liteItemId);
+        if (known) return known;
+        const barcode = barcodeOf.get(liteItemId);
+        return barcode ? kayanByBarcode.get(barcode) : undefined;
+      };
+      const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, kayanFor);
       if (!m.body) {
         await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. الفاتورة محفوظة ومستنية قرار من المكتب: الصنف يرجع ولا الفاتورة تتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
         continue;

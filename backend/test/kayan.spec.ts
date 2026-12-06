@@ -85,9 +85,13 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const r = await post('/kayan/pair', { server: '192.168.1.20:3000', deviceCode: 'POS-01', pairingCode: 'GOOD-CODE' });
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({ configured: true, connected: true, pending: 0 });
-    const tea = await db.item.findFirst({ where: { barcode: '7001' } });
-    teaId = tea!.id;
-    expect(tea).toMatchObject({ name: 'شاي كيان', pricePiasters: 1250, stock: 40 });
+    // The company's catalogue is a copy on the till, not the till's own items.
+    const copy = await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } });
+    expect(copy).toMatchObject({ nameAr: 'شاي كيان', pricePiasters: 1250, stock: 40 });
+    // The till's own item, with the same barcode the office uses.
+    const own = await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 1250, costPiasters: 900 });
+    teaId = own.body.id;
+    await post('/stock/receive', { itemId: teaId, qty: 40 }).expect(201);
     const u = await db.user.findUnique({ where: { username: 'mahmoud' } });
     expect(u).toMatchObject({ role: 'CASHIER', kayanUserId: 'k-user-1', mustChangePassword: false });
   });
@@ -196,14 +200,14 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await get('/kayan/status')).body).toMatchObject({ decisions: 1 });
   });
 
-  it('KAYAN wins a changed price and the screen says what was overwritten', async () => {
-    await db.item.update({ where: { id: teaId }, data: { pricePiasters: 9999 } });
+  it('a changed price in KAYAN changes the copy only, never the till price', async () => {
+    salePrice = '13.5000';
     await kayan.sync();
-    expect((await db.item.findUnique({ where: { id: teaId } }))!.pricePiasters).toBe(1250);
-    const note = (await get('/kayan/status')).body.overwrites[0];
-    expect(note).toContain('شاي كيان');
-    expect(note).toContain('99.99');
-    expect(note).toContain('12.5');
+    const copy = await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } });
+    expect(copy!.pricePiasters).toBe(1350);
+    const own = await db.item.findUnique({ where: { id: teaId } });
+    expect(own!.pricePiasters).toBe(1250);
+    expect((await kayan.status() as any).overwrites).toEqual([]);
   });
 
   it('a Lite badge that differs is replaced by KAYAN\'s, and the screen says so', async () => {
@@ -217,8 +221,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await request(h).post('/auth/badge-login').send({ code: 'EMP-0042' })).status).toBe(201);
   });
 
-  it('an item deleted in KAYAN is closed on the till and its sale waits for the office', async () => {
-    expect((await db.item.findUnique({ where: { id: teaId } }))!.active).toBe(true);
+  it('an item deleted in KAYAN is closed in the copy, and the till keeps selling its own', async () => {
     received = [];
     await post('/sales', { lines: [{ itemId: teaId, qty: 1 }], cashPiasters: 1250 }).expect(201);
     catalogue = false;
@@ -227,13 +230,12 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect(received).toHaveLength(1);
     const row = await db.kayanSale.findFirst({ where: { reason: 'POS_ITEM_NOT_FOUND' }, orderBy: { saleId: 'desc' } });
     expect(row).toMatchObject({ status: 'REFUSED' });
-    // and the item is closed on the till, so it cannot be sold again
-    expect((await db.item.findUnique({ where: { id: teaId } }))!.active).toBe(false);
-    const again = await post('/sales', { lines: [{ itemId: teaId, qty: 1 }], cashPiasters: 1250 });
-    expect(again.status).toBeGreaterThanOrEqual(400);
+    // the copy says the office no longer has it; the till's own item is untouched
+    expect((await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } }))!.active).toBe(false);
+    expect((await db.item.findUnique({ where: { id: teaId } }))!.active).toBe(true);
     catalogue = true;
     await kayan.sync();
-    expect((await db.item.findUnique({ where: { id: teaId } }))!.active).toBe(true);
+    expect((await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } }))!.active).toBe(true);
   });
 
   it('after the office restores an older backup the manager re-sends from the till, previewed, with no duplicates', async () => {

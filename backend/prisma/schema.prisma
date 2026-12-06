@@ -100,6 +100,9 @@ model User {
   shifts             Shift[]
   priceEditedLines   SaleLine[]         @relation("PriceEdits")
   alertDismissals    StockAlert[]       @relation("AlertDismissals")
+  /// Whether this person may look at the company's catalogue and customers on
+  /// the till. Read only, and only the owner or a manager can turn it on.
+  seesCompanyData Boolean @default(false)
 }
 
 model Setting {
@@ -595,6 +598,45 @@ model KayanItem {
 
   @@id([activityId, kayanId])
   @@index([activityId, itemId])
+}
+
+/// The company's item, as the till may look at it: a copy, read only.
+///
+/// The till's own catalogue is never touched by KAYAN - its items, prices and
+/// stock are its own. These rows exist so a cashier whose owner granted the
+/// permission can look at the company's catalogue, and so a till item can be
+/// matched to the office's item by its barcode when a sale is sent.
+model CompanyItem {
+  activityId    Int
+  kayanId       String
+  code          String?
+  barcode       String?
+  nameAr        String?
+  nameEn        String?
+  unit          String?
+  pricePiasters Int    @default(0)
+  stock         Int    @default(0)
+  active        Boolean @default(true)
+  updatedAt     DateTime @updatedAt
+
+  @@id([activityId, kayanId])
+  @@index([activityId, barcode])
+}
+
+/// The company's customer, copied for the same read-only look. The till's own
+/// customers are separate rows and are what its invoices are sold on.
+model CompanyCustomer {
+  activityId Int
+  kayanId    String
+  code       String?
+  nameAr     String?
+  nameEn     String?
+  phone      String?
+  active     Boolean @default(true)
+  updatedAt  DateTime @updatedAt
+
+  @@id([activityId, kayanId])
+  @@index([activityId, phone])
 }
 
 /// One Lite sale on its way to KAYAN. PENDING is waiting (no network, or settling); the others are KAYAN's answer.
