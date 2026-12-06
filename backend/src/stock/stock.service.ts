@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
+import { isPaired } from '../kayan/paired';
 import { audit } from '../common/audit';
 
 @Injectable()
@@ -17,6 +18,11 @@ export class StockService {
       const r = await tx.item.updateMany({ where: { id: itemId, stock: { gte: -qty } }, data: { stock: { increment: qty } } });
       if (r.count === 0) {
         const it = await tx.item.findUnique({ where: { id: itemId } });
+        // Paired, the balance is the office's balance, and the refusal is the
+        // office's own sentence (409 row 42).
+        if (await isPaired(tx)) {
+          fail(`الكمية المطلوبة أكبر من الرصيد المتاح من ${it?.name ?? itemId}، والبيع بالسالب مش ممكن.`, 'تقليل الكمية، أو مراجعة رصيد الصنف، أو استلام بضاعة الأول.');
+        }
         fail(`الكمية المطلوبة من «${it?.name ?? itemId}» أكبر من الرصيد (${it?.stock ?? 0}).`, 'قلّل الكمية أو سجّل استلام بضاعة الأول.');
       }
     } else {

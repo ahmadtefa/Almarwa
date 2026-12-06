@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConflictException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma.service';
@@ -6,14 +6,25 @@ import { fail } from '../common/errors';
 import { audit } from '../common/audit';
 import { activityId, runInActivity } from '../common/activity-context';
 import { normalizeServerUrl, overwriteNote, returnKey, toKayanReturn, toKayanSale, toPiasters } from './kayan-map';
+import { PairedText } from './paired-texts';
 
 /** Settings keys. All of them empty = Lite is not connected and behaves exactly as it always did. */
 const K = {
   server: 'kayanServer', device: 'kayanDevice', user: 'kayanUser', pass: 'kayanPass', activity: 'kayanActivity',
   company: 'kayanCompanyId', lastSync: 'kayanLastSync', lastError: 'kayanLastError', lastSaleId: 'kayanLastSaleId',
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
-  serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion',
+  serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
+  warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending',
 } as const;
+
+/// The till reads the office every 30 seconds; it sends on the queue's own
+/// cadence (710 row 38), never on the read cycle. The two are separate so a
+/// read can never start a posting, and a posting can never be delayed by one.
+const REFRESH_MS = 30_000;
+const PUSH_TICK_MS = 5_000;
+const PUSH_BACKOFF_SECONDS = [5, 15, 45, 120];
+const PUSH_SLOW_SECONDS = 30 * 60;
+const PUSH_MAX_TRIES = 8;
 
 /** One line of the office's answer to a batch: what became of one client key. */
 type AnswerRow = {
@@ -40,6 +51,7 @@ const BATCH = 50;
 export class KayanService implements OnModuleInit, OnModuleDestroy {
   constructor(private db: PrismaService) {}
   private timer?: NodeJS.Timeout;
+  private pushTimer?: NodeJS.Timeout;
   private busy = false;
   private access = '';
   /** For tests: replace the network. */
@@ -47,15 +59,36 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.KAYAN_SYNC === 'off') return;
-    this.timer = setInterval(() => { void this.sync().catch(() => undefined); }, 30_000);
+    // Read every 30 seconds: prices, items and the shop store's balance.
+    this.timer = setInterval(() => { void this.refresh().catch(() => undefined); }, REFRESH_MS);
     this.timer.unref?.();
+    // Send on the queue's own backoff, checked every 5 seconds.
+    this.pushTimer = setInterval(() => { void this.pushIfDue().catch(() => undefined); }, PUSH_TICK_MS);
+    this.pushTimer.unref?.();
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+    if (this.pushTimer) clearInterval(this.pushTimer);
+  }
 
   private async get(key: string): Promise<string> { return (await this.db.setting.findUnique({ where: { key } }))?.value ?? ''; }
   private async put(key: string, value: string) { await this.db.setting.upsert({ where: { key }, update: { value }, create: { key, value } }); }
 
   async configured(): Promise<boolean> { return (await this.get(K.server)) !== ''; }
+
+  /// Paired = the office knows this device (409 row 73: the device sells only
+  /// while it is paired; being offline is not the same as being unpaired).
+  async paired(): Promise<boolean> { return (await this.configured()) && (await this.get(K.device)) !== ''; }
+
+  /**
+   * While paired the office owns the catalogue: an edit from the till is
+   * refused with the words the owner's scenarios name, never silently
+   * dropped. Standalone Lite is untouched by this.
+   */
+  async refusePaired(what: 'priceEdit' | 'addItem' | 'removeItem'): Promise<void> {
+    if (!(await this.paired())) return;
+    throw new ConflictException(PairedText[what]);
+  }
 
   // ───────────────────────────────────────────────────────────── network ──
 
@@ -75,6 +108,12 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     };
     let r = await run();
     if (r.status === 401 && auth) { await this.login(); r = await run(); }
+    // The office can stop recognising this device (409 row 73). The till then
+    // stops selling with the owner's words (scenario 5.6) until the office
+    // accepts it again - being offline never does this, only the office does.
+    const code = String(r.json?.code ?? '');
+    if (r.status === 403 && /DEVICE/i.test(code)) await this.put('kayanDeviceRevoked', '1');
+    else if (r.status < 400 && path === '/pos/bootstrap') await this.put('kayanDeviceRevoked', '');
     if (r.status >= 400) {
       const msg = (Array.isArray(r.json?.message) ? r.json.message.join(' ') : r.json?.message) ?? `HTTP ${r.status}`;
       throw Object.assign(new Error(String(msg)), { status: r.status, code: r.json?.code });
@@ -125,6 +164,19 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
 
   /** Forget the connection. Local items, users and sales stay exactly as they are. */
   async unpair() {
+    // Owner decision (1069): the link is not cut while the office is still
+    // owed a sale or a return - those rows would have nowhere to go, and the
+    // till would lose the record of what it sold.
+    const act = Number(await this.get(K.activity)) || 0;
+    if (await this.configured()) {
+      const waiting = (await this.db.kayanSale.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD', 'DECISION'] } } }))
+        + (await this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD', 'DECISION'] } } }));
+      if (waiting > 0) {
+        throw new ConflictException(
+          `المشكلة: فيه ${waiting} فاتورة أو مرتجع مش اترحّل، وفك التوصيل مش ممكن قبلهم.\n` +
+          'طريقة التصحيح: رحّل الفواتير والمرتجعات الأول، وبعدها افك التوصيل.');
+      }
+    }
     for (const k of Object.values(K)) await this.db.setting.deleteMany({ where: { key: k } });
     this.access = '';
     await audit(this.db, { action: 'kayan_unpair', detail: 'فصل لايت عن سيرفر المروه' });
@@ -147,12 +199,25 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['HELD', 'REFUSED'] } } }),
       this.db.kayanReturn.count({ where: { activityId: act, status: 'DECISION' } }),
     ]);
+    const lastRefresh = (await this.get(K.lastRefresh)) || '';
+    const stale = lastRefresh ? (Date.now() - new Date(lastRefresh).getTime()) > 24 * 3600 * 1000 : true;
+    const notices = {
+      // 5.7: the read failed, the till is running on its own copy.
+      refreshFailed: (await this.get(K.connected)) === '0' && (await this.get(K.lastError)) !== '',
+      // 5.8: the customer copy is older than 24 hours (409 row 165). A notice, never a lock.
+      customersStale: stale,
+      // 5.6: the office does not recognise the device.
+      deviceRevoked: (await this.get('kayanDeviceRevoked')) !== '',
+      lastRefresh,
+    };
     const pending = salePending + returnPending;
     const failed = saleFailed + returnFailed;
     const decisions = saleDecisions + returnDecisions;
     return {
       configured: true,
+      paired: (await this.get(K.device)) !== '',
       connected: (await this.get(K.connected)) === '1',
+      notices,
       pending,
       failed,
       decisions,
@@ -176,6 +241,62 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ─────────────────────────────────────────────────────────────── sync ──
+
+  /**
+   * Read the office and change nothing at the office: the catalogue, the
+   * prices, the shop store's balance and the warehouses. This is what runs
+   * every 30 seconds; it never starts a posting, so a read cycle can never
+   * reorder the queue or turn a failure into a retry.
+   */
+  async refresh(): Promise<unknown> {
+    if (this.busy || !(await this.configured())) return this.state();
+    if (await this.versionProblem()) {
+      await this.refreshVersions();
+      if (await this.versionProblem()) return this.state();
+    }
+    this.busy = true;
+    const act = Number(await this.get(K.activity)) || 0;
+    try {
+      await runInActivity(act, async () => {
+        try {
+          await this.pull(act);
+          await this.put(K.connected, '1');
+          await this.put(K.lastError, '');
+          await this.put(K.lastRefresh, new Date().toISOString());
+        } catch (e: any) {
+          await this.put(K.connected, '0');
+          await this.put(K.lastError, `${e?.message ?? e}`.slice(0, 300));
+        }
+      });
+    } finally { this.busy = false; }
+    return this.state();
+  }
+
+  /// Sends only when the queue's own clock says it is due: 5s, 15s, 45s,
+  /// 2 minutes, then every 30 minutes, eight tries in all (710 row 38).
+  private async pushIfDue(): Promise<void> {
+    if (this.busy || !(await this.configured())) return;
+    if (await this.versionProblem()) return;
+    const act = Number(await this.get(K.activity)) || 0;
+    const due = await this.nextPushDueAt(act);
+    if (!due || due.getTime() > Date.now()) return;
+    await this.sync();
+  }
+
+  private async nextPushDueAt(act: number): Promise<Date | null> {
+    const [sales, returns] = await Promise.all([
+      this.db.kayanSale.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { saleId: 'asc' }, take: 1, select: { tries: true, lastTryAt: true } }),
+      this.db.kayanReturn.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { returnId: 'asc' }, take: 1, select: { tries: true, lastTryAt: true } }),
+    ]);
+    const waiting = [...sales, ...returns].filter((row) => row.tries < PUSH_MAX_TRIES);
+    if (!waiting.length) return null;
+    const times = waiting.map((row) => {
+      const tried = row.lastTryAt ? row.lastTryAt.getTime() : Date.now();
+      const wait = row.tries < PUSH_BACKOFF_SECONDS.length ? PUSH_BACKOFF_SECONDS[row.tries] : PUSH_SLOW_SECONDS;
+      return tried + wait * 1000;
+    });
+    return new Date(Math.min(...times));
+  }
 
   /** Pull the catalogue and cashiers, then push the sales. Safe to call at any time: one run at a time, never throws. */
   async sync() {
@@ -269,6 +390,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     await this.put(K.serverVersion, String(boot?.serverVersion ?? ''));
     await this.put(K.minClientVersion, String(boot?.minClientVersion ?? ''));
     if (boot?.company?.id) await this.put(K.company, String(boot.company.id));
+    // Every warehouse in the office, with the shop store marked: the till shows
+    // them all and sells from the shop store only (scenario 4.3).
+    if (Array.isArray(boot?.warehouses)) await this.put(K.warehouses, JSON.stringify(boot.warehouses));
     const notes: string[] = [];
     // The company's catalogue is copied, never merged: the till's own items,
     // prices and stock stay exactly as they are. The copy is what a cashier
@@ -314,6 +438,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         update: data,
       });
     }
+    // Paired, the office's catalogue is the catalogue the till sells from:
+    // pulled items are real items, not a display copy (owner decision 1068-1).
+    if (await this.paired()) notes.push(...await this.mirrorCatalogue(act, boot));
     for (const c of boot.cashiers ?? []) await this.takeCashier(c, notes);
     if (notes.length) {
       let old: string[] = [];
@@ -321,6 +448,96 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       await this.put(K.overwrites, JSON.stringify([...notes, ...old].slice(0, 50)));
       for (const n of notes) await audit(this.db, { action: 'kayan_overwrite', detail: n });
     }
+  }
+
+  /**
+   * The office's items become the till's items: same names, same prices, and
+   * the shop store's balance. Matching is by the mapping we already keep, then
+   * the barcode, then the code - so an item the shop made before pairing is
+   * reused instead of duplicated, and nothing local is ever deleted.
+   *
+   * The balance written is the office's balance minus what the till has sold
+   * but not yet posted, so a queued sale is not shown as stock twice.
+   */
+  private async mirrorCatalogue(act: number, boot: any): Promise<string[]> {
+    const notes: string[] = [];
+    const stock = new Map<string, number>((boot.stock ?? []).map((s: any) => [String(s.itemId), Number(s.quantity)]));
+    const waiting = await this.pendingQuantities(act);
+    const known = new Map<string, number>();   // kayanId -> local item id
+    for (const row of await this.db.kayanItem.findMany({ where: { activityId: act } })) known.set(row.kayanId, row.itemId);
+
+    for (const k of boot.items ?? []) {
+      const kayanId = String(k.id);
+      const barcode = k.barcode ? String(k.barcode) : null;
+      const code = k.code ? String(k.code) : null;
+      const name = String(k.nameAr ?? k.nameEn ?? '').trim() || 'صنف';
+      const price = toPiasters(k.salePrice);
+      const active = k.isActive !== false;
+      const balance = Math.max(0, Math.round(stock.get(kayanId) ?? 0) - (waiting.get(kayanId) ?? 0));
+
+      let itemId = known.get(kayanId) ?? null;
+      if (itemId) {
+        const gone = await this.db.item.findFirst({ where: { activityId: act, id: itemId }, select: { id: true } });
+        if (!gone) itemId = null;
+      }
+      if (!itemId && barcode) {
+        const same = await this.db.item.findFirst({ where: { activityId: act, barcode }, select: { id: true } });
+        if (same) itemId = same.id;
+      }
+      if (!itemId && code) {
+        const same = await this.db.item.findFirst({ where: { activityId: act, code }, select: { id: true } });
+        if (same) itemId = same.id;
+      }
+
+      if (!itemId) {
+        const made = await this.db.item.create({
+          data: {
+            activityId: act, name, code, barcode, pricePiasters: price, costPiasters: 0,
+            unit: k.unit ? String(k.unit) : 'قطعة', stock: balance, active,
+          },
+          select: { id: true },
+        });
+        itemId = made.id;
+      } else {
+        // The office's name, price and status win; the shop's own fields (cost,
+        // shelf, min stock, units) are left exactly as the shop set them.
+        await this.db.item.update({
+          where: { id: itemId },
+          data: { name, pricePiasters: price, active, stock: balance, ...(code ? { code } : {}), ...(barcode ? { barcode } : {}) },
+        });
+      }
+      await this.db.kayanItem.upsert({
+        where: { activityId_kayanId: { activityId: act, kayanId } },
+        create: { activityId: act, kayanId, itemId },
+        update: { itemId },
+      });
+    }
+    return notes;
+  }
+
+  /// What the till has sold but not yet posted, in base units, per office item.
+  private async pendingQuantities(act: number): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const rows = await this.db.kayanSale.findMany({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } }, select: { saleId: true } });
+    if (!rows.length) return out;
+    const lines = await this.db.saleLine.findMany({
+      where: { saleId: { in: rows.map((r) => r.saleId) } },
+      select: { itemId: true, qty: true, unitFactor: true },
+    });
+    const map = await this.db.kayanItem.findMany({ where: { activityId: act } });
+    const byItem = new Map<number, string>();
+    for (const m of map) byItem.set(m.itemId, m.kayanId);
+    for (const line of lines) {
+      const kayanId = byItem.get(line.itemId);
+      if (!kayanId) continue;
+      out.set(kayanId, (out.get(kayanId) ?? 0) + line.qty * (line.unitFactor || 1));
+    }
+    return out;
+  }
+
+  /** The office's warehouses, as the last read saw them. Read only. */
+  async warehouses(): Promise<any[]> {
+    try { return JSON.parse((await this.get(K.warehouses)) || '[]'); } catch { return []; }
   }
 
   /** A KAYAN cashier becomes a Lite cashier. KAYAN's badge is accepted at the till; if Lite had a different one, KAYAN's wins and the screen says so. */

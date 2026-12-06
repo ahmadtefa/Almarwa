@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
+import { isPaired, saleRefusal } from '../kayan/paired';
 import { lineAmount } from '../common/money';
 import { AuthService } from '../auth/auth.service';
 import { can } from '../auth/permissions';
@@ -56,6 +57,10 @@ export class SalesService {
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية بالضغط على «فتح وردية» وبعدين ابدأ البيع.');
 
+    // A device the office no longer recognises does not sell (409 row 73, scenario 5.6).
+    const refused = await saleRefusal(this.db);
+    if (refused) fail(refused.problem, refused.fix, 409);
+
     return this.db.$transaction(async tx => {
       const ids = [...new Set(input.lines.map(l => l.itemId))].sort((a, b) => a - b); // fixed order: no deadlocks
       const items = await tx.item.findMany({ where: { id: { in: ids }, active: true } });
@@ -97,6 +102,14 @@ export class SalesService {
       }
       let subtotal = 0, grossAll = 0, lineDiscAll = 0;
       const overriddenLines: string[] = [];
+      // Paired, the office owns the item: a stopped item is refused with the
+      // office's own words (409 row 70) instead of a generic line.
+      if (await isPaired(tx)) {
+        for (const l of input.lines.filter(x => !byId.get(x.itemId))) {
+          const row = await tx.item.findUnique({ where: { id: l.itemId }, select: { name: true } });
+          if (row) fail(`الصنف ${row.name} موقوف، ومش هينفع يتباع.`, 'حذف الصنف من الفاتورة، أو تفعيله من شاشة الأصناف لو مسموح.');
+        }
+      }
       const lines = input.lines.map(l => {
         const it = byId.get(l.itemId);
         if (!it) fail('صنف في الفاتورة مش موجود أو متوقف.', 'احذفه من الفاتورة وجرّب تاني.');

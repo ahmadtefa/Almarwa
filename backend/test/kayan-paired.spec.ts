@@ -1,0 +1,172 @@
+import { Test } from '@nestjs/testing';
+import { INestApplication } from '@nestjs/common';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { AuthService } from '../src/auth/auth.service';
+import { PrismaService } from '../src/prisma.service';
+import { KayanService } from '../src/kayan/kayan.service';
+
+/**
+ * The six connected scenarios of 1068 v3, as far as the till's own code can
+ * prove them: the catalogue comes from the office, edits from the till are
+ * refused in the owner's words, the balance is the shop store's, the read
+ * cycle never posts, and standalone is untouched.
+ */
+describe('Lite paired with the office (1068 v3)', () => {
+  let app: INestApplication, db: PrismaService, h: any, kayan: KayanService, tok = '';
+  const COMPANY = 'company-uuid-1';
+  const auth = (t = tok) => ({ Authorization: `Bearer ${t}` });
+  const post = (url: string, body: any = {}, t = tok) => request(h).post(url).set(auth(t)).send(body);
+  const put = (url: string, body: any = {}, t = tok) => request(h).put(url).set(auth(t)).send(body);
+  const get = (url: string, t = tok) => request(h).get(url).set(auth(t));
+  const del = (url: string, t = tok) => request(h).delete(url).set(auth(t));
+
+  let online = true, revoked = false, pushes = 0, price = '45.0000', active = true;
+  const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
+  const fake = async (url: any, init: any) => {
+    if (!online) throw new Error('fetch failed');
+    const path = String(url).replace(/^.*\/api\/v1/, '');
+    if (path === '/pos/pair') return reply(201, { username: 'pos-01', password: 'secret', deviceCode: 'POS-01' });
+    if (path === '/auth/login') return reply(201, { accessToken: 'access' });
+    if (path === '/pos/bootstrap') {
+      if (revoked) return reply(403, { code: 'POS_DEVICE_NOT_PAIRED', message: 'device not paired' });
+      return reply(200, {
+        company: { id: COMPANY, nameAr: 'شركة' },
+        warehouses: [
+          { id: 'w-shop', nameAr: 'مخزن المحل', isShop: true },
+          { id: 'w-branch', nameAr: 'مخزن الفرع', isShop: false },
+        ],
+        // The shop store's balance is 12; the branch's 40 is not the till's stock.
+        stock: [{ itemId: 'k-tea', quantity: '12.0000' }],
+        items: [{ id: 'k-tea', code: 'T1', barcode: '7001', nameAr: 'شاي', salePrice: price, unit: 'قطعة', isActive: active }],
+        cashiers: [],
+      });
+    }
+    if (path === '/pos/sales') { pushes += 1; return reply(201, { sales: [] }); }
+    return reply(404, { message: 'no such route' });
+  };
+
+  beforeAll(async () => {
+    const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = m.createNestApplication(); await app.init();
+    db = app.get(PrismaService); h = app.getHttpServer(); kayan = app.get(KayanService);
+    kayan.fetcher = fake as any;
+    await db.$executeRawUnsafe('TRUNCATE "KayanItem","KayanSale","KayanReturn","LoyaltyEvent","LoyaltyReset","SaleReturnLine","SaleReturn","SaleLine","Sale","Shift","StockMove","StockAlert","ItemUnit","Item","Category","PartyEntry","Party","Setting","User" RESTART IDENTITY CASCADE');
+    await app.get(AuthService).onModuleInit();
+    tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
+    await post('/auth/change-password', { oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
+    await post('/shift/open', { floatPiasters: 0 }).expect(201);
+  });
+  afterAll(async () => { await app.close(); });
+
+  it('standalone: items are the shop\'s own, and the edit doors are open (6.1)', async () => {
+    const made = await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 4500, costPiasters: 3000 });
+    expect(made.status).toBe(201);
+    await put(`/items/${made.body.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 4700, costPiasters: 3000 }).expect(200);
+    expect((await db.item.findUnique({ where: { id: made.body.id } }))!.pricePiasters).toBe(4700);
+    await del(`/items/${made.body.id}`).expect(200);
+  });
+
+  it('pairing brings the office\'s catalogue in as real, sellable items (1.1)', async () => {
+    const r = await post('/kayan/pair', { server: '192.168.1.20:3000', deviceCode: 'POS-01', pairingCode: 'GOOD' });
+    expect(r.status).toBe(201);
+    const item = await db.item.findFirst({ where: { barcode: '7001' } });
+    expect(item).toMatchObject({ name: 'شاي', pricePiasters: 4500, stock: 12, active: true });
+    // it is not a display copy: a cashier sells it and the sale posts to the office
+    const sale = await post('/sales', { lines: [{ itemId: item!.id, qty: 1 }], cashPiasters: 4500 });
+    expect(sale.status).toBe(201);
+    pushes = 0; await kayan.sync();
+    expect(pushes).toBe(1);
+  });
+
+  it('adding an item from the till is refused in the owner\'s words (1.3)', async () => {
+    const r = await post('/items', { name: 'سكر', barcode: '9001', pricePiasters: 1000, costPiasters: 500 });
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toBe(
+      'المشكلة: إضافة الأصناف من اللايت مقفولة، والأصناف بتتضاف في المروه.\n' +
+      'طريقة التصحيح: ضيف الصنف في المروه، وبعد التحديث هتلاقيه في القايمة.');
+    expect(await db.item.count({ where: { barcode: '9001' } })).toBe(0);
+  });
+
+  it('editing a price or an item from the till is refused (1.2)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const r = await put(`/items/${item.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 5000, costPiasters: 3000 });
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toContain('أسعار الأصناف بتيجي من المروه');
+    expect((await db.item.findUnique({ where: { id: item.id } }))!.pricePiasters).toBe(4500);
+    // the bulk price tool and the units editor are the same door
+    expect((await post('/items/bulk-price', { ids: [item.id], mode: 'PCT', value: 10 })).status).toBe(409);
+    expect((await put(`/items/${item.id}/units`, { units: [] })).status).toBe(409);
+  });
+
+  it('deleting an item from the till is refused (1.4)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const r = await del(`/items/${item.id}`);
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toContain('حذف الأصناف وإيقافها من المروه بس');
+    expect(await db.item.count({ where: { id: item.id } })).toBe(1);
+  });
+
+  it('the 30-second read brings a new price and never posts (5.1, 5.5)', async () => {
+    price = '75.0000';
+    const pending = await db.kayanSale.create({ data: { saleId: 999001, activityId: 1, clientKey: 'WAIT-1', status: 'PENDING', tries: 1, lastTryAt: new Date() } });
+    pushes = 0;
+    await kayan.refresh();
+    expect(pushes).toBe(0);
+    expect((await db.kayanSale.findUnique({ where: { saleId: pending.saleId } }))!.status).toBe('PENDING');
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    expect(item.pricePiasters).toBe(7500);
+    // the balance the till shows is the office's minus what is still queued
+    expect(item.stock).toBe(11);
+    await db.kayanSale.delete({ where: { saleId: pending.saleId } });
+  });
+
+  it('a sale above the shop store balance is refused with 409 row 42 (2.3)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const r = await post('/sales', { lines: [{ itemId: item.id, qty: 99 }], cashPiasters: 742500 });
+    expect(r.status).toBe(400);
+    expect(String(r.body.message)).toContain('الكمية المطلوبة أكبر من الرصيد المتاح من شاي');
+    expect(String(r.body.message)).toContain('تقليل الكمية، أو مراجعة رصيد الصنف، أو استلام بضاعة الأول');
+  });
+
+  it('an item stopped in the office is stopped at the till, and selling it is refused with 409 row 70 (1.5)', async () => {
+    active = false;
+    await kayan.refresh();
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    expect(item.active).toBe(false);
+    const r = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
+    expect(r.status).toBe(400);
+    expect(String(r.body.message)).toContain('الصنف شاي موقوف، ومش هينفع يتباع');
+    active = true; await kayan.refresh();
+    expect((await db.item.findFirst({ where: { barcode: '7001' } }))!.active).toBe(true);
+  });
+
+  it('a device the office stops recognising does not sell (5.6)', async () => {
+    revoked = true;
+    await kayan.refresh();
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const r = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toContain('الجهاز مش مقترن بالمروه، والبيع مش ممكن قبل الاقتران');
+    revoked = false; await kayan.refresh();
+    expect((await get('/kayan/state')).body.notices.deviceRevoked).toBe(false);
+  });
+
+  it('every warehouse of the office is listed for the till (4.3)', async () => {
+    const list = await kayan.warehouses();
+    expect(list.map((w: any) => w.nameAr)).toEqual(['مخزن المحل', 'مخزن الفرع']);
+  });
+
+  it('the link is not cut while the office is still owed a movement (6.6)', async () => {
+    await db.kayanSale.create({ data: { saleId: 999002, activityId: 1, clientKey: 'WAIT-2', status: 'PENDING' } });
+    const r = await del('/kayan/pair');
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toContain('فك التوصيل مش ممكن قبلهم');
+    expect((await get('/kayan/state')).body.configured).toBe(true);
+    await db.kayanSale.delete({ where: { saleId: 999002 } });
+    await del('/kayan/pair').expect(200);
+    // standalone again: the till keeps its items and its edit doors are open
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    await put(`/items/${item.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 5000, costPiasters: 3000 }).expect(200);
+  });
+});

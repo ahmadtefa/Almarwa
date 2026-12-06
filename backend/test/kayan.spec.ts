@@ -88,10 +88,13 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     // The company's catalogue is a copy on the till, not the till's own items.
     const copy = await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } });
     expect(copy).toMatchObject({ nameAr: 'شاي كيان', pricePiasters: 1250, stock: 40 });
-    // The till's own item, with the same barcode the office uses.
-    const own = await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 1250, costPiasters: 900 });
-    teaId = own.body.id;
-    await post('/stock/receive', { itemId: teaId, qty: 40 }).expect(201);
+    // Paired, the item the office sent is a real item the till sells, priced by
+    // the office (scenario 1.1) - not a display copy beside the shop's own.
+    const pulled = await db.item.findFirst({ where: { barcode: '7001' } });
+    expect(pulled).toMatchObject({ name: 'شاي كيان', pricePiasters: 1250, stock: 40, active: true });
+    teaId = pulled!.id;
+    // and the till's own add door is shut (scenario 1.3)
+    expect((await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 1250, costPiasters: 900 })).status).toBe(409);
     const u = await db.user.findUnique({ where: { username: 'mahmoud' } });
     expect(u).toMatchObject({ role: 'CASHIER', kayanUserId: 'k-user-1', mustChangePassword: false });
   });
@@ -200,14 +203,18 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await get('/kayan/status')).body).toMatchObject({ decisions: 1 });
   });
 
-  it('a changed price in KAYAN changes the copy only, never the till price', async () => {
+  it('a changed price in KAYAN is the till price on the next read, and never an overwrite note', async () => {
     salePrice = '13.5000';
-    await kayan.sync();
+    await kayan.refresh();
     const copy = await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } });
     expect(copy!.pricePiasters).toBe(1350);
-    const own = await db.item.findUnique({ where: { id: teaId } });
-    expect(own!.pricePiasters).toBe(1250);
+    // Paired, the office's price is the price the cashier charges (scenario 5.1).
+    expect((await db.item.findUnique({ where: { id: teaId } }))!.pricePiasters).toBe(1350);
     expect((await kayan.status() as any).overwrites).toEqual([]);
+    // back to the price the rest of this file sells at
+    salePrice = '12.5000';
+    await kayan.refresh();
+    expect((await db.item.findUnique({ where: { id: teaId } }))!.pricePiasters).toBe(1250);
   });
 
   it('a Lite badge that differs is replaced by KAYAN\'s, and the screen says so', async () => {

@@ -7,6 +7,7 @@ import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
 import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
 import { audit } from '../common/audit';
+import { KayanService } from '../kayan/kayan.service';
 
 const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
 const IMG = { select: { updatedAt: true } };
@@ -14,7 +15,12 @@ const UNITS = { select: { id: true, name: true, factor: true, pricePiasters: tru
 
 @Controller('items')
 export class ItemsController {
-  constructor(private db: PrismaService, private stock: StockService) {}
+  constructor(private db: PrismaService, private stock: StockService, private kayan: KayanService) {}
+
+  /// Paired, the office owns the catalogue: every door into an item edit says
+  /// so with the owner's words (scenarios 1.2, 1.3, 1.4) instead of writing a
+  /// change the next read would silently undo.
+  private async locked(what: 'priceEdit' | 'addItem' | 'removeItem') { await this.kayan.refusePaired(what); }
 
   @Get() async list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('shelf') shelf?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
     const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 500, 1), 5000);
@@ -59,6 +65,7 @@ export class ItemsController {
 
   /** The import itself: one transaction, opening stock as a stock movement named «رصيد أول المدة». */
   @Need('items_edit') @Post('import/commit') async commit(@Body() b: { csv?: string }, @Req() r: any) {
+    await this.locked('addItem');
     const rows = readImportRows(parseCsv(`${b?.csv ?? ''}`));
     const usable = rows.filter(x => !x.error);
     if (!usable.length) fail('مفيش سطر صالح في الملف.', 'صحّح الأسطر اللي فيها خطأ من جدول المعاينة وجرّب تاني.');
@@ -155,6 +162,7 @@ export class ItemsController {
   }
   /** Replace the extra selling units of a piece item. Each: name (free text), factor (base units inside it), price, optional barcode. */
   @Need('items_edit') @Put(':id/units') async setUnits(@Param('id', ParseIntPipe) id: number, @Body() b: { units?: { name: string; factor: number; pricePiasters: number; barcode?: string }[] }) {
+    await this.locked('priceEdit');
     const it = await this.db.item.findUnique({ where: { id } });
     if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
     if (it!.unitType === 'WEIGHT') fail('الصنف ده بيتباع بالوزن، ومينفعش له وحدات تانية.', 'الوحدات للأصناف اللي بتتباع بالقطعة بس.');
@@ -222,6 +230,7 @@ export class ItemsController {
     return withV(i);
   }
   @Need('items_edit') @Post() async create(@Body() b: any) {
+    await this.locked('addItem');
     this.check(b);
     const scaleCode = await this.scaleCodeOf(b);
     const supplierId = await this.supplierOf(b.supplierId);
@@ -232,6 +241,7 @@ export class ItemsController {
       minStock: b.minStock ?? 0, hasExpiry: b.hasExpiry === true, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
+    await this.locked('priceEdit');
     this.check(b);
     // One barcode per activity: editing an item to a barcode another item or
     // unit already carries is refused here, with the same words as create,
@@ -275,6 +285,7 @@ export class ItemsController {
    * الهامش محتاج صلاحية «يشوف التكلفة». كل تغيير بيتسجل (مين، إمتى، من كام لكام).
    */
   @Need('items_edit') @Post('bulk-price') async bulkPrice(@Body() b: any, @Req() r: any) {
+    await this.locked('priceEdit');
     const ids: number[] = Array.isArray(b?.ids) ? [...new Set<number>(b.ids.map(Number))] : [];
     if (!ids.length || ids.some(x => !Number.isInteger(x))) fail('مفيش أصناف متحددة.', 'علّم صنف واحد على الأقل وجرّب تاني.');
     if (ids.length > 2000) fail('عدد الأصناف كبير.', 'اختار أقل من 2000 صنف في المرة.');
@@ -328,6 +339,7 @@ export class ItemsController {
   }
   /** Hard delete only for an item that was never used; an item with history is deactivated instead. */
   @Need('items_delete') @Delete(':id') async remove(@Param('id', ParseIntPipe) id: number) {
+    await this.locked('removeItem');
     const it = await this.db.item.findUnique({ where: { id } });
     if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
     const used = (await this.db.stockMove.count({ where: { itemId: id } })) + (await this.db.saleLine.count({ where: { itemId: id } }));
