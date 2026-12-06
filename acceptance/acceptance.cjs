@@ -61,7 +61,8 @@ async function tapAny(page, texts, timeout = 15000) {
 // and retry - and say which field refused rather than failing somewhere later.
 async function fieldValue(page, label) {
   const input = page.locator(`input[aria-label="${label}"]`).last();
-  if (!(await page.locator(`input[aria-label="${label}"]`).count())) return null;
+  // A field whose accessible name is its hint loses that name once it holds text, so read the focused input then.
+  if (!(await page.locator(`input[aria-label="${label}"]`).count())) return page.evaluate(() => (document.activeElement && 'value' in document.activeElement ? document.activeElement.value : null)).catch(() => null);
   return input.inputValue().catch(() => null);
 }
 
