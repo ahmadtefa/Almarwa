@@ -15,7 +15,7 @@ import { BackupService } from '../src/backup/backup.service';
  * invoice count, stock balances, stock value, profit and loss, supplier/customer balances).
  * If any number differs, this spec fails and so does the build.
  */
-const SCOPED = ['Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset'];
+const SCOPED = ['Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn'];
 
 describe('backup export, restore on an empty shop, compare', () => {
   let app: INestApplication, db: PrismaService, bk: BackupService, tok = '';
@@ -78,7 +78,16 @@ describe('backup export, restore on an empty shop, compare', () => {
     await request(h()).post('/expenses').set(auth()).send({ categoryId: cat.id, amountPiasters: 1500, fromDrawer: true }).expect(201);
     await request(h()).post('/shift/close').set(auth()).send({ countedPiasters: 5000 });
 
+    // the KAYAN link: a sale and a return still waiting in the queue, a count on its way, copies of the company's item and customer
+    await db.$executeRawUnsafe(`INSERT INTO "KayanSale" ("saleId", "activityId", "clientKey", status, tries, "lastTryAt") VALUES (2, 1, 'k-sale-2', 'PENDING', 1, now())`);
+    await db.$executeRawUnsafe(`INSERT INTO "KayanReturn" ("returnId", "activityId", "clientKey", status, message) VALUES (1, 1, 'k-ret-1', 'HELD', 'مستنية')`);
+    await db.$executeRawUnsafe(`INSERT INTO "KayanCount" ("activityId", "clientKey", status, lines) VALUES (1, 'k-count-1', 'PENDING', '[{"kayanId":"a","counted":3,"delta":-1}]')`);
+    await db.$executeRawUnsafe(`INSERT INTO "KayanItem" ("activityId", "kayanId", "itemId") VALUES (1, 'kayan-item-1', ${tea.id})`);
+    await db.$executeRawUnsafe(`INSERT INTO "CompanyItem" ("activityId", "kayanId", barcode, "nameAr", "pricePiasters", stock, active, "updatedAt") VALUES (1, 'kayan-item-1', '111', 'صنف المروه', 1000, 7, true, now())`);
+    await db.$executeRawUnsafe(`INSERT INTO "CompanyCustomer" ("activityId", "kayanId", "nameAr", phone, active, "updatedAt") VALUES (1, 'kayan-cust-1', 'عميل المروه', '01000000002', true, now())`);
+
     const before = { fp: await fingerprint(), n: await numbers() };
+    for (const t of ['KayanSale', 'KayanReturn', 'KayanCount', 'KayanItem', 'CompanyItem', 'CompanyCustomer']) expect(Number(before.fp[t].split(':')[0])).toBe(1);
     for (const t of ['Item', 'Sale', 'SaleLine', 'StockMove', 'Purchase', 'Expense', 'PartyEntry']) expect(Number(before.fp[t].split(':')[0])).toBeGreaterThan(0);
 
     // export through the same API calls the app makes, saved under an Arabic file name with spaces
@@ -99,6 +108,8 @@ describe('backup export, restore on an empty shop, compare', () => {
 
     const after = { fp: await fingerprint(), n: await numbers() };
     expect(after.fp).toEqual(before.fp);
+    // the invoice that was waiting for the office is still waiting
+    expect((await db.$queryRawUnsafe(`SELECT status FROM "KayanSale" WHERE "clientKey" = 'k-sale-2'`) as any[])[0]?.status).toBe('PENDING');
     expect(after.n).toEqual(before.n);
     // the next invoice number continues from where the shop was
     await request(h()).post('/shift/open').set(auth()).send({ floatPiasters: 0 }).expect(201);

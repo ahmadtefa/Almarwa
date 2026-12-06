@@ -8,14 +8,19 @@ import { fail } from '../common/errors';
 import { activityId as act, runInActivity } from '../common/activity-context';
 
 // Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', StockBatch: 'stockBatch', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', AuditLog: 'auditLog' };
+const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'AuditLog'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', StockBatch: 'stockBatch', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', KayanItem: 'kayanItem', CompanyItem: 'companyItem', CompanyCustomer: 'companyCustomer', KayanCount: 'kayanCount', KayanSale: 'kayanSale', KayanReturn: 'kayanReturn', AuditLog: 'auditLog' };
 const SHARED = ['User', 'Setting'];
+/** The KAYAN link tables hold what is still waiting to be sent to the company (sales, returns, counts) and the copies of its items and customers.
+ *  A restore that left them out would silently drop invoices that were never sent. They are plain tables (the activity proxy does not scope them), so they are read by activity here. */
+const PLAIN = ['KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn'];
+/** Tables with no serial `id` column: their sequence is not reset after a restore. */
+const NO_ID = ['ItemImage', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanSale', 'KayanReturn'];
 const COUNTERS = ['sale', 'return', 'purchase', 'purchase_return'];
 const counterNames = (a: number) => COUNTERS.map(n => `${n}:${a}`);
 /** A backup file belongs to one activity: almarwa-a<id>-... (files from before activities are activity 1's). */
 const fileActivity = (f: string) => Number(/^almarwa-a(\d+)-/.exec(f)?.[1] ?? 1);
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt'];
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt', 'lastTryAt', 'resolvedAt', 'dueDate'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
 const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid'];
@@ -112,6 +117,7 @@ export class BackupService implements OnModuleInit {
     await this.db.$transaction(async tx => {
       for (const t of TABLES) {
         if (t === 'Counter') data[t] = await tx.counter.findMany({ where: { name: { in: counterNames(act()) } } });
+        else if (PLAIN.includes(t)) data[t] = await (tx as any)[DELEGATE[t]].findMany({ where: { activityId: act() } });
         else data[t] = await (tx as any)[DELEGATE[t]].findMany();
       }
     }, { isolationLevel: 'RepeatableRead' });
@@ -160,7 +166,7 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
     try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
-    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'AuditLog'].includes(t)))
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'AuditLog'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
@@ -191,7 +197,7 @@ export class BackupService implements OnModuleInit {
         // lines are informational only, so they are skipped instead of failing the whole restore with a 500.
         await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) || t === 'AuditLog' ? { data: keep, skipDuplicates: true } : { data: keep });
       }
-      for (const t of ['User', ...SCOPED_TABLES.filter(x => x !== 'ItemImage')])
+      for (const t of ['User', ...SCOPED_TABLES.filter(x => !NO_ID.includes(x))])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
       }, { timeout: 120_000 });
     } catch (e: any) {
