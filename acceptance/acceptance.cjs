@@ -454,6 +454,43 @@ async function ensureCashAccount(token) {
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify(invoice, null, 2));
     step('5c. the invoice carries the till\'s warehouse and cash account', !!invoice, invoice ? `invoice ${invoice.number || invoice.id}` : 'no invoice found');
 
+    // ---------- 5d) the roles check dialog, with a real accountant role that holds extra permissions ----------
+    try {
+      if (!token) throw new Error('no office session');
+      const roles = await kayanApi(token, '/admin/roles');
+      const acct = (Array.isArray(roles) ? roles : roles.items || []).find((r) => r.code === 'ACCOUNTANT');
+      if (!acct) throw new Error('no ACCOUNTANT role');
+      const held = acct.permissions || [];
+      const extra = ['inventory.items.delete', 'inventory.stock.adjust', 'accounting.journal.approve'];
+      await kayanApi(token, `/admin/roles/${acct.id}/permissions`, { method: 'POST', body: JSON.stringify({ permissions: [...new Set([...held, ...extra])] }) });
+      const pre = await kayanApi(token, '/admin/roles-policy-check');
+      const preExtra = ((pre.items || []).find((r) => r.code === 'ACCOUNTANT') || {}).extra || [];
+      await office.goto(`${KAYAN}/administration`, { waitUntil: 'load' });
+      await sleep(7000);
+      await enableSemantics(office);
+      await tapAny(office, ['الأدوار', 'Roles']);
+      await sleep(2500);
+      await enableSemantics(office);
+      await tapAny(office, ['فحص صلاحيات الأدوار الأساسية', 'Check the starter roles\' permissions']);
+      await sleep(3000);
+      await enableSemantics(office);
+      const dlg = await bodyText(office);
+      await shot(office, '16-roles-check-dialog');
+      step('5d. the roles check dialog lists the accountant\'s extra permissions (read only)', preExtra.length >= 3 && /ACCOUNTANT/.test(dlg) && /inventory\.items\.delete/.test(dlg), `${preExtra.length} extra by the API; dialog text: ${dlg.replace(/\n/g, ' ').slice(0, 220)}`);
+      await tapAny(office, ['إزالة الزيادة', 'Remove the extra']);
+      await sleep(1500);
+      await enableSemantics(office);
+      await shot(office, '17-roles-check-confirm');
+      await tapAny(office, ['تأكيد', 'Confirm', 'موافق']);
+      await sleep(4000);
+      await enableSemantics(office);
+      const done = await bodyText(office);
+      await shot(office, '18-roles-check-after-fix');
+      const post = await kayanApi(token, '/admin/roles-policy-check');
+      const postExtra = ((post.items || []).find((r) => r.code === 'ACCOUNTANT') || {}).extra || [];
+      step('5e. one press removes exactly the extras and the dialog then says the roles match', postExtra.length === 0 && /مطابقة|match/.test(done), `extra after: ${postExtra.length}; dialog text: ${done.replace(/\n/g, ' ').slice(0, 200)}`);
+    } catch (e) { step('5d/5e. roles check dialog and one-press fix', false, e.message); await shot(office, '19-roles-check-failure').catch(() => {}); }
+
     // ---------- 6) backup: export, restore on the same shop, compare (both programs, the real HTTP routes) ----------
     // Lite: the three calls the app makes, a file with an Arabic name and spaces, then the restore.
     try {
