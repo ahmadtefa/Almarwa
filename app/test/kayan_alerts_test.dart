@@ -7,10 +7,15 @@ import 'package:almarwa_lite/kayan_alerts.dart';
 /// nothing to press. The receipt is approved in the office by a manager
 /// (owner decision, 1068 v5 3.2 and 3.4).
 class _FakeApi extends Api {
-  _FakeApi({this.offline = false}) : super('http://unused');
+  _FakeApi({this.offline = false, this.localNotes = const {}}) : super('http://unused');
   final bool offline;
+  /// What /kayan/state carries in `notices`: the till's own notes (5.7, 5.8).
+  final Map<String, dynamic> localNotes;
   @override
   Future<dynamic> get(String p, {Duration? timeout}) async {
+    if (p == '/kayan/state') {
+      return {'configured': true, 'connected': true, 'notices': localNotes};
+    }
     if (p == '/kayan/notices') {
       return {
         'warehouseId': 'w-shop',
@@ -64,5 +69,22 @@ void main() {
     await tester.tap(find.text('افتح'));
     await tester.pumpAndSettle();
     expect(find.textContaining('آخر نسخة من المروه'), findsOneWidget);
+  });
+
+  testWidgets('the customer copy being older than 24 hours is a note here, not a lock (5.8)', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = _FakeApi(localNotes: {'customersStale': true, 'refreshFailed': true});
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (ctx) => Scaffold(
+      body: Center(child: ElevatedButton(onPressed: () => showKayanAlerts(ctx, api), child: const Text('افتح'))),
+    ))));
+    await tester.tap(find.text('افتح'));
+    await tester.pumpAndSettle();
+    // 409 row 165's own words, and the read failing is said plainly
+    expect(find.textContaining('بيانات العملاء قديمة.'), findsOneWidget);
+    expect(find.textContaining('المزامنة عند الاتصال.'), findsOneWidget);
+    expect(find.textContaining('النسخة المحلية هي اللي شغالة'), findsOneWidget);
+    // still no door to approve anything from the till
+    expect(find.widgetWithText(FilledButton, 'اعتماد'), findsNothing);
   });
 }
