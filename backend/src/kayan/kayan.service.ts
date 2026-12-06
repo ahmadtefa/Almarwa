@@ -351,21 +351,28 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // A till item is not the office's item: the two catalogues are separate.
     // They meet on the barcode, which both sides already carry, so a sale of
     // an item the office also has needs no hand-made mapping.
-    const mirror = await this.db.companyItem.findMany({ where: { activityId: act, barcode: { not: null } } });
-    const kayanByBarcode = new Map(mirror.map(m => [String(m.barcode), m.kayanId]));
+    const mirror = await this.db.companyItem.findMany({ where: { activityId: act } });
+    const kayanByBarcode = new Map(mirror.filter(m => m.barcode).map(m => [String(m.barcode), m.kayanId]));
+    const kayanByCode = new Map(mirror.filter(m => m.code).map(m => [String(m.code), m.kayanId]));
     const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
     for (const row of waiting) {
       const sale = await this.db.sale.findUnique({ where: { id: row.saleId }, include: { lines: true, party: true, user: true } });
       if (!sale) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'البيعة مش موجودة في لايت.' } }); continue; }
       if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); continue; }
       const itemIds = [...new Set(sale.lines.map(l => l.itemId))];
-      const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true } });
+      const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
       const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
+      const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
+      // Barcode first, then the item's code: either one identifies the same
+      // goods at the office. Neither means the sale waits for a person.
       const kayanFor = (liteItemId: number) => {
         const known = kayanOf.get(liteItemId);
         if (known) return known;
         const barcode = barcodeOf.get(liteItemId);
-        return barcode ? kayanByBarcode.get(barcode) : undefined;
+        const byBarcode = barcode ? kayanByBarcode.get(barcode) : undefined;
+        if (byBarcode) return byBarcode;
+        const code = codeOf.get(liteItemId);
+        return code ? kayanByCode.get(code) : undefined;
       };
       const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, kayanFor);
       if (!m.body) {

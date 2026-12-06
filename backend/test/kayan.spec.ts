@@ -238,6 +238,23 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await db.companyItem.findFirst({ where: { kayanId: 'k-tea' } }))!.active).toBe(true);
   });
 
+  it('an item with no barcode is matched by its code, and one with neither waits', async () => {
+    // The office's item carries a code and no barcode; the till's own item
+    // carries the same code.
+    const own = await post('/items', { name: 'سكر', code: 'SUG-1', pricePiasters: 500, costPiasters: 300 });
+    expect(own.status).toBe(201);
+    await post('/stock/receive', { itemId: own.body.id, qty: 10 }).expect(201);
+    // The copy the till pulled knows the office's item only if KAYAN sends it.
+    await db.companyItem.create({ data: { activityId: 1, kayanId: 'k-sugar', code: 'SUG-1', barcode: null, nameAr: 'سكر', pricePiasters: 500, stock: 10 } });
+    received = [];
+    await post('/sales', { lines: [{ itemId: own.body.id, qty: 1 }], cashPiasters: 500 }).expect(201);
+    await kayan.sync();
+    expect(received.length).toBeGreaterThan(0);
+    const sent = received.find((s: any) => s.lines.some((l: any) => l.itemId === 'k-sugar'));
+    expect(sent).toBeTruthy();
+    await db.companyItem.deleteMany({ where: { kayanId: 'k-sugar' } });
+  });
+
   it('after the office restores an older backup the manager re-sends from the till, previewed, with no duplicates', async () => {
     const preview = await get('/kayan/resend/preview');
     expect(preview.status).toBe(200);

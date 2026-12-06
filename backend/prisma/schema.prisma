@@ -126,6 +126,9 @@ model Item {
   activityId Int
   activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
   name          String
+  /// The item's own code, when the shop uses one. It is what matches this
+  /// item to the office's item when it has no barcode.
+  code          String?
   categoryId    Int?
   category      Category?   @relation(fields: [activityId, categoryId], references: [activityId, id])
   unitType      UnitType    @default(PIECE)
