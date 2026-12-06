@@ -94,10 +94,15 @@ jobs:
         working-directory: kayan/backend
         env:
           DATABASE_URL: ${{ env.KAYAN_DB }}
+          ADMIN_DATABASE_URL: ${{ env.KAYAN_DB }}
         run: |
           npm ci
           npx prisma generate
-          npx prisma migrate deploy
+          # The installation's own preparation path. `prisma migrate deploy`
+          # cannot run here: the project ships an engine-less client, and the
+          # JavaScript schema engine cannot read PostgreSQL's `name` type or
+          # split the dollar-quoted function bodies in these migrations.
+          npm run db:prepare
           npm run seed
           npm run build
 
