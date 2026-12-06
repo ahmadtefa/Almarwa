@@ -13,6 +13,10 @@ export class KayanController {
   @Need('settings') @Get('status') status() { return this.s.status(); }
   @Need('settings') @Post('pair') pair(@Body() b: { server?: string; deviceCode?: string; pairingCode?: string }) { return this.s.pair(b?.server ?? '', b?.deviceCode ?? '', b?.pairingCode ?? ''); }
   @Need('settings') @Post('sync') sync() { void this.s.sync(); return this.s.state(); }
+  /// The office's catalogue and customers as they stood at the last sync: read
+  /// only, for the cashier who needs to look, never to change.
+  @Need('sell') @Get('items') items(@Query('q') q?: string) { return this.s.mirrorItems(q ?? ''); }
+  @Need('sell') @Get('customers') customers(@Query('q') q?: string) { return this.s.mirrorCustomers(q ?? ''); }
   @Need('settings') @Delete('pair') unpair() { return this.s.unpair(); }
   /// One held sale, sent again on its own, by the manager.
   @Need('settings') @Post('retry/:saleId') retry(@Param('saleId') saleId: string) { return this.s.retrySale(Number(saleId)); }

@@ -263,6 +263,77 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
    * What a re-send would do, for the manager to see before anything moves: the office was restored from an older
    * backup, so the sales KAYAN lost are the ones made in this window. Nothing is sent by asking this.
    */
+  // ────────────────────────────────────────────── the read-only copy ──
+
+  /**
+   * The office's catalogue as it stood at the last sync. Read only: the till
+   * sells Lite's own items, and this is what a cashier with the permission may
+   * look at. `q` matches the Arabic or English name, the code or the barcode.
+   */
+  async mirrorItems(q = '') {
+    const act = Number(await this.get(K.activity)) || 0;
+    const term = q.trim();
+    const rows = await this.db.companyItem.findMany({
+      where: {
+        activityId: act,
+        active: true,
+        ...(term
+          ? {
+              OR: [
+                { nameAr: { contains: term, mode: 'insensitive' as const } },
+                { nameEn: { contains: term, mode: 'insensitive' as const } },
+                { code: { contains: term, mode: 'insensitive' as const } },
+                { barcode: { contains: term, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ nameAr: 'asc' }, { nameEn: 'asc' }],
+      take: 200,
+    });
+    return rows.map((r) => ({
+      kayanId: r.kayanId,
+      code: r.code,
+      barcode: r.barcode,
+      nameAr: r.nameAr,
+      nameEn: r.nameEn,
+      unit: r.unit,
+      pricePiasters: r.pricePiasters,
+      stock: r.stock,
+    }));
+  }
+
+  /** The office's customers as they stood at the last sync. Read only. */
+  async mirrorCustomers(q = '') {
+    const act = Number(await this.get(K.activity)) || 0;
+    const term = q.trim();
+    const rows = await this.db.companyCustomer.findMany({
+      where: {
+        activityId: act,
+        active: true,
+        ...(term
+          ? {
+              OR: [
+                { nameAr: { contains: term, mode: 'insensitive' as const } },
+                { nameEn: { contains: term, mode: 'insensitive' as const } },
+                { code: { contains: term, mode: 'insensitive' as const } },
+                { phone: { contains: term, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ nameAr: 'asc' }, { nameEn: 'asc' }],
+      take: 200,
+    });
+    return rows.map((r) => ({
+      kayanId: r.kayanId,
+      code: r.code,
+      nameAr: r.nameAr,
+      nameEn: r.nameEn,
+      phone: r.phone,
+    }));
+  }
+
   async resendPreview(days = 30) {
     if (!(await this.configured())) return { configured: false, count: 0, totalPiasters: 0, from: null, to: null };
     const span = this.span(days);
