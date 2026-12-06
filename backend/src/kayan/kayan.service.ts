@@ -169,8 +169,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // till would lose the record of what it sold.
     const act = Number(await this.get(K.activity)) || 0;
     if (await this.configured()) {
-      const waiting = (await this.db.kayanSale.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD', 'DECISION'] } } }))
-        + (await this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD', 'DECISION'] } } }));
+      // Only what may still be sent counts. A REFUSED or DECISION row is
+      // settled - the office will never take it - so it must not trap the till
+      // in a link it cannot cut.
+      const waiting = (await this.db.kayanSale.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } } }))
+        + (await this.db.kayanReturn.count({ where: { activityId: act, status: { in: ['PENDING', 'HELD'] } } }));
       if (waiting > 0) {
         throw new ConflictException(
           `المشكلة: فيه ${waiting} فاتورة أو مرتجع مش اترحّل، وفك التوصيل مش ممكن قبلهم.\n` +

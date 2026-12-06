@@ -9,7 +9,7 @@ import { kayanBadgeHash, toKayanSale, normalizeServerUrl, businessDate } from '.
 
 /** The optional KAYAN connection: Lite is itself until paired, sells with the router down, and KAYAN wins what it owns. */
 describe('Lite connected to a KAYAN server (optional)', () => {
-  let app: INestApplication, db: PrismaService, h: any, kayan: KayanService, tok = '', teaId = 0, localOnlyId = 0;
+  let app: INestApplication, db: PrismaService, h: any, kayan: KayanService, tok = '', teaId = 0, localOnlyId = 0, sugarId = 0;
   const COMPANY = 'company-uuid-1';
   const auth = (t = tok) => ({ Authorization: `Bearer ${t}` });
   const post = (url: string, body: any = {}, t = tok) => request(h).post(url).set(auth(t)).send(body);
@@ -61,6 +61,10 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
     await post('/auth/change-password', { oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
     localOnlyId = (await post('/items', { name: 'صنف محلي', barcode: '5555', pricePiasters: 500, costPiasters: 300 })).body.id;
+    // An item the shop made before pairing, carrying the code the office uses
+    // for its own sugar: pairing reuses it instead of duplicating it.
+    sugarId = (await post('/items', { name: 'سكر', code: 'SUG-1', pricePiasters: 500, costPiasters: 300 })).body.id;
+    await post('/stock/receive', { itemId: sugarId, qty: 10 }).expect(201);
     await post('/stock/receive', { itemId: localOnlyId, qty: 100 }).expect(201);
     await post('/shift/open', { floatPiasters: 0 }).expect(201);
   });
@@ -248,13 +252,10 @@ describe('Lite connected to a KAYAN server (optional)', () => {
   it('an item with no barcode is matched by its code, and one with neither waits', async () => {
     // The office's item carries a code and no barcode; the till's own item
     // carries the same code.
-    const own = await post('/items', { name: 'سكر', code: 'SUG-1', pricePiasters: 500, costPiasters: 300 });
-    expect(own.status).toBe(201);
-    await post('/stock/receive', { itemId: own.body.id, qty: 10 }).expect(201);
     // The copy the till pulled knows the office's item only if KAYAN sends it.
     await db.companyItem.create({ data: { activityId: 1, kayanId: 'k-sugar', code: 'SUG-1', barcode: null, nameAr: 'سكر', pricePiasters: 500, stock: 10 } });
     received = [];
-    await post('/sales', { lines: [{ itemId: own.body.id, qty: 1 }], cashPiasters: 500 }).expect(201);
+    await post('/sales', { lines: [{ itemId: sugarId, qty: 1 }], cashPiasters: 500 }).expect(201);
     await kayan.sync();
     expect(received.length).toBeGreaterThan(0);
     const sent = received.find((s: any) => s.lines.some((l: any) => l.itemId === 'k-sugar'));

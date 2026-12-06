@@ -42,7 +42,11 @@ describe('Lite paired with the office (1068 v3)', () => {
         cashiers: [],
       });
     }
-    if (path === '/pos/sales') { pushes += 1; return reply(201, { sales: [] }); }
+    if (path === '/pos/sales') {
+      pushes += 1;
+      const body = JSON.parse(init.body);
+      return reply(201, { sales: body.sales.map((row: any) => ({ clientKey: row.clientKey, status: 'SYNCED', invoiceId: 'inv-1', invoiceNumber: `SI-${row.clientKey}`, reason: null, message: null })) });
+    }
     return reply(404, { message: 'no such route' });
   };
 
@@ -64,7 +68,9 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect(made.status).toBe(201);
     await put(`/items/${made.body.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 4700, costPiasters: 3000 }).expect(200);
     expect((await db.item.findUnique({ where: { id: made.body.id } }))!.pricePiasters).toBe(4700);
-    await del(`/items/${made.body.id}`).expect(200);
+    // a fresh item with no movement can still be removed: nothing is locked in standalone
+    const spare = await post('/items', { name: 'مؤقت', barcode: '8888', pricePiasters: 100, costPiasters: 50 });
+    await del(`/items/${spare.body.id}`).expect(200);
   });
 
   it('pairing brings the office\'s catalogue in as real, sellable items (1.1)', async () => {
