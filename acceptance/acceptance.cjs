@@ -16,6 +16,8 @@ const OUT = process.env.SHOTS_DIR || path.join(process.cwd(), 'shots');
 const ADMIN_KAYAN = { username: 'admin', password: process.env.KAYAN_ADMIN_PASSWORD || 'Admin@12345' };
 const SHOP_PASSWORD = 'Shop@12345';
 const ITEM_BARCODE = '2000000000015';
+// The office's own item: the shop's items are made in the office, and the till sells them.
+const OFFICE_ITEM = 'شيبسي المكتب';
 const COMPANY_CODE = process.env.KAYAN_COMPANY_CODE || 'KAYAN';
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -401,11 +403,12 @@ async function ensureCashAccount(token) {
         const branchId = warehouse?.branchId || device?.branchId;
         const made = await kayanApi(token, '/inventory/items', {
           method: 'POST',
-          body: JSON.stringify({ code: 'CHIPS', nameAr: 'شيبسي كبير', unit: 'قطعة', barcode: ITEM_BARCODE, salePrice: '10.00', purchasePrice: '7.00' }),
+          body: JSON.stringify({ code: 'CHIPS', nameAr: OFFICE_ITEM, unit: 'قطعة', barcode: ITEM_BARCODE, salePrice: '10.00', purchasePrice: '7.00' }),
         });
         const officeItemId = made?.id || made?.item?.id;
         const doc = await kayanApi(token, '/inventory/stock-documents', {
           method: 'POST',
+          headers: { 'idempotency-key': `acc-opening-${Date.now()}` },
           body: JSON.stringify({
             kind: 'ADJUSTMENT', voucherKind: 'RECEIPT', toWarehouseId: warehouseId, branchId,
             documentDate: new Date().toISOString().slice(0, 10),
@@ -496,10 +499,13 @@ async function ensureCashAccount(token) {
     try {
       const items = await liteApi('GET', '/items', undefined, liteToken);
       const rows = Array.isArray(items) ? items : items.items || [];
-      const it = rows.find((r) => `${r.name}`.includes('شيبسي')) || rows[0];
+      // The office's item, the one the office can invoice. Its balance comes from the office's shop
+      // store; the local receive is only a fallback and is logged as one.
+      const it = rows.find((r) => `${r.name}`.includes(OFFICE_ITEM)) || rows.find((r) => `${r.name}`.includes('شيبسي')) || rows[0];
+      log(`the till's copy of ${it.name}: stock ${it.stock}, price ${it.pricePiasters}`);
       if (it && Number(it.stock) < 5) {
         await liteApi('POST', '/stock/receive', { itemId: it.id, qty: 20, costPiasters: 700 }, liteToken);
-        log(`stock received for ${it.name}: ${it.stock} -> 20`);
+        log(`fallback: stock received locally for ${it.name}: ${it.stock} -> 20`);
       }
     } catch (e) { log(`stock receive: ${e.message}`); }
     const salesBefore = await liteSales();
@@ -514,13 +520,13 @@ async function ensureCashAccount(token) {
     await shot(page, '12-lite-add-item');
     // the item picker adds the line on the tap itself; «احفظ وضيف للفاتورة» is the other path and is not always there
     try {
-      await page.getByText('شيبسي كبير', { exact: false }).first().click({ timeout: 10000 });
+      await page.getByText(OFFICE_ITEM, { exact: false }).first().click({ timeout: 10000 });
     } catch (e) { log(`picking the item: ${e.message}`); }
     await sleep(1500);
     await enableSemantics(page);
     await shot(page, '13-lite-cart');
     const cartText = await bodyText(page);
-    const lineInCart = /شيبسي كبير/.test(cartText) && /10\.00/.test(cartText);
+    const lineInCart = new RegExp(OFFICE_ITEM).test(cartText) && /10\.00/.test(cartText);
     log(`cart line before payment: ${lineInCart ? 'yes' : 'no'}`);
 
     let screenSale = false;
