@@ -55,6 +55,44 @@ async function tapAny(page, texts, timeout = 15000) {
   throw new Error(`none of these were on screen: ${texts.join(' | ')}`);
 }
 
+// A tab is not a text node: the same word sits in a table column underneath it, so the tab is
+// found by its role or its accessible name before the words are tried.
+async function clickTab(page, names) {
+  for (const name of names) {
+    for (const loc of [
+      page.getByRole('tab', { name, exact: true }),
+      page.getByRole('tab', { name, exact: false }),
+      page.locator(`[role="tab"][aria-label="${name}"]`),
+      page.getByText(name, { exact: true }).first(),
+    ]) {
+      try {
+        if (!(await loc.count())) continue;
+        await loc.first().click({ timeout: 5000 });
+        await sleep(1500);
+        log(`opened the tab ${name}`);
+        return name;
+      } catch { /* next */ }
+    }
+  }
+  throw new Error(`no tab: ${names.join(' | ')}`);
+}
+
+// A button that is only an icon carries its tooltip as its accessible name, so its words are not in the text.
+async function clickLabel(page, names) {
+  for (const name of names) {
+    for (const loc of [page.getByLabel(name, { exact: true }), page.getByRole('button', { name, exact: false }), page.getByLabel(name, { exact: false })]) {
+      try {
+        if (!(await loc.count())) continue;
+        await loc.first().click({ timeout: 5000 });
+        await sleep(1500);
+        log(`pressed ${name}`);
+        return name;
+      } catch { /* next */ }
+    }
+  }
+  throw new Error(`no control: ${names.join(' | ')}`);
+}
+
 // Flutter web keeps a real <input> for a field only while the framework is
 // editing it, and a value written before that input is live is dropped without
 // an error. So: click the field, type with real key events, read the value back,
@@ -312,10 +350,10 @@ async function ensureCashAccount(token) {
     let registered = false;
     try {
       await tapAny(office, ['تسجيل جهاز', 'Register a till']);
-      await sleep(1500);
-      await typeAny(office, ['كود الجهاز', 'Device code'], deviceCode);
-      await typeAny(office, ['الاسم العربي', 'Arabic name'], 'كاشير الفرع');
-      await typeAny(office, ['الاسم الإنجليزي', 'English name'], 'Branch till');
+      await waitField(office, ['كود الجهاز', 'Till code'], 20000);
+      await typeAny(office, ['كود الجهاز', 'Till code'], deviceCode);
+      await typeAny(office, ['الاسم (عربي)', 'Name (Arabic)'], 'كاشير الفرع');
+      await typeAny(office, ['الاسم (إنجليزي)', 'Name (English)'], 'Branch till');
       await shot(office, '06-kayan-register-till-form');
       // the two pickers: first warehouse and first cash account offered
       for (const label of ['المخزن', 'Warehouse']) {
@@ -347,10 +385,10 @@ async function ensureCashAccount(token) {
     await shot(office, '07-kayan-till-registered');
     step('3b. a till is registered', registered, registered ? `device ${deviceCode}` : 'not registered');
 
-    // issue the pairing code on screen
+    // issue the pairing code on screen: the action is an icon, so it is found by its tooltip
     try {
       await enableSemantics(office);
-      await tapAny(office, ['كود جديد', 'New code', 'كود الاقتران', 'Pairing code']);
+      await clickLabel(office, ['كود اقتران', 'Pairing code']);
       await sleep(2000);
       await enableSemantics(office);
       const t = await bodyText(office);
@@ -448,7 +486,8 @@ async function ensureCashAccount(token) {
       await sleep(2000);
       await enableSemantics(page);
       const payText = await bodyText(page);
-      if (!/المدفوع نقدًا/.test(payText)) throw new Error(`the payment sheet did not open: ${payText.replace(/\n/g, ' ').slice(0, 200)}`);
+      // the field's own label is not in the text tree; the dialog's total is
+      if (!/الإجمالي/.test(payText) || !/الباقي للعميل/.test(payText)) throw new Error(`the payment sheet did not open: ${payText.replace(/\n/g, ' ').slice(0, 200)}`);
       await tapAny(page, ['المبلغ بالضبط']);
       await sleep(1000);
       await enableSemantics(page);
@@ -539,10 +578,11 @@ async function ensureCashAccount(token) {
       await sleep(7000);
       await enableSemantics(office);
       log(`roles screen url: ${office.url()}`);
-      await tapAny(office, ['الأدوار', 'Roles']);
+      await clickTab(office, ['الأدوار', 'Roles']);
       await sleep(2500);
       await enableSemantics(office);
-      await tapAny(office, ['فحص صلاحيات الأدوار الأساسية', 'Check the starter roles\' permissions']);
+      await shot(office, '15b-roles-tab');
+      await clickLabel(office, ['فحص صلاحيات الأدوار الأساسية', "Check the starter roles' permissions"]);
       await sleep(3000);
       await enableSemantics(office);
       const dlg = await bodyText(office);
