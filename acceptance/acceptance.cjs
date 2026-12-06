@@ -40,7 +40,11 @@ async function waitFor(page, text, timeout = 30000) {
 async function tap(page, text, timeout = 20000) {
   const loc = page.getByText(text, { exact: true }).last();
   await loc.waitFor({ state: 'visible', timeout });
-  await loc.click({ timeout });
+  // The first click can be spent taking the focus away from a field that is
+  // still being edited, so the button under it needs the second one.
+  await loc.click({ timeout }).catch(() => {});
+  await sleep(250);
+  await loc.click({ timeout }).catch(() => {});
   await sleep(800);
 }
 
@@ -250,9 +254,16 @@ async function ensureCashAccount(token) {
     // company as KAYAN when nothing else is handed in.
     await typeAny(office, ['كود الشركة', 'Company code'], COMPANY_CODE);
     await typeAny(office, ['كلمة المرور', 'Password'], ADMIN_KAYAN.password);
-    await tapAny(office, ['Sign In', 'تسجيل الدخول', 'دخول']);
-    await sleep(6000);
-    await enableSemantics(office);
+    let signedIn = false;
+    for (let attempt = 0; attempt < 3 && !signedIn; attempt++) {
+      await tapAny(office, ['تسجيل الدخول', 'Sign In', 'دخول']);
+      await sleep(4000);
+      await enableSemantics(office);
+      const t = await bodyText(office);
+      signedIn = !t.includes('تسجيل الدخول') || t.includes('لوحة التحكم');
+      if (!signedIn) log(`office sign-in attempt ${attempt + 1} did not open the program`);
+    }
+    await shot(office, '04b-kayan-signed-in');
 
     let token = null;
     try {
