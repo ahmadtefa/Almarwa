@@ -114,17 +114,27 @@ describe('Lite paired with the office (1068 v3)', () => {
   });
 
   it('the 30-second read brings a new price and never posts (5.1, 5.5)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    // A sale made while the office is unreachable: it waits in the queue, and
+    // its quantity is not shown as stock twice.
+    online = false;
+    expect((await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 })).status).toBe(201);
+    online = true;
     price = '75.0000';
-    const pending = await db.kayanSale.create({ data: { saleId: 999001, activityId: 1, clientKey: 'WAIT-1', status: 'PENDING', tries: 1, lastTryAt: new Date() } });
     pushes = 0;
     await kayan.refresh();
+    // the read posts nothing, and leaves the waiting row exactly as it was
     expect(pushes).toBe(0);
-    expect((await db.kayanSale.findUnique({ where: { saleId: pending.saleId } }))!.status).toBe('PENDING');
-    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
-    expect(item.pricePiasters).toBe(7500);
-    // the balance the till shows is the office's minus what is still queued
-    expect(item.stock).toBe(11);
-    await db.kayanSale.delete({ where: { saleId: pending.saleId } });
+    expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(1);
+    const after = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    expect(after.pricePiasters).toBe(7500);
+    // the office holds 12; one is queued, so the till shows 11
+    expect(after.stock).toBe(11);
+    // the queue's own clock, not the read, sends it
+    await kayan.sync();
+    expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(0);
+    await kayan.refresh();
+    expect((await db.item.findFirst({ where: { barcode: '7001' } }))!.stock).toBe(11);
   });
 
   it('a sale above the shop store balance is refused with 409 row 42 (2.3)', async () => {
