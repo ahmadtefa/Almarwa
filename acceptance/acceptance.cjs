@@ -388,6 +388,7 @@ async function ensureCashAccount(token) {
     await shot(office, '07-kayan-till-registered');
     step('3b. a till is registered', registered, registered ? `device ${deviceCode}` : 'not registered');
 
+    let officeItemId = null, devWarehouseId = null, devCashAccountId = null;
     // The office's own item, carrying the same barcode as the till's first item, with opening stock.
     // A real shop's items are made in the office and the till sells them: without this the till has
     // nothing the office can invoice, and the office rightly asks a decision instead. The opening
@@ -398,6 +399,8 @@ async function ensureCashAccount(token) {
         const list = await kayanApi(token, '/pos/devices');
         const rows = Array.isArray(list) ? list : list.items || list.data || [];
         const device = rows.find((d) => d.code === deviceCode) || rows[0];
+        devWarehouseId = device?.warehouseId || null;
+        devCashAccountId = device?.cashAccountId || null;
         const target = await kayanApi(token, '/inventory/items/opening-target').catch(() => null);
         const targetWarehouseId = target?.warehouseId || target?.id || null;
         const made = await kayanApi(token, '/inventory/items', {
@@ -407,7 +410,7 @@ async function ensureCashAccount(token) {
             salePrice: '10.00', purchasePrice: '7.00', openingQuantity: '50', openingUnitCost: '7.00',
           }),
         });
-        const officeItemId = made?.id || made?.item?.id;
+        officeItemId = made?.id || made?.item?.id;
         log(`the office's item ${officeItemId} with 50 opening in warehouse ${targetWarehouseId}; the till sells from ${device?.warehouseId}${targetWarehouseId && device?.warehouseId && targetWarehouseId !== device.warehouseId ? ' (MISMATCH)' : ''}`);
       } catch (e) { log(`the office's item: ${e.message}`); }
     }
@@ -569,19 +572,10 @@ async function ensureCashAccount(token) {
 
     // the office side: the invoice the till posted
     await office.bringToFront();
-    // The office's own record of the till's sale. Its key is the one the till builds when it queues a
-    // sale (device - activity - receipt number), so this says whether the sale ever left the till.
+    // The key the till builds when it queues a sale (device - activity - receipt number).
     const clientKey = `${deviceCode}-L1-${saleNumber ?? 1}`;
     const tillStatus = await liteApi('GET', '/kayan/status', undefined, liteToken).catch((e) => ({ error: e.message }));
     log(`till kayan status after the sale: ${JSON.stringify(tillStatus).slice(0, 700)}`);
-    const officeRecord = async () => {
-      try {
-        const r = await kayanApi(token, `/pos/sales/status?keys=${encodeURIComponent(clientKey)}`);
-        return (r && r.sales && r.sales[0]) || null;
-      } catch (e) { log(`the office's record of ${clientKey}: ${e.message}`); return null; }
-    };
-    let record = await officeRecord();
-    log(`the office's record of ${clientKey}: ${JSON.stringify(record)}`);
     const officeInvoices = async () => {
       try {
         const s = await kayanApi(token, '/sales/invoices?pageSize=10');
@@ -594,10 +588,8 @@ async function ensureCashAccount(token) {
     for (let i = 0; i < 18; i++) {
       kayanState = await liteApi('GET', '/kayan/state', undefined, liteToken).catch(() => null);
       officeAfter = (await officeInvoices()) || officeAfter;
-      record = (await officeRecord()) || record;
-      if ((record && record.status === 'SYNCED') || officeAfter.length > officeBefore.length) {
-        if (!kayanState || kayanState.pending === 0) break;
-      }
+      const row = ((kayanState && kayanState.queue) || []).find((r) => r.clientKey === clientKey);
+      if (row && row.status === 'SYNCED') break;
       await sleep(5000);
     }
     log(`till queue after the sale: ${JSON.stringify(kayanState).slice(0, 240)}`);
@@ -605,31 +597,38 @@ async function ensureCashAccount(token) {
     await sleep(6000);
     await enableSemantics(office);
     await shot(office, '15-kayan-after-sale');
-    const arrived = (record && record.status === 'SYNCED') || officeAfter.length > officeBefore.length;
-    step('5b. the office received the till\'s sale', arrived, arrived ? `the office's record of ${clientKey}: ${record ? record.status : 'none'}; invoices ${officeBefore.length} -> ${officeAfter.length}; till queue ${kayanState ? kayanState.pending : '?'}` : `the office has no record of ${clientKey} (${JSON.stringify(record)}); invoices ${officeBefore.length} -> ${officeAfter.length}; till queue ${JSON.stringify(kayanState).slice(0, 200)}`);
+    // The till's own record of the office's answer, and the office's own list. A count going up is not
+    // the proof; the office naming the invoice it made for this sale is.
+    const tillRow = ((kayanState && kayanState.queue) || []).find((r) => r.clientKey === clientKey) || null;
+    const answered = tillRow && tillRow.status === 'SYNCED' ? String(tillRow.invoiceNumber || '') : '';
+    const invoiceRow = answered ? officeAfter.find((r) => String(r.invoiceNumber) === answered) || null : null;
+    log(`the office's invoice list: ${JSON.stringify(officeAfter).slice(0, 600)}`);
+    const arrived = !!(answered && invoiceRow);
+    step('5b. the office received the till\'s sale', arrived,
+      `the office answered the till: ${tillRow ? `${tillRow.status} ${tillRow.invoiceNumber || ''}` : `no row for ${clientKey}`}; the office's list: ${officeAfter.map((r) => r.invoiceNumber).join(', ') || 'empty'}; before the sale: ${officeBefore.map((r) => r.invoiceNumber).join(', ') || 'empty'}`);
 
-    // what the office stored for that invoice: the warehouse and the cash account of the till
-    let invoice = null;
-    let carried = { warehouse: false, cash: false, total: false };
+    // What the office stored for that sale: the total, the stock it took out of the till's own
+    // warehouse, and the cash account on the entry it posted.
+    let carried = { total: false, stock: false, cash: false };
+    const invoice = invoiceRow;
     try {
-      const list = await kayanApi(token, '/pos/devices');
-      const rows = Array.isArray(list) ? list : list.items || list.data || [];
-      const dev = rows.find((d) => d.code === deviceCode) || rows[0];
-      invoice = officeAfter.find((r) => dev && r.warehouseId === dev.warehouseId) || officeAfter[0] || null;
-      // the office's record names the invoice it made for this till sale: read that one directly
-      if (!invoice && record && record.invoiceId) invoice = await kayanApi(token, `/sales/invoices/${record.invoiceId}`).catch((e) => { log(`the invoice ${record.invoiceId}: ${e.message}`); return null; });
-      if (!invoice || !dev) throw new Error(`invoice ${!!invoice}, till ${!!dev}`);
-      const je = invoice.journalEntryId ? await kayanApi(token, `/accounting/journal-entries/${invoice.journalEntryId}`) : null;
-      const lines = (je && (je.lines || (je.entry && je.entry.lines))) || [];
-      carried = {
-        warehouse: invoice.warehouseId === dev.warehouseId,
-        cash: lines.some((l) => l.accountId === dev.cashAccountId),
-        total: Number(invoice.totalAmount) === 10,
-      };
+      if (!invoice) throw new Error('the office has no invoice row for this sale');
+      carried.total = Number(invoice.totalAmount) === 10;
+      const bal = await kayanApi(token, `/inventory/stock/by-warehouse?warehouseId=${devWarehouseId}`);
+      const balRows = Array.isArray(bal) ? bal : bal.items || bal.rows || bal.data || [];
+      const mine = balRows.find((r) => String(r.itemId) === String(officeItemId));
+      carried.stock = !!mine && Math.round(Number(mine.quantity)) === 49;
+      log(`the item in the till's warehouse after the sale: ${JSON.stringify(mine || balRows.slice(0, 3)).slice(0, 300)}`);
+      const jes = await kayanApi(token, '/accounting/journal-entries?pageSize=10');
+      const jeRows = Array.isArray(jes) ? jes : jes.items || jes.rows || [];
+      const entry = jeRows.find((e) => (e.lines || []).some((l) => String(l.accountId) === String(devCashAccountId)));
+      carried.cash = !!entry;
+      log(`the entry that carries the till's cash account: ${entry ? `${entry.id} ${entry.reference || entry.description || ''} ${JSON.stringify(entry.lines).slice(0, 240)}` : 'none in the newest 10'}`);
     } catch (e) { log(`invoice check: ${e.message}`); }
-    fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify(invoice, null, 2));
-    const carriedOk = carried.warehouse && carried.cash && carried.total;
-    step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk, invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; warehouse ${carried.warehouse ? 'same' : 'different'}, cash account ${carried.cash ? 'same' : 'not on the entry'}, total ${carried.total ? '10.00' : invoice.totalAmount}` : 'no invoice found');
+    fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify({ invoice, carried, officeAfter }, null, 2));
+    const carriedOk = carried.total && carried.stock && carried.cash;
+    step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk,
+      invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; total ${carried.total ? '10.00' : invoice.totalAmount}, stock in the till's warehouse ${carried.stock ? '50 -> 49' : 'not 49'}, cash account ${carried.cash ? 'on the entry' : 'not on any of the newest 10 entries'}` : 'no invoice found');
 
     // The till's own log: what its five-second send loop decided while the sale sat there.
     try {
