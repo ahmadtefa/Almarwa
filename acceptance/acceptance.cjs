@@ -50,19 +50,63 @@ async function tapAny(page, texts, timeout = 15000) {
   throw new Error(`none of these were on screen: ${texts.join(' | ')}`);
 }
 
-async function type(page, label, value) {
+// Flutter web keeps a real <input> for a field only while the framework is
+// editing it, and a value written before that input is live is dropped without
+// an error. So: click the field, type with real key events, read the value back,
+// and retry - and say which field refused rather than failing somewhere later.
+async function fieldValue(page, label) {
   const input = page.locator(`input[aria-label="${label}"]`).last();
-  await input.waitFor({ state: 'attached', timeout: 20000 });
-  await input.click({ timeout: 10000 }).catch(() => {});
-  await input.fill(value);
-  await sleep(250);
+  if (!(await page.locator(`input[aria-label="${label}"]`).count())) return null;
+  return input.inputValue().catch(() => null);
+}
+
+async function type(page, label, value) {
+  const sel = `input[aria-label="${label}"]`;
+  await page.locator(sel).last().waitFor({ state: 'attached', timeout: 20000 });
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const input = page.locator(sel).last();
+    await input.click({ force: true, timeout: 10000 }).catch(() => {});
+    await sleep(300);
+    await page.keyboard.press('Control+A').catch(() => {});
+    await page.keyboard.type(value, { delay: 35 });
+    await sleep(400);
+    if ((await fieldValue(page, label)) === value) return label;
+    // The direct path: set the value and fire the events the framework reads.
+    await input
+      .evaluate((el, v) => {
+        el.focus();
+        el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value)
+      .catch(() => {});
+    await sleep(350);
+    if ((await fieldValue(page, label)) === value) return label;
+    log(`field ${label} did not take the value (attempt ${attempt})`);
+    await sleep(700);
+  }
+  throw new Error(`field ${label} would not take a value`);
 }
 
 async function typeAny(page, labels, value) {
   for (const l of labels) {
-    try { await type(page, l, value); return l; } catch { /* next */ }
+    if (!(await page.locator(`input[aria-label="${l}"]`).count())) continue;
+    try { return await type(page, l, value); } catch { /* next */ }
   }
   throw new Error(`no field labelled ${labels.join(' | ')}`);
+}
+
+/// Waits until a field with this label exists, so a screen that is still
+/// building is not mistaken for a screen without the field.
+async function waitField(page, labels, timeout = 30000) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    for (const l of labels) {
+      if (await page.locator(`input[aria-label="${l}"]`).count()) return l;
+    }
+    await sleep(500);
+  }
+  throw new Error(`none of these fields appeared: ${labels.join(' | ')}`);
 }
 
 async function shot(page, name) {
@@ -137,18 +181,27 @@ async function ensureCashAccount(token) {
     step('1. fresh install opens the first-run setup', onSetup, onSetup ? 'three steps shown, nothing in the database' : setupText.slice(0, 120));
 
     // finish the three steps so the shop can sell
+    await waitField(page, ['كلمة المرور الحالية']);
     await typeAny(page, ['كلمة المرور الحالية'], 'admin1234');
     await typeAny(page, ['كلمة المرور الجديدة'], SHOP_PASSWORD);
     await typeAny(page, ['اكتبها تاني'], SHOP_PASSWORD);
     await tapAny(page, ['احفظ كلمة المرور']);
-    await sleep(1200);
+    await sleep(1500);
+    await shot(page, '02b-lite-password-saved');
+    await waitField(page, ['اسم المحل']);
     await typeAny(page, ['اسم المحل'], 'محل الشهادة');
     await tapAny(page, ['احفظ بيانات المحل']);
     await sleep(1200);
+    await waitField(page, ['اسم الصنف']);
     await typeAny(page, ['اسم الصنف'], 'شيبسي كبير');
     await typeAny(page, ['سعر البيع'], '10.00');
     await tapAny(page, ['أضف الصنف']);
-    await sleep(1200);
+    await sleep(1500);
+    await shot(page, '02c-lite-item-added');
+    const ready = await bodyText(page);
+    if (/لسه محتاج تحفظ كلمة مرور جديدة/.test(ready)) {
+      step('1b. the wizard accepts a new password', false, 'the wizard still asks for a new password after saving it');
+    }
     await tapAny(page, ['ابدأ البيع']);
     await sleep(3000);
     await enableSemantics(page);

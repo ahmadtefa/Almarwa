@@ -48,7 +48,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ahmadtefa/ERP_KAYAN
-          ref: ${{ inputs.kayan_ref }}
+          # A push-triggered run has no inputs, so it tests the branch under test.
+          ref: ${{ inputs.kayan_ref || 'instinct/kayan-pos-phase1' }}
           path: kayan
 
       - uses: actions/setup-node@v4
@@ -108,7 +109,7 @@ jobs:
 
       - name: Start both servers
         run: |
-          ( cd kayan/backend && DATABASE_URL="$KAYAN_DB" NODE_ENV=development PORT=3000 JWT_SECRET=acceptance-secret \
+          ( cd kayan/backend && DATABASE_URL="$KAYAN_DB" NODE_ENV=development PORT=3000 JWT_SECRET=acceptance-secret POS_ENABLED=true \
               nohup node dist/src/main.js > /tmp/kayan.log 2>&1 & )
           ( cd backend && DATABASE_URL="$LITE_DB" ALMARWA_DATA=/tmp/lite-data PORT=3100 WORKERS=1 \
               nohup node dist/main.js > /tmp/lite.log 2>&1 & )
