@@ -223,8 +223,8 @@ class _CashierScreenState extends State<CashierScreen> {
   DateTime? _lastSync;
   String get _lastSyncText {
     final t = _lastSync;
-    if (t == null) return 'لسه';
-    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    if (t == null) return 'غير متصل · لسه مفيش مزامنة';
+    return 'غير متصل · آخر مزامنة ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
   }
 
   Future<void> _markSynced() async {
@@ -951,7 +951,7 @@ class _CashierScreenState extends State<CashierScreen> {
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text('فيه ${pendingWord(_queue.length)} مستنية الترحيل',
             key: const Key('pendingCount'), style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer)),
-          Text('غير متصل · آخر مزامنة $_lastSyncText',
+          Text(_lastSyncText,
             key: const Key('lastSync'), style: TextStyle(fontSize: 12, color: cs.onErrorContainer.withValues(alpha: 0.85))),
         ])),
         TextButton(key: const Key('retryNow'), onPressed: _retryQueue, child: const Text('حاول دلوقتي')),

@@ -74,7 +74,8 @@ void main() {
     // الفاتورة اتحفظت في الطابور وخرجت من الشاشة
     expect(find.byKey(const Key('offlineBar')), findsOneWidget);
     expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورة واحدة مستنية الترحيل');
-    expect(t.widget<Text>(find.byKey(const Key('lastSync'))).data, startsWith('غير متصل · آخر مزامنة'));
+    // أول مرة: لسه مفيش مزامنة خالص
+    expect(t.widget<Text>(find.byKey(const Key('lastSync'))).data, 'غير متصل · لسه مفيش مزامنة');
     expect(find.text('الفاتورة فاضية'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('pendingSales'), isNotNull);
