@@ -16,12 +16,26 @@ export class SetupController {
     return (await this.db.setting.findUnique({ where: { key } }))?.value === '1';
   }
 
+  /**
+   * How many items the shop has, asked the way the wizard asks it.
+   *
+   * The wizard runs before the app has chosen an activity, and /setup is an open
+   * route, so the request carries none: a scoped `item.count` threw "no open
+   * activity" and the first shop could never finish its setup. The question is
+   * about the installation, not one branch, so it is counted as a whole - the
+   * one place that reads shop rows without an activity, and only to count them.
+   */
+  private async itemsCount(): Promise<number> {
+    const rows = await this.db.$queryRaw<Array<{ count: number }>>`SELECT count(*)::int AS count FROM "Item" WHERE "active" = true`;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /** The owner's own reading of the wizard's three steps. Not public: whether a shop still has the
    *  shipped password is not something an unauthenticated caller should be able to learn. */
   @OwnerOnly() @AllowMustChange() @Get('status') async status() {
     const [done, items, owner] = await Promise.all([
       this.flag('setupDone'),
-      this.db.item.count({ where: { active: true } }),
+      this.itemsCount(),
       this.db.user.findFirst({ where: { role: 'OWNER' }, orderBy: { id: 'asc' }, select: { mustChangePassword: true, fullName: true } }),
     ]);
     const shop = (await this.db.setting.findUnique({ where: { key: 'shopName' } }))?.value ?? null;
@@ -40,7 +54,7 @@ export class SetupController {
 
   /** Closing the wizard: refused while the shop still has no items, with what to do instead. */
   @OwnerOnly() @Post('finish') async finish() {
-    const items = await this.db.item.count({ where: { active: true } });
+    const items = await this.itemsCount();
     if (items === 0)
       fail('لسه مفيش أصناف في البرنامج.', 'استورد ملف الأصناف أو أضف أول صنف، وبعدين اقفل الإعداد.');
     const owner = await this.db.user.findFirst({ where: { role: 'OWNER' }, orderBy: { id: 'asc' }, select: { mustChangePassword: true } });
