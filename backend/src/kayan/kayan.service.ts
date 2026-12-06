@@ -174,7 +174,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       if (waiting > 0) {
         throw new ConflictException(
           `المشكلة: فيه ${waiting} فاتورة أو مرتجع مش اترحّل، وفك التوصيل مش ممكن قبلهم.\n` +
-          'طريقة التصحيح: رحّل الفواتير والمرتجعات الأول، وبعدها افك التوصيل.');
+          'طريقة التصحيح: رحّل الفواتير والمرتجعات من شاشة الطابور، وبعدها افك التوصيل.');
       }
     }
     for (const k of Object.values(K)) await this.db.setting.deleteMany({ where: { key: k } });
