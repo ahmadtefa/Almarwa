@@ -1,0 +1,141 @@
+name: Acceptance run (fresh databases, pairing, sale)
+
+# The certificate run: both programs on brand-new databases, the till paired to the office
+# through the pairing code the office issues, and a sale rung up on the till. Screenshots of
+# every step are uploaded as an artifact. This is not the unit-test suite; it is the run that
+# says whether a shop can actually start, pair and sell.
+
+on:
+  workflow_dispatch:
+    inputs:
+      kayan_ref:
+        description: 'ERP_KAYAN branch or sha to test against'
+        default: 'instinct/kayan-pos-phase1'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Fresh databases, pairing and a sale, with screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pw
+          POSTGRES_USER: postgres
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      KAYAN_DB: postgresql://postgres:pw@localhost:5432/erp_kayan?schema=public
+      LITE_DB: postgresql://postgres:pw@localhost:5432/almarwa_lite?schema=public
+      KAYAN_ADMIN_USERNAME: admin
+      KAYAN_ADMIN_PASSWORD: Admin@12345
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The office's code (public repository, the branch under test)
+        uses: actions/checkout@v4
+        with:
+          repository: ahmadtefa/ERP_KAYAN
+          ref: ${{ inputs.kayan_ref }}
+          path: kayan
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Flutter 3.47.6 for the office client
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'
+          channel: stable
+
+      - name: Build the office web client
+        run: |
+          cd kayan
+          flutter pub get
+          flutter build web --release
+
+      - name: Flutter 3.50.2 for the till client
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+
+      - name: Build the till web client
+        run: |
+          cd app
+          flutter pub get
+          flutter build web --release
+
+      - name: Two brand-new databases
+        env:
+          PGPASSWORD: pw
+        run: |
+          psql -h localhost -U postgres -c 'CREATE DATABASE erp_kayan;'
+          psql -h localhost -U postgres -c 'CREATE DATABASE almarwa_lite;'
+
+      - name: Office backend (migrate, first administrator, build)
+        working-directory: kayan/backend
+        env:
+          DATABASE_URL: ${{ env.KAYAN_DB }}
+        run: |
+          npm ci
+          npx prisma generate
+          npx prisma migrate deploy
+          npm run seed
+          npm run build
+
+      - name: Till backend (schema, build)
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ env.LITE_DB }}
+        run: |
+          npm ci
+          npm run build
+          npx prisma db push --skip-generate
+
+      - name: Start both servers
+        run: |
+          ( cd kayan/backend && DATABASE_URL="$KAYAN_DB" NODE_ENV=development PORT=3000 JWT_SECRET=acceptance-secret \
+              nohup node dist/src/main.js > /tmp/kayan.log 2>&1 & )
+          ( cd backend && DATABASE_URL="$LITE_DB" ALMARWA_DATA=/tmp/lite-data PORT=3100 WORKERS=1 \
+              nohup node dist/main.js > /tmp/lite.log 2>&1 & )
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:3000/api/v1/health >/dev/null && curl -sf http://127.0.0.1:3100/ping >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          echo "servers up: $ok"
+          curl -sf http://127.0.0.1:3000/api/v1/health | head -c 300; echo
+          curl -sf http://127.0.0.1:3100/ping; echo
+          if [ "$ok" != "1" ]; then echo '--- kayan.log ---'; tail -60 /tmp/kayan.log; echo '--- lite.log ---'; tail -60 /tmp/lite.log; exit 1; fi
+
+      - name: Run the six steps and photograph them
+        env:
+          LITE_URL: http://127.0.0.1:3100
+          KAYAN_URL: http://127.0.0.1:3000
+          SHOTS_DIR: ${{ github.workspace }}/shots
+        run: |
+          npm i playwright@1.49.1 --no-audit --no-fund
+          node acceptance/acceptance.cjs
+
+      - name: Screenshots and the step report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-shots
+          path: shots/
+          if-no-files-found: warn
+
+      - name: Server logs
+        if: always()
+        run: |
+          echo '--- kayan.log (last 120) ---'; tail -120 /tmp/kayan.log || true
+          echo '--- lite.log (last 120) ---'; tail -120 /tmp/lite.log || true

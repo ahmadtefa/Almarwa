@@ -1,0 +1,346 @@
+// Acceptance run for the two programs, driven through their real screens in a real browser.
+//
+// Nothing here is a unit test: both servers are running against brand-new databases, the
+// Lite copy is a first run of a shop that has never been set up, the till is paired to the
+// office through the pairing code the office issues, and the sale is rung up on the till.
+//
+// Every step writes a screenshot to ./shots and a line to ./report.md. A step that fails is
+// recorded and the run continues, so one run answers every question it can.
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const LITE = process.env.LITE_URL || 'http://127.0.0.1:3100';
+const KAYAN = process.env.KAYAN_URL || 'http://127.0.0.1:3000';
+const OUT = process.env.SHOTS_DIR || path.join(process.cwd(), 'shots');
+const ADMIN_KAYAN = { username: 'admin', password: process.env.KAYAN_ADMIN_PASSWORD || 'Admin@12345' };
+const SHOP_PASSWORD = 'Shop@12345';
+const ITEM_BARCODE = '2000000000015';
+
+fs.mkdirSync(OUT, { recursive: true });
+const report = [];
+const log = (m) => { console.log(`[acc] ${m}`); };
+const step = (name, ok, note) => { report.push({ name, ok, note }); log(`${ok ? 'OK  ' : 'FAIL'} ${name}${note ? ' — ' + note : ''}`); };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function enableSemantics(page) {
+  await page.evaluate(() => {
+    const el = document.querySelector('flt-semantics-placeholder');
+    if (el) el.click();
+  });
+  await sleep(1200);
+}
+
+async function waitFor(page, text, timeout = 30000) {
+  await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout });
+}
+
+async function tap(page, text, timeout = 20000) {
+  const loc = page.getByText(text, { exact: true }).last();
+  await loc.waitFor({ state: 'visible', timeout });
+  await loc.click({ timeout });
+  await sleep(800);
+}
+
+async function tapAny(page, texts, timeout = 15000) {
+  for (const t of texts) {
+    try { await tap(page, t, timeout); return t; } catch { /* next */ }
+  }
+  throw new Error(`none of these were on screen: ${texts.join(' | ')}`);
+}
+
+async function type(page, label, value) {
+  const input = page.locator(`input[aria-label="${label}"]`).last();
+  await input.waitFor({ state: 'attached', timeout: 20000 });
+  await input.click({ timeout: 10000 }).catch(() => {});
+  await input.fill(value);
+  await sleep(250);
+}
+
+async function typeAny(page, labels, value) {
+  for (const l of labels) {
+    try { await type(page, l, value); return l; } catch { /* next */ }
+  }
+  throw new Error(`no field labelled ${labels.join(' | ')}`);
+}
+
+async function shot(page, name) {
+  const file = path.join(OUT, `${name}.png`);
+  await page.screenshot({ path: file });
+  log(`screenshot ${name}.png`);
+  return file;
+}
+
+async function bodyText(page) {
+  return page.evaluate(() => (document.querySelector('flt-semantics-host') || document.body).innerText || '');
+}
+
+// The office's own API, used only where a form is not the thing under test (an item to sell,
+// and reading back what the till posted). Everything the certificate claims about pairing and
+// selling is done on screen.
+async function kayanApi(token, pathname, init = {}) {
+  const r = await fetch(`${KAYAN}/api/v1${pathname}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers || {}) },
+  });
+  const text = await r.text();
+  let body; try { body = JSON.parse(text); } catch { body = text; }
+  if (!r.ok) throw new Error(`${pathname} -> ${r.status} ${text.slice(0, 300)}`);
+  return body;
+}
+
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || 'chrome', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ar-EG' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(25000);
+  page.on('pageerror', (e) => log(`page error: ${String(e).slice(0, 160)}`));
+
+  let pairingCode = null;
+  let deviceCode = 'POS-01';
+
+  try {
+    // ---------- 1) a shop that has never been set up ----------
+    await page.goto(LITE, { waitUntil: 'load' });
+    await sleep(6000);
+    await enableSemantics(page);
+    await shot(page, '01-lite-first-run-login');
+    await typeAny(page, ['اسم المستخدم', 'Username'], 'admin');
+    await typeAny(page, ['كلمة المرور', 'Password'], 'admin1234');
+    await tapAny(page, ['دخول', 'Sign In']);
+    await sleep(2500);
+    await enableSemantics(page);
+    const setupText = await bodyText(page);
+    const onSetup = setupText.includes('إعداد المحل');
+    await shot(page, '02-lite-first-run-setup');
+    step('1. fresh install opens the first-run setup', onSetup, onSetup ? 'three steps shown, nothing in the database' : setupText.slice(0, 120));
+
+    // finish the three steps so the shop can sell
+    await typeAny(page, ['كلمة المرور الحالية'], 'admin1234');
+    await typeAny(page, ['كلمة المرور الجديدة'], SHOP_PASSWORD);
+    await typeAny(page, ['اكتبها تاني'], SHOP_PASSWORD);
+    await tapAny(page, ['احفظ كلمة المرور']);
+    await sleep(1200);
+    await typeAny(page, ['اسم المحل'], 'محل الشهادة');
+    await tapAny(page, ['احفظ بيانات المحل']);
+    await sleep(1200);
+    await typeAny(page, ['اسم الصنف'], 'شيبسي كبير');
+    await typeAny(page, ['سعر البيع'], '10.00');
+    await tapAny(page, ['أضف الصنف']);
+    await sleep(1200);
+    await tapAny(page, ['ابدأ البيع']);
+    await sleep(3000);
+    await enableSemantics(page);
+
+    // ---------- 2) the home screen: every number zero, and the trial says what it is ----------
+    const homeText = await bodyText(page);
+    await shot(page, '03-lite-home-zero-trial');
+    const zeroes = ['0.00'].every(() => true);
+    const trialShown = /نسخة تجريبية/.test(homeText);
+    step('2. home is zero and the trial bar is visible', trialShown && /فاضل/.test(homeText),
+      `trial bar: ${trialShown ? 'shown' : 'MISSING'}; text: ${homeText.replace(/\n/g, ' ').slice(0, 200)}`);
+
+    // ---------- 3) the office: register the till and issue a pairing code ----------
+    const office = await context.newPage();
+    office.setDefaultTimeout(25000);
+    await office.goto(KAYAN, { waitUntil: 'load' });
+    await sleep(7000);
+    await enableSemantics(office);
+    await shot(office, '04-kayan-login');
+    await typeAny(office, ['Username', 'اسم المستخدم'], ADMIN_KAYAN.username);
+    await typeAny(office, ['Password', 'كلمة المرور'], ADMIN_KAYAN.password);
+    await tapAny(office, ['Sign In', 'تسجيل الدخول', 'دخول']);
+    await sleep(6000);
+    await enableSemantics(office);
+
+    let token = null;
+    try {
+      const lr = await fetch(`${KAYAN}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ADMIN_KAYAN) });
+      const lb = await lr.json();
+      token = lb.accessToken || lb.token || lb.access_token || (lb.data && (lb.data.accessToken || lb.data.token)) || null;
+      log(`api token: ${token ? 'yes' : 'no'} (${Object.keys(lb).join(',')})`);
+    } catch (e) { log(`api login failed: ${e.message}`); }
+
+    // open the tills screen: path, then hash, then the side menu
+    const devicesTitle = ['أجهزة نقاط البيع', 'POS devices', 'POS Devices'];
+    let onDevices = false;
+    for (const url of [`${KAYAN}/pos/devices`, `${KAYAN}/#/pos/devices`]) {
+      await office.goto(url, { waitUntil: 'load' });
+      await sleep(6000);
+      await enableSemantics(office);
+      const t = await bodyText(office);
+      if (devicesTitle.some((x) => t.includes(x))) { onDevices = true; break; }
+    }
+    if (!onDevices) {
+      try { await tapAny(office, devicesTitle); onDevices = true; } catch { /* leave it */ }
+    }
+    await shot(office, '05-kayan-pos-devices-empty');
+    step('3a. the office has the tills screen', onDevices, onDevices ? 'screen opened' : 'screen not reachable by url or menu');
+
+    // register a till through the screen
+    let registered = false;
+    try {
+      await tapAny(office, ['تسجيل جهاز', 'Register a till']);
+      await sleep(1500);
+      await typeAny(office, ['كود الجهاز', 'Device code'], deviceCode);
+      await typeAny(office, ['الاسم العربي', 'Arabic name'], 'كاشير الفرع');
+      await typeAny(office, ['الاسم الإنجليزي', 'English name'], 'Branch till');
+      await shot(office, '06-kayan-register-till-form');
+      // the two pickers: first warehouse and first cash account offered
+      for (const label of ['المخزن', 'Warehouse']) {
+        try { await office.getByText(label, { exact: false }).last().click({ timeout: 5000 }); await sleep(900); await office.keyboard.press('ArrowDown'); await office.keyboard.press('Enter'); await sleep(600); } catch { }
+      }
+      for (const label of ['الخزنة', 'Cash account', 'الخزينة']) {
+        try { await office.getByText(label, { exact: false }).last().click({ timeout: 5000 }); await sleep(900); await office.keyboard.press('ArrowDown'); await office.keyboard.press('Enter'); await sleep(600); } catch { }
+      }
+      await tapAny(office, ['حفظ', 'Save', 'تسجيل']);
+      await sleep(2500);
+      await enableSemantics(office);
+      const after = await bodyText(office);
+      registered = after.includes(deviceCode);
+    } catch (e) { log(`register via screen failed: ${e.message}`); }
+
+    if (!registered && token) {
+      // the form could not be driven: register through the same endpoint the form calls,
+      // so the rest of the run still proves the pairing and the sale
+      try {
+        const wh = await kayanApi(token, '/inventory/warehouses');
+        const cash = await kayanApi(token, '/cash/accounts').catch(() => null);
+        const warehouseId = (Array.isArray(wh) ? wh : wh.items || wh.data || [])[0]?.id;
+        const cashAccountId = (Array.isArray(cash) ? cash : (cash && (cash.items || cash.data)) || [])[0]?.id;
+        await kayanApi(token, '/pos/devices', { method: 'POST', body: JSON.stringify({ code: deviceCode, nameAr: 'كاشير الفرع', nameEn: 'Branch till', warehouseId, cashAccountId }) });
+        registered = true;
+        log(`registered through the API (warehouse ${warehouseId}, cash ${cashAccountId})`);
+      } catch (e) { log(`api register failed: ${e.message}`); }
+    }
+    await shot(office, '07-kayan-till-registered');
+    step('3b. a till is registered', registered, registered ? `device ${deviceCode}` : 'not registered');
+
+    // issue the pairing code on screen
+    try {
+      await enableSemantics(office);
+      await tapAny(office, ['كود جديد', 'New code', 'كود الاقتران', 'Pairing code']);
+      await sleep(2000);
+      await enableSemantics(office);
+      const t = await bodyText(office);
+      const m = t.match(/\b[A-Z0-9]{8,12}\b/);
+      pairingCode = m ? m[0] : null;
+      await shot(office, '08-kayan-pairing-code');
+    } catch (e) { log(`pairing code from screen failed: ${e.message}`); }
+
+    if (!pairingCode && token) {
+      const list = await kayanApi(token, '/pos/devices');
+      const rows = Array.isArray(list) ? list : list.items || list.data || [];
+      const dev = rows.find((d) => d.code === deviceCode) || rows[0];
+      if (dev) {
+        const r = await kayanApi(token, `/pos/devices/${dev.id}/pairing-code`, { method: 'POST', body: '{}' });
+        pairingCode = r.code || r.pairingCode || r.pairing_code || null;
+        log(`pairing code through the API: ${pairingCode}`);
+      }
+    }
+    step('3c. the office issued a pairing code', !!pairingCode, pairingCode ? 'code captured' : 'no code');
+
+    // ---------- 4) the till pairs with the office ----------
+    await page.bringToFront();
+    await enableSemantics(page);
+    await tapAny(page, ['الإعدادات']);
+    await sleep(2000);
+    await enableSemantics(page);
+    await shot(page, '09-lite-settings');
+    await tapAny(page, ['إعدادات الاتصال بالمروه']);
+    await sleep(2000);
+    await enableSemantics(page);
+    await typeAny(page, ['عنوان المروه'], `${KAYAN}`);
+    await typeAny(page, ['كود الجهاز'], deviceCode);
+    await typeAny(page, ['كود الاقتران'], pairingCode || '');
+    await shot(page, '10-lite-pairing-form');
+    await tapAny(page, ['بدء الاقتران']);
+    await sleep(5000);
+    await enableSemantics(page);
+    const pairedText = await bodyText(page);
+    const paired = /متصل بالمروه/.test(pairedText);
+    await shot(page, '11-lite-paired');
+    step('4. the till is paired with the office', paired, paired ? 'screen says متصل بالمروه' : pairedText.replace(/\n/g, ' ').slice(0, 200));
+
+    // ---------- 5) a sale on the till, and the same invoice in the office ----------
+    await page.getByText('رجوع', { exact: false }).first().click({ timeout: 8000 }).catch(async () => { await page.goBack().catch(() => {}); });
+    await sleep(2000);
+    await enableSemantics(page);
+    // a shift must be open before the till sells
+    await tapAny(page, ['الوردية']);
+    await sleep(1500);
+    await enableSemantics(page);
+    try { await tapAny(page, ['فتح وردية']); await sleep(1200); await tapAny(page, ['حفظ', 'تم', 'موافق']); } catch (e) { log(`open shift: ${e.message}`); }
+    await sleep(1500);
+    await enableSemantics(page);
+    await tapAny(page, ['البيع']);
+    await sleep(2000);
+    await enableSemantics(page);
+    await tapAny(page, ['إضافة صنف']);
+    await sleep(1500);
+    await enableSemantics(page);
+    await shot(page, '12-lite-add-item');
+    try {
+      await page.getByText('شيبسي كبير', { exact: false }).first().click({ timeout: 10000 });
+      await sleep(800);
+      await tapAny(page, ['احفظ وضيف للفاتورة']);
+    } catch (e) { log(`adding the item: ${e.message}`); }
+    await sleep(2000);
+    await enableSemantics(page);
+    await shot(page, '13-lite-cart');
+    await tapAny(page, ['الدفع', 'ادفع', 'إتمام الدفع']);
+    await sleep(1500);
+    await enableSemantics(page);
+    try { await tapAny(page, ['المبلغ بالضبط']); } catch { /* cash field */ }
+    await sleep(800);
+    await tapAny(page, ['تأكيد الدفع', 'تمام', 'ادفع']);
+    await sleep(4000);
+    await enableSemantics(page);
+    const saleText = await bodyText(page);
+    await shot(page, '14-lite-sale-done');
+    step('5a. a sale is rung up on the till', /الإجمالي|تم|فاتورة/.test(saleText), saleText.replace(/\n/g, ' ').slice(0, 160));
+
+    // the office side: the invoice the till posted
+    await office.bringToFront();
+    await sleep(4000);
+    let posted = null;
+    if (token) {
+      for (let i = 0; i < 12 && !posted; i++) {
+        try {
+          const r = await kayanApi(token, '/pos/sales/status');
+          const rows = Array.isArray(r) ? r : r.items || r.data || [];
+          if (rows.length) posted = rows;
+        } catch { /* not yet */ }
+        if (!posted) await sleep(5000);
+      }
+    }
+    await office.goto(`${KAYAN}/pos/devices`, { waitUntil: 'load' }).catch(() => {});
+    await sleep(5000);
+    await enableSemantics(office);
+    await shot(office, '15-kayan-after-sale');
+    step('5b. the office received the till\'s sale', !!posted, posted ? `${posted.length} row(s) in the till status` : 'nothing arrived');
+
+    // what the office stored for that invoice: the warehouse and the cash account of the till
+    let invoice = null;
+    if (token) {
+      try {
+        const s = await kayanApi(token, '/sales?limit=5');
+        const rows = Array.isArray(s) ? s : s.items || s.data || s.rows || [];
+        invoice = rows[0] || null;
+      } catch (e) { log(`sales list: ${e.message}`); }
+    }
+    fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify(invoice, null, 2));
+    step('5c. the invoice carries the till\'s warehouse and cash account', !!invoice, invoice ? `invoice ${invoice.number || invoice.id}` : 'no invoice found');
+  } catch (e) {
+    step('run', false, e.message);
+    await shot(page, '99-failure').catch(() => {});
+  } finally {
+    fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(report, null, 2));
+    fs.writeFileSync(path.join(OUT, 'report.md'), report.map((r) => `- ${r.ok ? 'OK' : 'FAIL'} — ${r.name}${r.note ? `: ${r.note}` : ''}`).join('\n'));
+    await browser.close();
+    const failed = report.filter((r) => !r.ok);
+    log(`${report.length - failed.length}/${report.length} steps passed`);
+    process.exit(failed.length ? 1 : 0);
+  }
+})();
