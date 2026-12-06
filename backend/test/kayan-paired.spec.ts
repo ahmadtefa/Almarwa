@@ -188,6 +188,26 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
   });
 
+  it('a send that fails is recorded with its time and its reason, never swallowed (5.2)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const made = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
+    expect(made.status).toBe(201);
+    online = false;
+    try {
+      await kayan.sync();
+      const st = await get('/kayan/status');
+      expect(String(st.body.lastError || '')).toContain('fetch failed');
+      expect(st.body.lastTryAt).toBeTruthy();
+      expect(st.body.connected).toBe(false);
+    } finally {
+      online = true;
+      await kayan.sync(); // the sale goes on the next attempt, as the queue promises
+    }
+    const after = await get('/kayan/status');
+    expect(after.body.lastError || '').toBe('');
+    expect(after.body.lastTryAt).toBeTruthy();
+  });
+
   it('a sale above the shop store balance is refused with 409 row 42 (2.3)', async () => {
     const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     const r = await post('/sales', { lines: [{ itemId: item.id, qty: 99 }], cashPiasters: 742500 });

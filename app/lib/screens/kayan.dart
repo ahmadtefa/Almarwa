@@ -214,6 +214,7 @@ class _KayanScreenState extends State<KayanScreen> {
     final returns = (_status?['returns'] as List?) ?? const [];
     final overwrites = ((_status?['overwrites'] as List?) ?? const []).map((e) => '$e').toList();
     final lastError = (_status?['lastError'] as String?) ?? '';
+    final lastTryAt = DateTime.tryParse('${_status?['lastTryAt']}')?.toLocal();
 
     return [
       SettingsCard(connected ? Icons.cloud_done : Icons.cloud_off, connected ? 'متصل بالمروه' : 'مفيش اتصال بالمروه', [
@@ -221,7 +222,7 @@ class _KayanScreenState extends State<KayanScreen> {
         const SizedBox(height: 6),
         Text('آخر ترحيل: ${clockText(lastSync)}', style: th.textTheme.bodySmall, key: const Key('kayanLastSync')),
         Text('الجهاز: ${_status?['device'] ?? ''}   ·   المروه: ${_status?['server'] ?? ''}', style: th.textTheme.bodySmall, textDirection: TextDirection.ltr),
-        if (lastError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر محاولة: $lastError', key: const Key('kayanLastError'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
+        if (lastError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر محاولة إرسال (${clockText(lastTryAt)}) فشلت: $lastError', key: const Key('kayanLastError'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
       ]),
       const SizedBox(height: 12),
       SettingsCard(Icons.swap_horiz, 'المخازن والتحويل', [

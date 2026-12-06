@@ -15,6 +15,7 @@ const K = {
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
   warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
+  lastTryAt: 'kayanLastTryAt',
 } as const;
 
 /// The till reads the office every 30 seconds; it sends on the queue's own
@@ -60,7 +61,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.KAYAN_SYNC === 'off') return;
     // Read every 30 seconds: prices, items and the shop store's balance.
-    this.timer = setInterval(() => { void this.refresh().catch(() => undefined); }, REFRESH_MS);
+    this.timer = setInterval(() => { void this.refresh().catch((e: any) => this.trace(`read failed: ${e?.message ?? e}`)); }, REFRESH_MS);
     this.timer.unref?.();
     // Send on the queue's own backoff, checked every 5 seconds.
     this.pushTimer = setInterval(() => { void this.pushIfDue().catch((e: any) => this.trace(`tick failed: ${e?.message ?? e}`)); }, PUSH_TICK_MS);
@@ -227,6 +228,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       failed,
       decisions,
       lastSync: (await this.get(K.lastSync)) || null,
+      lastTryAt: (await this.get(K.lastTryAt)) || null,
       serverVersion: (await this.get(K.serverVersion)) || null,
       minClientVersion: (await this.get(K.minClientVersion)) || null,
     };
@@ -365,6 +367,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         } catch (e: any) {
           error = error || `${e?.message ?? e}`;
         }
+        // The time of the attempt itself, kept whether it worked or not: the screen's
+        // «آخر محاولة» is only honest if a failure carries a time as well as a reason.
+        await this.put(K.lastTryAt, new Date().toISOString());
         if (error) {
           await this.put(K.connected, '0');
           await this.put(K.lastError, error.slice(0, 300));
@@ -894,8 +899,22 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // 1. every sale made since pairing becomes a row to send
     const from = Number(await this.get(K.lastSaleId)) || 0;
     const fresh = await this.db.sale.findMany({ where: { id: { gt: from }, returnOfId: null }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
-    for (const s of fresh) await this.db.kayanSale.create({ data: { saleId: s.id, activityId: act, clientKey: `${device}-L${act}-${s.number}` } }).catch(() => undefined);
-    if (fresh.length) await this.put(K.lastSaleId, String(fresh[fresh.length - 1].id));
+    // A row that cannot be written must not be walked past: lastSaleId only moves over sales that
+    // are really in the queue, and the failure is kept where the screen shows it.
+    let queued = from;
+    for (const s of fresh) {
+      try {
+        await this.db.kayanSale.create({ data: { saleId: s.id, activityId: act, clientKey: `${device}-L${act}-${s.number}` } });
+        queued = s.id;
+      } catch (e: any) {
+        if (e?.code === 'P2002') { queued = s.id; continue; } // already in the queue
+        const message = `مش قادر أسجل البيعة رقم ${s.number} في طابور الإرسال: ${e?.message ?? e}`;
+        await this.put(K.lastError, message.slice(0, 300));
+        this.trace(`queue write failed: ${message}`);
+        break;
+      }
+    }
+    if (queued !== from) await this.put(K.lastSaleId, String(queued));
     this.trace(`push: fresh=${fresh.length} lastSaleId=${fresh.length ? fresh[fresh.length - 1].id : from}`);
 
     // 2. send what waits
