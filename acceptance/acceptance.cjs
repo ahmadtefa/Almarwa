@@ -452,6 +452,57 @@ async function ensureCashAccount(token) {
     }
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify(invoice, null, 2));
     step('5c. the invoice carries the till\'s warehouse and cash account', !!invoice, invoice ? `invoice ${invoice.number || invoice.id}` : 'no invoice found');
+
+    // ---------- 6) backup: export, restore on the same shop, compare (both programs, the real HTTP routes) ----------
+    // Lite: the three calls the app makes, a file with an Arabic name and spaces, then the restore.
+    try {
+      const lj = async (method, url, body, tok) => {
+        const r = await fetch(`${LITE}${url}`, { method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+        const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* not json */ }
+        if (!r.ok) throw new Error(`${method} ${url} -> ${r.status} ${t.slice(0, 300)}`);
+        return j;
+      };
+      const lt = (await lj('POST', '/auth/login', { username: 'admin', password: SHOP_PASSWORD })).token;
+      try { const sum = await lj('GET', '/shift/summary', undefined, lt); await lj('POST', '/shift/close', { countedPiasters: sum.expectedPiasters ?? 0 }, lt); } catch (e) { log(`close shift for backup: ${e.message}`); }
+      const read = async () => {
+        const it = await lj('GET', '/items', undefined, lt);
+        const sales = await lj('GET', '/sales', undefined, lt).catch(() => null);
+        const sv = await lj('GET', '/reports/stock-value', undefined, lt);
+        return JSON.stringify({ items: (Array.isArray(it) ? it : it.items).map((i) => [i.id, i.name, i.stock]), sales: sales ? (Array.isArray(sales) ? sales : sales.items || []).length : null, sv });
+      };
+      const before = await read();
+      const made = await lj('POST', '/backup/now', undefined, lt);
+      const got = await lj('GET', `/backup/file/${made.file}`, undefined, lt);
+      const dir = path.join(OUT, 'نسخة احتياطية تجربة'); fs.mkdirSync(dir, { recursive: true });
+      const onDisk = path.join(dir, 'نسخة المروه اليوم.json.gz');
+      fs.writeFileSync(onDisk, Buffer.from(got.data, 'base64'));
+      const imp = await lj('POST', '/backup/import', { data: fs.readFileSync(onDisk).toString('base64') }, lt);
+      await lj('POST', '/backup/restore', { file: imp.file }, lt);
+      const after = await read();
+      step('6a. Lite backup: exported to a file with an Arabic name, restored, and the items, invoices and stock value match', before === after, before === after ? `file ${made.file}, ${made.bytes} bytes` : `before ${before.slice(0, 200)} after ${after.slice(0, 200)}`);
+    } catch (e) { step('6a. Lite backup: exported to a file with an Arabic name, restored, and the items, invoices and stock value match', false, e.message); }
+
+    // KAYAN: the download exactly as the app asks for it (a one-minute ticket in the address), then the restore upload.
+    try {
+      if (!token) throw new Error('no office session');
+      const tk = await kayanApi(token, '/auth/download-ticket', { method: 'POST' });
+      const ticket = tk.ticket || (tk.data && tk.data.ticket);
+      const summaryBefore = JSON.stringify((await kayanApi(token, '/backup/summary')).contains);
+      const d = await fetch(`${KAYAN}/api/v1/backup/download?ticket=${encodeURIComponent(ticket)}`);
+      const buf = Buffer.from(await d.arrayBuffer());
+      if (!d.ok) throw new Error(`download -> ${d.status} ${buf.toString('utf8').slice(0, 300)}`);
+      const parsed = JSON.parse(buf.toString('utf8'));
+      fs.writeFileSync(path.join(OUT, 'kayan-backup.json'), buf);
+      const form = new FormData(); form.append('file', new Blob([buf], { type: 'application/json' }), 'نسخة كيان اليوم.json');
+      const rr = await fetch(`${KAYAN}/api/v1/backup/restore?replace=true`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: form });
+      const rt = await rr.text();
+      if (!rr.ok) throw new Error(`restore -> ${rr.status} ${rt.slice(0, 400)}`);
+      const lr2 = await fetch(`${KAYAN}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ADMIN_KAYAN) });
+      const lb2 = await lr2.json();
+      const token2 = lb2.accessToken || lb2.token || (lb2.data && lb2.data.accessToken) || null;
+      const summaryAfter = JSON.stringify((await kayanApi(token2, '/backup/summary')).contains);
+      step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', summaryBefore === summaryAfter && !!parsed.tables, summaryBefore === summaryAfter ? `tables ${Object.keys(parsed.tables || {}).length}` : `before ${summaryBefore.slice(0, 200)} after ${summaryAfter.slice(0, 200)}`);
+    } catch (e) { step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message); }
   } catch (e) {
     step('run', false, e.message);
     await shot(page, '99-failure').catch(() => {});
