@@ -16,6 +16,7 @@ const OUT = process.env.SHOTS_DIR || path.join(process.cwd(), 'shots');
 const ADMIN_KAYAN = { username: 'admin', password: process.env.KAYAN_ADMIN_PASSWORD || 'Admin@12345' };
 const SHOP_PASSWORD = 'Shop@12345';
 const ITEM_BARCODE = '2000000000015';
+const COMPANY_CODE = process.env.KAYAN_COMPANY_CODE || 'KAYAN';
 
 fs.mkdirSync(OUT, { recursive: true });
 const report = [];
@@ -211,9 +212,11 @@ async function ensureCashAccount(token) {
     await waitField(page, ['اسم الصنف']);
     await typeAny(page, ['اسم الصنف'], 'شيبسي كبير');
     await typeAny(page, ['سعر البيع'], '10.00');
+    await page.keyboard.press('Tab').catch(() => {});
+    await sleep(500);
     const added = await tapUntil(page, ['أضف الصنف'], async () => {
       const t = await bodyText(page);
-      return !/لسه محتاج تضيف صنف/.test(t);
+      return /اتضاف الصنف/.test(t) || !/لسه محتاج تضيف صنف/.test(t);
     });
     await shot(page, '02c-lite-item-added');
     const wizard = await bodyText(page);
@@ -242,8 +245,11 @@ async function ensureCashAccount(token) {
     await sleep(7000);
     await enableSemantics(office);
     await shot(office, '04-kayan-login');
-    await typeAny(office, ['Username', 'اسم المستخدم'], ADMIN_KAYAN.username);
-    await typeAny(office, ['Password', 'كلمة المرور'], ADMIN_KAYAN.password);
+    await typeAny(office, ['اسم المستخدم', 'Username'], ADMIN_KAYAN.username);
+    // The office's sign-in asks for the company code too; the seed creates the
+    // company as KAYAN when nothing else is handed in.
+    await typeAny(office, ['كود الشركة', 'Company code'], COMPANY_CODE);
+    await typeAny(office, ['كلمة المرور', 'Password'], ADMIN_KAYAN.password);
     await tapAny(office, ['Sign In', 'تسجيل الدخول', 'دخول']);
     await sleep(6000);
     await enableSemantics(office);
