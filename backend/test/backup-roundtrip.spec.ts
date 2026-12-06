@@ -27,13 +27,17 @@ describe('backup export, restore on an empty shop, compare', () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init();
     db = app.get(PrismaService); bk = app.get(BackupService);
-    await db.$executeRawUnsafe('TRUNCATE "PurchaseReturnLine","PurchaseReturn","PurchaseLine","Purchase","SaleReturnLine","SaleReturn","SaleLine","Sale","StockMove","PartyEntry","Expense","ExpenseCategory","Shift","ItemUnit","ItemImage","Item","Category","Party","Counter","Setting","User","AuditLog" RESTART IDENTITY CASCADE');
+    await db.$executeRawUnsafe('TRUNCATE "KayanSale","KayanReturn","KayanCount","KayanItem","CompanyItem","CompanyCustomer","PurchaseReturnLine","PurchaseReturn","PurchaseLine","Purchase","SaleReturnLine","SaleReturn","SaleLine","Sale","StockMove","PartyEntry","Expense","ExpenseCategory","Shift","ItemUnit","ItemImage","Item","Category","Party","Counter","Setting","User","AuditLog" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
     const l = await request(h()).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
     await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` }).send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
     tok = l.body.token;
   });
-  afterAll(async () => { await app.close(); });
+  afterAll(async () => {
+    // the KAYAN link tables are shared by the other specs: leave them as this spec found them (empty)
+    await db.$executeRawUnsafe('TRUNCATE "KayanSale","KayanReturn","KayanCount","KayanItem","CompanyItem","CompanyCustomer"');
+    await app.close();
+  });
 
   /** every row of every business table as text, hashed per table: identical hash = identical content */
   const fingerprint = async () => {

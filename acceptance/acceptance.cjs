@@ -350,7 +350,7 @@ async function ensureCashAccount(token) {
       const dev = rows.find((d) => d.code === deviceCode) || rows[0];
       if (dev) {
         const r = await kayanApi(token, `/pos/devices/${dev.id}/pairing-code`, { method: 'POST', body: '{}' });
-        pairingCode = r.code || r.pairingCode || r.pairing_code || null;
+        pairingCode = r.pairingCode || r.pairing_code || null; // r.code is the till's own code, not the pairing code
         log(`pairing code through the API: ${pairingCode}`);
       }
     }
@@ -458,7 +458,7 @@ async function ensureCashAccount(token) {
     // Lite: the three calls the app makes, a file with an Arabic name and spaces, then the restore.
     try {
       const lj = async (method, url, body, tok) => {
-        const r = await fetch(`${LITE}${url}`, { method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+        const r = await fetch(`${LITE}${url}`, { method, headers: { 'content-type': 'application/json', 'x-activity': '1', ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
         const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* not json */ }
         if (!r.ok) throw new Error(`${method} ${url} -> ${r.status} ${t.slice(0, 300)}`);
         return j;
@@ -501,8 +501,11 @@ async function ensureCashAccount(token) {
       const lr2 = await fetch(`${KAYAN}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ADMIN_KAYAN) });
       const lb2 = await lr2.json();
       const token2 = lb2.accessToken || lb2.token || (lb2.data && lb2.data.accessToken) || null;
-      const summaryAfter = JSON.stringify((await kayanApi(token2, '/backup/summary')).contains);
-      step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', summaryBefore === summaryAfter && !!parsed.tables, summaryBefore === summaryAfter ? `tables ${Object.keys(parsed.tables || {}).length}` : `before ${summaryBefore.slice(0, 200)} after ${summaryAfter.slice(0, 200)}`);
+      const sa = (await kayanApi(token2, '/backup/summary')).contains; const sb = JSON.parse(summaryBefore);
+      // a restore tops up the starter roles' grants to this version's policy (by design, additive), so grants may only grow
+      const diff = Object.keys({ ...sa, ...sb }).filter((k) => (k === 'rolePermission' ? (sa[k] ?? 0) < (sb[k] ?? 0) : sa[k] !== sb[k])).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
+      const grew = (sa.rolePermission ?? 0) - (sb.rolePermission ?? 0);
+      step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', diff.length === 0 && !!parsed.tables, diff.length === 0 ? `tables ${Object.keys(parsed.tables || {}).length}; role grants ${sb.rolePermission} -> ${sa.rolePermission} (+${grew}, additive top-up)` : diff.join('; ').slice(0, 400));
     } catch (e) { step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message); }
   } catch (e) {
     step('run', false, e.message);
