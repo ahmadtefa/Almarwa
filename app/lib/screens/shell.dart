@@ -2,6 +2,7 @@ import '../brand_mark.dart';
 import '../menu_prefs.dart';
 import '../shop_brand.dart';
 import '../scroll_area.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../images.dart';
@@ -24,6 +25,7 @@ import 'invoices.dart';
 import 'alerts.dart';
 import '../theme.dart';
 import '../kayan.dart';
+import '../license_banner.dart';
 import 'kayan.dart' show KayanScreen, KayanStatusChip;
 import 'ui.dart';
 
@@ -41,6 +43,7 @@ class _ShellState extends State<Shell> {
   late final KayanPoller _kayan = KayanPoller(widget.api);
   int i = 0;
   Map<String, dynamic>? lic;
+  Timer? _licTimer;
   bool showAct = false, skipped = false;
   int alertCount = 0;
   /// عناوين الصفحات في آخر بناء: بتخلي زرار «بيع جديد» في الصفحة الرئيسية يودّي على صفحة البيع
@@ -56,6 +59,8 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    // the day count must not freeze while the app stays open all night
+    _licTimer = Timer.periodic(const Duration(minutes: 30), (_) => _lic());
     _kayan.start();
     _loadActivities();
     widget.api.activityEpoch.addListener(_activityChanged);
@@ -107,7 +112,7 @@ class _ShellState extends State<Shell> {
   }
 
   @override
-  void dispose() { _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+  void dispose() { _licTimer?.cancel(); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
     if (!widget.api.can('purchase')) return;
@@ -123,8 +128,9 @@ class _ShellState extends State<Shell> {
       if (!mounted) return;
       setState(() {
         lic = l as Map<String, dynamic>;
-        // expired: go straight to activation; trial: only a banner (and a prompt in the last 5 days)
-        if (first && lic!['mode'] == 'expired') showAct = true;
+        // An expired copy still opens and still reads the shop's data: the red bar says the
+        // trial ended and the server refuses every write. The activation screen is one click
+        // away and the owner can come back from it.
       });
     } catch (_) {}
   }
@@ -181,7 +187,8 @@ class _ShellState extends State<Shell> {
       return ActivationScreen(
         api: widget.api, status: lic!,
         onActivated: () { setState(() => showAct = false); _lic(); },
-        onSkip: lic!['mode'] == 'expired' ? null : () => setState(() => showAct = false));
+        skipLabel: lic!['mode'] == 'expired' ? 'رجوع' : null,
+        onSkip: () => setState(() => showAct = false));
     }
 
     // مكان صفحة التنبيهات في القايمة، عشان زر «افتح التنبيهات» في المخزون يودّي عليها
@@ -219,16 +226,7 @@ class _ShellState extends State<Shell> {
     final topMode = menuPrefs.top || MediaQuery.sizeOf(context).width < 700; // phone: always the top bar
     return Scaffold(
       body: Column(children: [
-        if (lic != null && lic!['mode'] != 'licensed')
-          Material(
-            color: lic!['mode'] == 'expired' ? Colors.red.shade100 : Colors.amber.shade100,
-            child: ListTile(
-              dense: true,
-              key: const Key('licBanner'),
-              title: Text(lic!['mode'] == 'expired' ? 'الترخيص منتهي: البرنامج للعرض فقط.' : 'فترة تجربة: باقي ${lic!['daysLeft']} يوم.', style: const TextStyle(color: Colors.black87)),
-              trailing: TextButton(onPressed: () => setState(() => showAct = true), child: const Text('تفعيل')),
-            ),
-          ),
+        LicenseBanner(lic: lic, onActivate: () => setState(() => showAct = true)),
         if (topMode) TopMenuBar(
           items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
           leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),

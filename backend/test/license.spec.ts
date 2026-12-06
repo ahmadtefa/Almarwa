@@ -42,6 +42,11 @@ describe('ALM1 licence', () => {
   it('starts as a 15-day trial, machine id and request code have the KAYAN shapes', async () => {
     const s = await status();
     expect(s.mode).toBe('trial'); expect(s.daysLeft).toBeGreaterThan(13);
+    // the screen shows a date, not only a count: the trial's last day travels with the status
+    expect(s.trialEndsAt).toBeTruthy();
+    const trialEnds = new Date(s.trialEndsAt).getTime();
+    expect(trialEnds).toBeGreaterThan(Date.now() + 13 * 86400_000);
+    expect(trialEnds).toBeLessThan(Date.now() + 15 * 86400_000 + 60_000);
     expect(s.machineId).toMatch(/^KM-[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
     expect(s.keyId).toMatch(/^[0-9A-F]{16}$/);
     const rc = (await request(h()).get('/license/request').set(auth())).body.requestCode as string;
@@ -66,6 +71,7 @@ describe('ALM1 licence', () => {
     const act = issue(kp.privateKey, { ...base('ACTIVATION', 'lic_main0001'), machineId, term: { kind: 'MONTHS', months: 12 }, seats: { mode: 'CAP', value: 3 } });
     const r = await activate(act);
     expect(r.status).toBe(201); expect(r.body.mode).toBe('licensed'); expect(r.body.seats).toBe(3);
+    expect(r.body.trialEndsAt).toBeNull(); // licensed: the trial date is gone, the licence date is what counts
     const before = new Date(r.body.expiresAt).getTime();
     expect((await activate(act)).body.what).toContain('اتستخدم قبل كده');
     const ren = await activate(issue(kp.privateKey, { ...base('RENEWAL', 'lic_main0001'), term: { kind: 'MONTHS', months: 6 } }));

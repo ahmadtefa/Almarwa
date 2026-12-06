@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../license_banner.dart';
 import '../money.dart';
 import '../theme.dart';
 import 'ui.dart';
@@ -25,6 +26,7 @@ class _SetupScreenState extends State<SetupScreen> {
   final itemPrice = TextEditingController();
   bool loading = true;
   bool pwdDone = false;
+  Map<String, dynamic>? lic;
   bool shopDone = false;
   int itemsCount = 0;
 
@@ -37,6 +39,8 @@ class _SetupScreenState extends State<SetupScreen> {
   Future<void> _load() async {
     try {
       final s = await widget.api.get('/setup/status') as Map<String, dynamic>;
+      // the trial is the same bar the shop sees after setup: it must not vanish for the first hour
+      try { lic = await widget.api.get('/license') as Map<String, dynamic>; } catch (_) {}
       if (!mounted) return;
       setState(() {
         pwdDone = !(s['ownerMustChangePassword'] as bool? ?? false);
@@ -157,6 +161,13 @@ class _SetupScreenState extends State<SetupScreen> {
                       const Text('إعداد المحل', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       const Text('ثلاث خطوات صغيرة، وبعدها تقدر تبيع على طول.', style: TextStyle(fontSize: 14)),
+                      if (licenseBannerText(lic).isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Container(key: const Key('setupTrial'),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(color: Colors.amber.shade100, borderRadius: BorderRadius.circular(8)),
+                          child: Text(licenseBannerText(lic), style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600))),
+                      ],
                       const SizedBox(height: 16),
                       _step(1, 'كلمة مرور صاحب المحل', pwdDone ? 'اتغيرت كلمة المرور الافتراضية. تمام.' : 'كلمة المرور الافتراضية أي حد يعرفها، فاختار واحدة من عندك.', [
                         if (!pwdDone) ...[

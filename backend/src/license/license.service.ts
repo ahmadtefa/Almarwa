@@ -15,6 +15,7 @@ export interface LicenseStatus {
   daysLeft: number | null;           // null = perpetual
   seats: number;
   expiresAt: string | null;
+  trialEndsAt: string | null;        // the trial's last day, so the screen shows a date and not only a count
   machineId: string;
   licenseId: string | null;
 }
@@ -86,11 +87,12 @@ export class LicenseService {
     let s: LicenseStatus;
     if (st && st.machineId === machineId) {
       const left = st.expiresAt ? Math.ceil((new Date(st.expiresAt).getTime() - Date.now()) / 86400_000) : null;
-      s = { mode: left === null || left > 0 ? 'licensed' : 'expired', daysLeft: left === null ? null : Math.max(left, 0), seats: st.seatLimit, expiresAt: st.expiresAt, machineId, licenseId: st.licenseId };
+      s = { mode: left === null || left > 0 ? 'licensed' : 'expired', daysLeft: left === null ? null : Math.max(left, 0), seats: st.seatLimit, expiresAt: st.expiresAt, trialEndsAt: null, machineId, licenseId: st.licenseId };
     } else {
       const start = new Date((await this.setting('trialStart', () => new Date().toISOString()))!);
-      const left = Math.ceil((start.getTime() + TRIAL_DAYS * 86400_000 - Date.now()) / 86400_000);
-      s = { mode: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(left, 0), seats: 5, expiresAt: null, machineId, licenseId: null };
+      const ends = new Date(start.getTime() + TRIAL_DAYS * 86400_000);
+      const left = Math.ceil((ends.getTime() - Date.now()) / 86400_000);
+      s = { mode: left > 0 ? 'trial' : 'expired', daysLeft: Math.max(left, 0), seats: 5, expiresAt: null, trialEndsAt: ends.toISOString(), machineId, licenseId: null };
     }
     this.cache = { at: Date.now(), s };
     return s;
