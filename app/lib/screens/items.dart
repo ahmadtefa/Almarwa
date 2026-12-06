@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../api.dart';
 import '../exporter.dart';
 import '../images.dart';
+import '../kayan.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
@@ -48,6 +49,10 @@ class ItemsScreen extends StatefulWidget {
 class _ItemsScreenState extends State<ItemsScreen> {
   List<dynamic> items = [], cats = [];
   int? filterCat;
+  /// Paired with the office: the catalogue is the office's, and every edit door
+  /// here is closed with the owner's words (1068 v5, 1.2-1.4). Standalone Lite
+  /// is untouched.
+  bool paired = false;
   final q = TextEditingController();
   String shopName = '';
   String? logo;
@@ -58,6 +63,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     _load();
     widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['shopName']}'); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
+    widget.api.get('/kayan/state').then((s) { if (mounted && s is Map && s['paired'] == true) setState(() => paired = true); }).catchError((_) {});
   }
 
   /// Every matching item: pages of 500 until a short page, so no row is cut off.
@@ -105,7 +111,20 @@ class _ItemsScreenState extends State<ItemsScreen> {
     )));
   }
 
+  /// The refusal a paired till shows instead of an edit form.
+  Future<void> _refuse(String text) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('الأصناف في الوضع المتوصل'),
+        content: Text(text),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم'))],
+      ),
+    );
+  }
+
   Future<void> _edit([Map<String, dynamic>? it]) async {
+    if (paired) return _refuse(it == null ? PairedText.addItem : PairedText.priceEdit);
     final name = TextEditingController(text: it?['name']), bc = TextEditingController(text: it?['barcode'] ?? ''),
         shelf = TextEditingController(text: it?['shelf'] ?? ''), scaleCode = TextEditingController(text: it?['scaleCode'] ?? ''),
         code = TextEditingController(text: it?['code'] ?? ''),
@@ -392,6 +411,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
   }
 
   Future<void> _delete(Map<String, dynamic> it) async {
+    if (paired) return _refuse(PairedText.removeItem);
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
       title: Text('حذف «${it['name']}»؟'),
       content: const Text('الحذف بينفع بس لصنف ملهوش أي حركة (بيع، شراء، جرد). اللي عليه حركة يتوقف بدل ما يتحذف.'),
@@ -452,6 +472,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   /// Pick a CSV, preview every row as جديد / تحديث / خطأ, then import in one go.
   Future<void> _import() async {
+    if (paired) return _refuse(PairedText.addItem);
     String? csv;
     try {
       final f = await FilePicker.platform.pickFiles(dialogTitle: 'اختار ملف الأصناف (CSV)', type: FileType.custom, allowedExtensions: ['csv', 'txt'], withData: true);
@@ -557,13 +578,13 @@ class _ItemsScreenState extends State<ItemsScreen> {
               onChanged: (v) { setState(() => filterCat = v); _load(); },
             ),
             if (owner) TextButton(onPressed: _cats, child: const Text('التصنيفات')),
-            if (edit) TextButton.icon(key: const Key('importItems'), onPressed: _import, icon: const Icon(Icons.upload_file), label: const Text('استيراد الأصناف')),
+            if (edit && !paired) TextButton.icon(key: const Key('importItems'), onPressed: _import, icon: const Icon(Icons.upload_file), label: const Text('استيراد الأصناف')),
             if (edit) TextButton.icon(key: const Key('exportItems'), onPressed: _export, icon: const Icon(Icons.download), label: const Text('تصدير الأصناف')),
             if (edit) TextButton.icon(key: const Key('exportItemsXlsx'), onPressed: items.isEmpty ? null : () => _exportSheet(false), icon: const Icon(Icons.table_view), label: const Text('إكسل')),
             if (edit) TextButton.icon(key: const Key('exportItemsPdf'), onPressed: items.isEmpty ? null : () => _exportSheet(true), icon: const Icon(Icons.picture_as_pdf_outlined), label: const Text('PDF')),
-            if (edit) TextButton.icon(key: const Key('bulkPrice'), onPressed: items.isEmpty ? null : () async { if (await showBulkPrice(context, widget.api, [for (final i in items) i['id'] as int])) _load(); }, icon: const Icon(Icons.price_change_outlined), label: const Text('الأسعار')),
+            if (edit && !paired) TextButton.icon(key: const Key('bulkPrice'), onPressed: items.isEmpty ? null : () async { if (await showBulkPrice(context, widget.api, [for (final i in items) i['id'] as int])) _load(); }, icon: const Icon(Icons.price_change_outlined), label: const Text('الأسعار')),
             if (edit) TextButton(key: const Key('templateItems'), onPressed: _template, child: const Text('قالب فاضي')),
-            if (edit) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
+            if (edit && !paired) FilledButton.icon(key: const Key('addItem'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('صنف جديد')),
           ];
           if (MediaQuery.sizeOf(context).width < 700) { // phone: search on its own line, buttons wrap under it
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [search, Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: tools)]);
@@ -571,6 +592,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
           // Wrap مهما عرضت الشاشة: الأزرار كتير ومتتكفّلش بعرض ثابت
           return Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [ConstrainedBox(constraints: const BoxConstraints(minWidth: 220, maxWidth: 360), child: search), ...tools]);
         }),
+        if (paired) Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('الأصناف والأسعار بتيجي من المروه، والتعديل هنا مقفول.', key: const Key('itemsPairedNote'), style: const TextStyle(fontSize: 12))),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('عدد الأصناف المعروضة: ${items.length}', key: const Key('itemsCount'), style: const TextStyle(fontSize: 12))),
         Expanded(child: LayoutBuilder(builder: (context, box) {
           final narrow = box.maxWidth < 600;

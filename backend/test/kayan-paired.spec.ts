@@ -22,6 +22,7 @@ describe('Lite paired with the office (1068 v3)', () => {
   const del = (url: string, t = tok) => request(h).delete(url).set(auth(t));
 
   let online = true, revoked = false, pushes = 0, price = '45.0000', active = true;
+  const transfers: any[] = [];
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
   const fake = async (url: any, init: any) => {
     if (!online) throw new Error('fetch failed');
@@ -41,6 +42,23 @@ describe('Lite paired with the office (1068 v3)', () => {
         items: [{ id: 'k-tea', code: 'T1', barcode: '7001', nameAr: 'شاي', salePrice: price, unit: 'قطعة', isActive: active }],
         cashiers: [],
       });
+    }
+    if (path === '/pos/notices') {
+      if (revoked) return reply(403, { code: 'POS_DEVICE_NOT_PAIRED', message: 'device not paired' });
+      return reply(200, {
+        warehouseId: 'w-shop',
+        notices: [
+          { id: 'n1', state: 'WAITING', documentId: 'doc-1', documentNumber: 'ST-0001', fromWarehouseId: 'w-branch',
+            lines: [{ itemId: 'k-tea', code: 'T1', nameAr: 'شاي', quantity: '10.0000' }] },
+          { id: 'n2', state: 'CANCELLED', documentId: 'doc-2', documentNumber: 'ST-0002', fromWarehouseId: 'w-branch', lines: [] },
+        ],
+      });
+    }
+    if (path === '/pos/transfers') {
+      const body = JSON.parse(init.body);
+      transfers.push(body);
+      if (String(body.toWarehouseId) === 'w-unknown') return reply(400, { code: 'POS_WAREHOUSE_MISSING', message: 'المشكلة: المخزن مش موجود.\nطريقة التصحيح: اختار مخزن تاني.' });
+      return reply(201, { transferId: 'xfer-1', documentNumber: 'ST-0003', fromWarehouseId: body.fromWarehouseId, toWarehouseId: body.toWarehouseId, waitsForReceipt: body.toWarehouseId === 'w-shop', status: 'REQUESTED' });
     }
     if (path === '/pos/sales') {
       pushes += 1;
@@ -170,6 +188,50 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect(list.map((w: any) => w.nameAr)).toEqual(['مخزن المحل', 'مخزن الفرع']);
   });
 
+  it('the alert centre reads the transfers coming to this warehouse, and shows the last copy when the office is away (3.1, 3.8)', async () => {
+    const live = await get('/kayan/notices');
+    expect(live.status).toBe(200);
+    expect(live.body.stale).toBe(false);
+    expect(live.body.notices).toHaveLength(2);
+    expect(live.body.notices[0]).toMatchObject({ state: 'WAITING', documentNumber: 'ST-0001' });
+    expect(live.body.notices[0].lines[0]).toMatchObject({ nameAr: 'شاي', quantity: '10.0000' });
+    expect(live.body.notices[1]).toMatchObject({ state: 'CANCELLED', documentNumber: 'ST-0002' });
+
+    online = false;
+    const cached = await get('/kayan/notices');
+    expect(cached.status).toBe(200);
+    expect(cached.body.stale).toBe(true);
+    expect(cached.body.notices).toHaveLength(2);
+    online = true;
+  });
+
+  it('a transfer asked for at the till goes to the office with its own item ids, and one arriving at the shop store waits for a receipt (4.1, 4.2)', async () => {
+    transfers.length = 0;
+    const toBranch = await post('/kayan/transfers', { fromWarehouseId: 'w-shop', toWarehouseId: 'w-branch', clientKey: 'K-1', lines: [{ kayanId: 'k-tea', quantity: '3' }] });
+    expect(toBranch.status).toBe(201);
+    expect(transfers[0]).toMatchObject({ fromWarehouseId: 'w-shop', toWarehouseId: 'w-branch', idempotencyKey: 'K-1' });
+    expect(transfers[0].lines).toEqual([{ itemId: 'k-tea', quantity: '3' }]);
+    expect(toBranch.body).toMatchObject({ waitsForReceipt: false, documentNumber: 'ST-0003' });
+
+    // arriving at the shop store is what needs the receipt approval (3.1, 3.2)
+    const toShop = await post('/kayan/transfers', { fromWarehouseId: 'w-branch', toWarehouseId: 'w-shop', lines: [{ kayanId: 'k-tea', quantity: '2' }] });
+    expect(toShop.status).toBe(201);
+    expect(toShop.body).toMatchObject({ waitsForReceipt: true });
+    expect(transfers[1].idempotencyKey).toEqual(expect.any(String));
+  });
+
+  it('a refused transfer carries the office\'s own words, and an empty or same-warehouse transfer never leaves the till (4.5)', async () => {
+    transfers.length = 0;
+    const refused = await post('/kayan/transfers', { fromWarehouseId: 'w-shop', toWarehouseId: 'w-unknown', lines: [{ kayanId: 'k-tea', quantity: '1' }] });
+    expect(refused.status).toBe(409);
+    expect(String(refused.body.message)).toContain('المشكلة: المخزن مش موجود.');
+    expect(String(refused.body.message)).toContain('طريقة التصحيح: اختار مخزن تاني.');
+
+    expect((await post('/kayan/transfers', { fromWarehouseId: 'w-shop', toWarehouseId: 'w-shop', lines: [{ kayanId: 'k-tea', quantity: '1' }] })).status).toBe(400);
+    expect((await post('/kayan/transfers', { fromWarehouseId: 'w-shop', toWarehouseId: 'w-branch', lines: [] })).status).toBe(400);
+    expect(transfers).toHaveLength(1); // only the refused one reached the office
+  });
+
   it('the link is not cut while the office is still owed a movement (6.6)', async () => {
     await db.kayanSale.create({ data: { saleId: 999002, activityId: 1, clientKey: 'WAIT-2', status: 'PENDING' } });
     const r = await del('/kayan/pair');
@@ -181,5 +243,13 @@ describe('Lite paired with the office (1068 v3)', () => {
     // standalone again: the till keeps its items and its edit doors are open
     const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     await put(`/items/${item.id}`, { name: 'شاي', barcode: '7001', pricePiasters: 5000, costPiasters: 3000 }).expect(200);
+  });
+
+  it('a standalone till refuses a warehouse transfer: the warehouses are the office\'s (6.3)', async () => {
+    transfers.length = 0;
+    const r = await post('/kayan/transfers', { fromWarehouseId: 'w-shop', toWarehouseId: 'w-branch', lines: [{ kayanId: 'k-tea', quantity: '1' }] });
+    expect(r.status).toBe(409);
+    expect(String(r.body.message)).toContain('التحويل بين مخازن المروه محتاج الجهاز يكون مقترن بالمروه');
+    expect(transfers).toHaveLength(0);
   });
 });

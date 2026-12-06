@@ -14,7 +14,7 @@ const K = {
   company: 'kayanCompanyId', lastSync: 'kayanLastSync', lastError: 'kayanLastError', lastSaleId: 'kayanLastSaleId',
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
-  warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending',
+  warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
 } as const;
 
 /// The till reads the office every 30 seconds; it sends on the queue's own
@@ -536,6 +536,65 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       out.set(kayanId, (out.get(kayanId) ?? 0) + line.qty * (line.unitFactor || 1));
     }
     return out;
+  }
+
+  /**
+   * The transfers waiting for this till's warehouse, and what became of them.
+   *
+   * Read only, by the owner's decision (1068 v5, 3.2 and 3.4): the approval is
+   * made in the office by a manager account, and the till shows the state. When
+   * the office cannot be reached the last answer is shown, marked stale, so the
+   * shop can still see what is on its way.
+   */
+  async notices(): Promise<any> {
+    try {
+      const live = await this.call('GET', '/pos/notices');
+      await this.put(K.notices, JSON.stringify(live ?? {}));
+      return { ...(live ?? {}), stale: false };
+    } catch (e: any) {
+      let cached: any = null;
+      try { cached = JSON.parse((await this.get(K.notices)) || 'null'); } catch { cached = null; }
+      if (!cached || !Array.isArray(cached.notices)) throw e;
+      return { ...cached, stale: true };
+    }
+  }
+
+  /**
+   * A transfer between two of the office's warehouses, asked for at the till.
+   * The office decides the stages and the receipt; the till only asks. Every
+   * line names the office's own item, because the till's catalogue is the
+   * office's catalogue while paired.
+   */
+  async transfer(input: { fromWarehouseId?: string; toWarehouseId?: string; note?: string; documentDate?: string; clientKey?: string; lines?: Array<{ kayanId?: string; quantity?: string | number }> }) {
+    if (!(await this.paired())) {
+      throw new ConflictException(
+        'المشكلة: التحويل بين مخازن المروه محتاج الجهاز يكون مقترن بالمروه.\n' +
+        'طريقة التصحيح: اقترن الجهاز من شاشة الاتصال، وبعدها جرّب التحويل تاني.');
+    }
+    const from = String(input?.fromWarehouseId ?? '').trim();
+    const to = String(input?.toWarehouseId ?? '').trim();
+    if (!from || !to) fail('اختار مخزن الصرف ومخزن الاستلام.', 'اختار المخزنين من القايمة وجرّب تاني.');
+    if (from === to) fail('مخزن الصرف ومخزن الاستلام نفس المخزن.', 'اختار مخزن استلام مختلف.');
+    const lines = (input?.lines ?? []).filter((l) => l && String(l.kayanId ?? '').trim() && Number(l.quantity) > 0);
+    if (!lines.length) fail('التحويل فاضي.', 'حدّد صنف وكمية أكبر من صفر.');
+    const body = {
+      fromWarehouseId: from,
+      toWarehouseId: to,
+      documentDate: input?.documentDate ? String(input.documentDate).slice(0, 10) : undefined,
+      note: input?.note ? String(input.note).slice(0, 200) : undefined,
+      idempotencyKey: String(input?.clientKey ?? '').trim() || randomBytes(12).toString('hex'),
+      lines: lines.map((l) => ({ itemId: String(l.kayanId).trim(), quantity: String(l.quantity) })),
+    };
+    try {
+      return await this.call('POST', '/pos/transfers', body);
+    } catch (e: any) {
+      // The office's own words are the ones the shop reads: they name the
+      // problem and the fix (1068 v5, 4.5 and 4.7 included).
+      const message = `${e?.message ?? e}`;
+      throw new ConflictException(message.includes('المشكلة:') ? message
+        : `المشكلة: التحويل ما اتسجلش في المروه. ${message.slice(0, 160)}\n` +
+          'طريقة التصحيح: راجع الاتصال ورصيد مخزن الصرف، وبعدها جرّب تاني.');
+    }
   }
 
   /** The office's warehouses, as the last read saw them. Read only. */

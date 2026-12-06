@@ -57,6 +57,11 @@ class _FakeApi extends Api {
 
 void main() {
   testWidgets('a failed sale and a failed return read alike, and each is retried', (tester) async {
+    // A desktop window, not the test's default phone box: the connection screen
+    // carries the warehouses card above the queue, and a phone-sized viewport
+    // puts the rows out of reach of a tap.
+    await tester.binding.setSurfaceSize(const Size(1000, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final api = _FakeApi();
     await tester.pumpWidget(MaterialApp(home: KayanScreen(api: api)));
     await tester.pumpAndSettle();

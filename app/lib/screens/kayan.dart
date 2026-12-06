@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../kayan.dart';
+import '../kayan_alerts.dart';
+import '../kayan_warehouses.dart';
 import '../lan.dart';
 import 'ui.dart';
 
@@ -220,6 +222,16 @@ class _KayanScreenState extends State<KayanScreen> {
         Text('آخر ترحيل: ${clockText(lastSync)}', style: th.textTheme.bodySmall, key: const Key('kayanLastSync')),
         Text('الجهاز: ${_status?['device'] ?? ''}   ·   المروه: ${_status?['server'] ?? ''}', style: th.textTheme.bodySmall, textDirection: TextDirection.ltr),
         if (lastError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر محاولة: $lastError', key: const Key('kayanLastError'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
+      ]),
+      const SizedBox(height: 12),
+      SettingsCard(Icons.swap_horiz, 'المخازن والتحويل', [
+        Text('مخازن المروه كلها معروضة هنا، والبيع من مخزن المحل. التحويل بيتبعت للمروه، والاستلام بيتعتمد هناك من المسؤول.', style: th.textTheme.bodySmall),
+        const SizedBox(height: 8),
+        Row(children: [
+          FilledButton.icon(key: const Key('kayanWarehouses'), onPressed: () => showKayanWarehouses(context, widget.api), icon: const Icon(Icons.warehouse_outlined), label: const Text('المخازن والتحويل')),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(key: const Key('kayanAlerts'), onPressed: () => showKayanAlerts(context, widget.api), icon: const Icon(Icons.notifications_active_outlined), label: const Text('مركز التنبيهات')),
+        ]),
       ]),
       const SizedBox(height: 12),
       SettingsCard(Icons.outbox, 'الفواتير والترحيل', [

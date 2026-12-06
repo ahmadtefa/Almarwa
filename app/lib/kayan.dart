@@ -256,3 +256,126 @@ Future<List<KayanCustomer>> fetchKayanCustomers(Api api, {String q = ''}) async 
   if (r is! List) return const [];
   return [for (final row in r) if (row is Map) KayanCustomer.fromJson(Map<String, dynamic>.from(row))];
 }
+
+/// The words a paired till refuses with (1068 v5, 1.2/1.3/1.4). Two lines each:
+/// the problem, then the fix. Nothing here is shown on a standalone till.
+class PairedText {
+  static const priceEdit =
+      'المشكلة: أسعار الأصناف بتيجي من المروه، وتعديلها من اللايت مقفول.\n'
+      'طريقة التصحيح: عدّل السعر في المروه، وبعد التحديث هتلاقيه هنا.';
+  static const addItem =
+      'المشكلة: إضافة الأصناف من اللايت مقفولة، والأصناف بتتضاف في المروه.\n'
+      'طريقة التصحيح: ضيف الصنف في المروه، وبعد التحديث هتلاقيه في القايمة.';
+  static const removeItem =
+      'المشكلة: حذف الأصناف وإيقافها من المروه بس، واللايت بيقرأ منها.\n'
+      'طريقة التصحيح: وقّف الصنف من شاشة الأصناف في المروه.';
+  static const otherWarehouse =
+      'المشكلة: البيع من مخزن المحل بس، ومخزن الفرع للعرض مش للبيع.\n'
+      'طريقة التصحيح: اختار مخزن المحل في شاشة الكاشير، وبعدها كمّل البيع.';
+}
+
+/// One line of a transfer the office is sending: the office's item and quantity.
+class KayanNoticeLine {
+  const KayanNoticeLine({this.code, this.nameAr, this.quantity = ''});
+  final String? code, nameAr;
+  final String quantity;
+  String get label => '${(nameAr ?? '').trim().isEmpty ? (code ?? '') : nameAr}${(code ?? '').isEmpty ? '' : ' ($code)'} × $quantity';
+  static KayanNoticeLine fromJson(Map<String, dynamic> j) => KayanNoticeLine(
+        code: j['code']?.toString(),
+        nameAr: j['nameAr']?.toString(),
+        quantity: '${j['quantity'] ?? ''}',
+      );
+}
+
+/// A transfer addressed to this till's warehouse, as the office answered.
+/// Read only: the receipt is approved in the office by a manager account.
+class KayanNotice {
+  const KayanNotice({required this.id, required this.state, this.documentNumber, this.bodyAr, this.messageAr, this.createdAt, this.lines = const []});
+  final String id;
+  /// WAITING, RECEIVED, PARTIAL or CANCELLED.
+  final String state;
+  final String? documentNumber, bodyAr, messageAr;
+  final DateTime? createdAt;
+  final List<KayanNoticeLine> lines;
+
+  String get stateAr => const {
+        'WAITING': 'مستني استلام',
+        'RECEIVED': 'اتستلم',
+        'PARTIAL': 'استلام جزئي',
+        'CANCELLED': 'ملغي',
+      }[state] ?? state;
+
+  static KayanNotice fromJson(Map<String, dynamic> j) => KayanNotice(
+        id: '${j['id'] ?? ''}',
+        state: '${j['state'] ?? 'WAITING'}',
+        documentNumber: j['documentNumber']?.toString(),
+        bodyAr: j['bodyAr']?.toString(),
+        messageAr: j['messageAr']?.toString(),
+        createdAt: DateTime.tryParse('${j['createdAt']}')?.toLocal(),
+        lines: [for (final row in (j['lines'] as List? ?? const [])) if (row is Map) KayanNoticeLine.fromJson(Map<String, dynamic>.from(row))],
+      );
+}
+
+/// The till's alert centre, as the office last answered. `stale` means the
+/// office could not be reached and this is the last copy it sent.
+class KayanNoticeFeed {
+  const KayanNoticeFeed({this.notices = const [], this.stale = false});
+  final List<KayanNotice> notices;
+  final bool stale;
+}
+
+Future<KayanNoticeFeed> fetchKayanNotices(Api api) async {
+  final r = await api.get('/kayan/notices', timeout: const Duration(seconds: 12));
+  if (r is! Map) return const KayanNoticeFeed();
+  final j = Map<String, dynamic>.from(r);
+  return KayanNoticeFeed(
+    notices: [for (final row in (j['notices'] as List? ?? const [])) if (row is Map) KayanNotice.fromJson(Map<String, dynamic>.from(row))],
+    stale: j['stale'] == true,
+  );
+}
+
+/// One of the office's warehouses. `isShop` is the shop store this till sells
+/// from: every other warehouse is for looking at and transferring from.
+class KayanWarehouse {
+  const KayanWarehouse({required this.id, this.code, this.nameAr, this.isShop = false, this.isActive = true});
+  final String id;
+  final String? code, nameAr;
+  final bool isShop, isActive;
+  String get name {
+    final ar = (nameAr ?? '').trim();
+    return ar.isNotEmpty ? ar : (code ?? id);
+  }
+
+  static KayanWarehouse fromJson(Map<String, dynamic> j) => KayanWarehouse(
+        id: '${j['id'] ?? ''}',
+        code: j['code']?.toString(),
+        nameAr: j['nameAr']?.toString(),
+        isShop: j['isShop'] == true,
+        isActive: j['isActive'] != false,
+      );
+}
+
+Future<List<KayanWarehouse>> fetchKayanWarehouses(Api api) async {
+  final r = await api.get('/kayan/warehouses');
+  if (r is! List) return const [];
+  return [for (final row in r) if (row is Map) KayanWarehouse.fromJson(Map<String, dynamic>.from(row))];
+}
+
+/// Asks the office to move stock between two of its warehouses. The office
+/// decides the stages and the receipt; the till only asks.
+Future<Map<String, dynamic>> postKayanTransfer(Api api, {
+  required String fromWarehouseId,
+  required String toWarehouseId,
+  required List<Map<String, dynamic>> lines,
+  String note = '',
+  String clientKey = '',
+}) async {
+  final r = await api.post('/kayan/transfers', {
+    'fromWarehouseId': fromWarehouseId,
+    'toWarehouseId': toWarehouseId,
+    'lines': lines,
+    if (note.trim().isNotEmpty) 'note': note.trim(),
+    if (clientKey.trim().isNotEmpty) 'clientKey': clientKey.trim(),
+  }, const Duration(seconds: 25));
+  return r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+}

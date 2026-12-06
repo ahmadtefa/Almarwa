@@ -17,6 +17,13 @@ export class KayanController {
   /// only, for the cashier who needs to look, never to change.
   @Need('sell') @Get('items') items(@Query('q') q?: string) { return this.s.mirrorItems(q ?? ''); }
   @Need('sell') @Get('customers') customers(@Query('q') q?: string) { return this.s.mirrorCustomers(q ?? ''); }
+  /// The transfers waiting for this till's warehouse, read only: the approval
+  /// is the office's, made by a manager account (owner decision, 1068 v5 3.2).
+  @Need('sell') @Get('notices') notices() { return this.s.notices(); }
+  /// The office's warehouses, for the list and the transfer form.
+  @Need('sell') @Get('warehouses') warehouses() { return this.s.warehouses(); }
+  /// A transfer the shop asks the office to make, between any two warehouses.
+  @Need('stock_manage') @Post('transfers') transfer(@Body() b: any) { return this.s.transfer(b ?? {}); }
   @Need('settings') @Delete('pair') unpair() { return this.s.unpair(); }
   /// One held sale, sent again on its own, by the manager.
   @Need('settings') @Post('retry/:saleId') retry(@Param('saleId') saleId: string) { return this.s.retrySale(Number(saleId)); }
