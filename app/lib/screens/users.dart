@@ -103,6 +103,9 @@ class _UsersScreenState extends State<UsersScreen> {
     final fn = TextEditingController(text: u['fullName']), pw = TextEditingController(), pin = TextEditingController();
     var job = jobOf(u), active = u['active'] == true;
     var hasPin = u['hasPin'] == true;
+    // The company's data is not the till's: this is off unless the owner or a
+    // manager turns it on, and the server refuses it from a cashier.
+    var seesCompany = u['seesCompanyData'] == true;
     var perms = <String>{for (final x in (u['perms'] as List? ?? [])) '$x'};
     final ok = await showDialog<bool>(context: context, builder: (c) => StatefulBuilder(builder: (c, set) => AlertDialog(scrollable: true, 
       title: Text('تعديل ${u['username']}'),
@@ -111,6 +114,13 @@ class _UsersScreenState extends State<UsersScreen> {
         const SizedBox(height: 8),
         JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         SwitchListTile(title: const Text('شغّال'), value: active, onChanged: (v) => set(() => active = v)),
+        SwitchListTile(
+          key: const Key('userSeesCompany'),
+          title: const Text('يشوف بيانات الشركة'),
+          subtitle: const Text('عملاء وأصناف المروه — للعرض بس، من غير تعديل.'),
+          value: seesCompany,
+          onChanged: (v) => set(() => seesCompany = v),
+        ),
         PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
         const SizedBox(height: 4),
         TextField(key: const Key('userPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: InputDecoration(
@@ -121,7 +131,7 @@ class _UsersScreenState extends State<UsersScreen> {
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'job': job, if (job != 'OWNER') 'perms': perms.toList(), 'active': active, if (pw.text.isNotEmpty) 'password': pw.text,
+    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'job': job, if (job != 'OWNER') 'perms': perms.toList(), 'active': active, 'seesCompanyData': seesCompany, if (pw.text.isNotEmpty) 'password': pw.text,
       if (pin.text.isNotEmpty || hasPin != (u['hasPin'] == true)) 'pin': pin.text.trim()}));
     if (r != null) { if (mounted) toast(context, 'اتحفظ التعديل.'); _load(); }
   }

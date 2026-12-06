@@ -108,6 +108,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
   Future<void> _edit([Map<String, dynamic>? it]) async {
     final name = TextEditingController(text: it?['name']), bc = TextEditingController(text: it?['barcode'] ?? ''),
         shelf = TextEditingController(text: it?['shelf'] ?? ''), scaleCode = TextEditingController(text: it?['scaleCode'] ?? ''),
+        code = TextEditingController(text: it?['code'] ?? ''),
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
         ws = TextEditingController(text: it == null || (it['wholesalePricePiasters'] ?? 0) == 0 ? '' : fmtMoney(it['wholesalePricePiasters']).replaceAll(',', '')),
@@ -194,6 +195,10 @@ class _ItemsScreenState extends State<ItemsScreen> {
           TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
           TextField(key: const Key('shelfField'), controller: shelf, decoration: const InputDecoration(labelText: 'المكان (رف / درج - اختياري)')),
+          // The code is what matches this item to the office's item when it has
+          // no barcode, so a sale can be booked there without a hand mapping.
+          TextField(key: const Key('itemCodeField'), controller: code, textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'كود الصنف (اختياري)', hintText: 'نفس الكود اللي في المروه، لو الصنف مش عليه باركود')),
           if (weight) ...[const SizedBox(height: 8), TextField(key: const Key('scaleCodeField'), controller: scaleCode, keyboardType: TextInputType.number, textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'كود الميزان (اختياري)', hintText: 'الأرقام اللي الميزان بيطبعها للصنف ده'))],
         ]))),
@@ -208,7 +213,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (p == null || c == null) { toast(context, 'السعر غير صحيح. اكتب أرقام فقط مثل 25 أو 25.50.', error: true); return; }
     final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
     if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
-    final body = {'name': name.text, 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
+    final body = {'name': name.text, 'code': code.text.trim(), 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
       'hasExpiry': expiry, 'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
