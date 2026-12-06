@@ -28,7 +28,10 @@ jobs:
     timeout-minutes: 90
     services:
       postgres:
-        image: postgres:16
+        # The version the Setup ships (PostgreSQL 17.7): the office's Prisma
+        # schema engine reads catalog columns that 16 does not expose the same
+        # way, so testing on 16 would fail a migration the real install applies.
+        image: postgres:17.7
         env:
           POSTGRES_PASSWORD: pw
           POSTGRES_USER: postgres
