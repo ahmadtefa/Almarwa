@@ -502,10 +502,9 @@ async function ensureCashAccount(token) {
       const lb2 = await lr2.json();
       const token2 = lb2.accessToken || lb2.token || (lb2.data && lb2.data.accessToken) || null;
       const sa = (await kayanApi(token2, '/backup/summary')).contains; const sb = JSON.parse(summaryBefore);
-      // a restore tops up the starter roles' grants to this version's policy (by design, additive), so grants may only grow
-      const diff = Object.keys({ ...sa, ...sb }).filter((k) => (k === 'rolePermission' ? (sa[k] ?? 0) < (sb[k] ?? 0) : sa[k] !== sb[k])).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
-      const grew = (sa.rolePermission ?? 0) - (sb.rolePermission ?? 0);
-      step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', diff.length === 0 && !!parsed.tables, diff.length === 0 ? `tables ${Object.keys(parsed.tables || {}).length}; role grants ${sb.rolePermission} -> ${sa.rolePermission} (+${grew}, additive top-up)` : diff.join('; ').slice(0, 400));
+      // exact match everywhere, role grants included: a restored company and a new installation hold the same grants
+      const diff = Object.keys({ ...sa, ...sb }).filter((k) => sa[k] !== sb[k]).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
+      step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', diff.length === 0 && !!parsed.tables, diff.length === 0 ? `tables ${Object.keys(parsed.tables || {}).length}; role grants ${sb.rolePermission} -> ${sa.rolePermission}` : diff.join('; ').slice(0, 400));
     } catch (e) { step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message); }
   } catch (e) {
     step('run', false, e.message);
