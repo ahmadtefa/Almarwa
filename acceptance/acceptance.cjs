@@ -605,6 +605,13 @@ async function ensureCashAccount(token) {
     const carriedOk = carried.warehouse && carried.cash && carried.total;
     step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk, invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; warehouse ${carried.warehouse ? 'same' : 'different'}, cash account ${carried.cash ? 'same' : 'not on the entry'}, total ${carried.total ? '10.00' : invoice.totalAmount}` : 'no invoice found');
 
+    // The till's own log: what its five-second send loop decided while the sale sat there.
+    try {
+      const lines = fs.readFileSync('/tmp/lite.log', 'utf8').split('\n').filter((l) => /kayan/i.test(l));
+      log(`the till's log mentions kayan ${lines.length} time(s); last lines:`);
+      for (const line of lines.slice(-25)) log(`till log: ${line.slice(0, 300)}`);
+    } catch (e) { log(`till log: ${e.message}`); }
+
     // ---------- 5d) the roles check dialog, with a real accountant role that holds extra permissions ----------
     try {
       if (!token) throw new Error('no office session');

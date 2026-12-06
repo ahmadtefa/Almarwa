@@ -122,7 +122,7 @@ jobs:
           ( cd kayan/backend && DATABASE_URL="$KAYAN_DB" NODE_ENV=development PORT=3000 JWT_ACCESS_SECRET=acceptance-access-secret-not-a-product-secret-0123456789 JWT_REFRESH_SECRET=acceptance-refresh-secret-not-a-product-secret-9876543210 POS_ENABLED=true \
               nohup node dist/src/main.js > /tmp/kayan.log 2>&1 & )
           ( cd backend && DATABASE_URL="$LITE_DB" ALMARWA_DATA=/tmp/lite-data PORT=3100 WORKERS=1 \
-              nohup node dist/main.js > /tmp/lite.log 2>&1 & )
+              KAYAN_TRACE=1 nohup node dist/main.js > /tmp/lite.log 2>&1 & )
           ok=0
           for i in $(seq 1 90); do
             if curl -sf http://127.0.0.1:3000/api/v1/health >/dev/null && curl -sf http://127.0.0.1:3100/ping >/dev/null; then ok=1; break; fi

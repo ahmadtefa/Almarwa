@@ -280,17 +280,28 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /// Sends only when the queue's own clock says it is due: 5s, 15s, 45s,
   /// 2 minutes, then every 30 minutes, eight tries in all (710 row 38).
   private async pushIfDue(): Promise<void> {
-    if (this.busy || !(await this.configured())) return;
-    if (await this.versionProblem()) return;
+    if (this.busy) { this.trace('busy'); return; }
+    if (!(await this.configured())) { this.trace('not configured'); return; }
+    const problem = await this.versionProblem();
+    if (problem) { this.trace(`stopped: ${problem}`); return; }
     const act = Number(await this.get(K.activity)) || 0;
     // A sale made since the last send is not in the queue yet: the queue is filled by the send
     // itself, so a new sale with an empty queue has to be able to start one. Without this, the
     // first sale after pairing sat on the till until someone pressed «أرسل» by hand.
-    if (!(await this.hasUnsentSales(act))) {
+    const unsent = await this.hasUnsentSales(act);
+    const lastSaleId = await this.get(K.lastSaleId);
+    if (!unsent) {
       const due = await this.nextPushDueAt(act);
-      if (!due || due.getTime() > Date.now()) return;
+      if (!due || due.getTime() > Date.now()) { this.trace(`nothing due (lastSaleId=${lastSaleId || '0'})`); return; }
     }
+    this.trace(`sending (unsent=${unsent}, lastSaleId=${lastSaleId || '0'}, activity=${act})`);
     await this.sync();
+  }
+
+  /// One line per send attempt, only when KAYAN_TRACE=1: the till's own account of why it did or
+  /// did not send. Off by default, and it never changes what the send does.
+  private trace(line: string) {
+    if (process.env.KAYAN_TRACE === '1') console.log(`[kayan-tick] ${new Date().toISOString()} ${line}`);
   }
 
   /// Is there a sale on this till the office has not been told about yet?
@@ -877,9 +888,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const fresh = await this.db.sale.findMany({ where: { id: { gt: from }, returnOfId: null }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
     for (const s of fresh) await this.db.kayanSale.create({ data: { saleId: s.id, activityId: act, clientKey: `${device}-L${act}-${s.number}` } }).catch(() => undefined);
     if (fresh.length) await this.put(K.lastSaleId, String(fresh[fresh.length - 1].id));
+    this.trace(`push: fresh=${fresh.length} lastSaleId=${fresh.length ? fresh[fresh.length - 1].id : from}`);
 
     // 2. send what waits
     const waiting = await this.db.kayanSale.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { saleId: 'asc' }, take: BATCH });
+    this.trace(`push: waiting=${waiting.length}`);
     if (!waiting.length) {
       await this.pushReturns(act, device);
       return;
