@@ -106,7 +106,7 @@ export class AuthService implements OnModuleInit {
   }
 
   listUsers() {
-    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, job: true, perms: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true, pinHash: true } })
+    return this.db.user.findMany({ orderBy: { id: 'asc' }, select: { id: true, username: true, fullName: true, role: true, job: true, perms: true, active: true, mustChangePassword: true, badgeSetAt: true, badgeHash: true, pinHash: true, seesCompanyData: true } })
       .then(r => r.map(({ badgeHash, pinHash, perms, ...u }) => ({ ...u, hasBadge: !!badgeHash, hasPin: !!pinHash, perms: permsOf({ role: u.role, job: u.job, perms }) })));
   }
 
@@ -115,7 +115,7 @@ export class AuthService implements OnModuleInit {
     return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, role: true } });
   }
 
-  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string }) {
+  async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string; seesCompanyData?: boolean }) {
     const u = await this.db.user.findUnique({ where: { id } });
     if (!u) fail('المستخدم مش موجود.', 'اختار مستخدم من القائمة.', 404);
     const data: any = {};
@@ -128,6 +128,15 @@ export class AuthService implements OnModuleInit {
       if (b.job !== undefined || b.role !== undefined) { if (b.perms === undefined) data.perms = null; }
     }
     if (b.active !== undefined) data.active = !!b.active;
+    if (b.seesCompanyData !== undefined) {
+      // The company's data is not the till's: letting one person look at it is
+      // a decision for the owner or a manager, never for the cashier himself.
+      const actor = await this.db.user.findUnique({ where: { id: actorId }, select: { role: true } });
+      if (actor?.role !== 'OWNER' && actor?.role !== 'MANAGER') {
+        fail('الصلاحية دي يفتحها المالك أو المدير.', 'الكاشير ما يقدرش يفتحها لنفسه.', 403);
+      }
+      data.seesCompanyData = b.seesCompanyData === true;
+    }
     const losesOwner = (data.role && data.role !== 'OWNER' && u!.role === 'OWNER') || (data.active === false && u!.role === 'OWNER');
     if (losesOwner) {
       const others = await this.db.user.count({ where: { role: 'OWNER', active: true, id: { not: id } } });

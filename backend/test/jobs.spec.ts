@@ -27,6 +27,23 @@ describe('job presets with editable ticks', () => {
     owner = (await login('admin', 'admin1234')).token;
     await request(h).post('/items').set(A(owner)).send({ name: 'سكر', barcode: '777', pricePiasters: 1000, costPiasters: 600 }).expect(201);
   });
+  it('only the owner or a manager can let a cashier see the company data, and it is off by default', async () => {
+    const cashier = await mk('nour', 'CASHIER');
+    // Off until someone decides otherwise.
+    const listed = (await request(h).get('/users').set(A(owner)).expect(200)).body as any[];
+    expect(listed.find((u) => u.id === cashier.id)).toMatchObject({ seesCompanyData: false });
+
+    // The owner opens it.
+    await request(h).put(`/users/${cashier.id}`).set(A(owner)).send({ seesCompanyData: true }).expect(200);
+    const after = (await request(h).get('/users').set(A(owner)).expect(200)).body as any[];
+    expect(after.find((u) => u.id === cashier.id)).toMatchObject({ seesCompanyData: true });
+
+    // A cashier cannot open it for himself, and cannot open it for anyone else.
+    const token = (await login('nour', 'passw0rd1')).token;
+    expect((await request(h).put(`/users/${cashier.id}`).set(A(token)).send({ seesCompanyData: true })).status).toBe(403);
+    expect((await request(h).put(`/users/${cashier.id}`).set(A(token)).send({ seesCompanyData: false })).status).toBe(403);
+  });
+
   afterAll(async () => { await app.close(); });
 
   it('each job comes with its ready permissions', async () => {
