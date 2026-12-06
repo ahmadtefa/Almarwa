@@ -191,7 +191,7 @@ class _ShellState extends State<Shell> {
       if (api.can('sell')) ('الرئيسية', Icons.home_outlined, HomeScreen(api: api,
         onNewSale: () => goTo('البيع'),
         onOpenShift: () => goTo('الوردية'))),
-      if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api)),
+      if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api, kayan: _kayan)),
       if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
       if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api,
         onOpenAlerts: () { if (alertsIdx >= 0 && mounted) setState(() => i = alertsIdx); })),

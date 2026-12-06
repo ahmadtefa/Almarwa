@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
+import '../kayan.dart';
+import '../kayan_directory.dart';
 import '../cart.dart';
 import '../held_picker.dart';
 import '../money.dart';
@@ -20,8 +22,11 @@ import 'table.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
-  const CashierScreen({super.key, required this.api});
+  const CashierScreen({super.key, required this.api, this.kayan});
   final Api api;
+  /// The optional KAYAN link. When the till is paired the side column shows
+  /// the office's catalogue and customers, read only.
+  final KayanPoller? kayan;
   @override
   State<CashierScreen> createState() => _CashierScreenState();
 }
@@ -1430,6 +1435,16 @@ class _CashierScreenState extends State<CashierScreen> {
         icon: const Icon(Icons.print), label: const Text('إعادة طباعة آخر فاتورة', style: TextStyle(fontSize: 16)))),
       SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('tvBtn'), onPressed: _tvDialog,
         icon: const Icon(Icons.tv), label: Text(_tvOn ? 'شاشة العرض: شغالة' : 'شاشة العرض للعميل', style: const TextStyle(fontSize: 16)))),
+      if (widget.kayan != null)
+        AnimatedBuilder(
+          animation: widget.kayan!,
+          builder: (_, __) => widget.kayan!.state.configured
+              ? SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('kayanDirBtn'),
+                  onPressed: () => showKayanDirectory(context, widget.api),
+                  icon: const Icon(Icons.menu_book_outlined),
+                  label: const Text('دليل المروه (قراءة فقط)', style: TextStyle(fontSize: 16))))
+              : const SizedBox.shrink(),
+        ),
     ]));
   }
 }

@@ -139,3 +139,66 @@ class KayanPoller extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// An item of the office's catalogue as the last sync left it. Read only: the
+/// till sells Lite's own items, and this is what the cashier may look at.
+class KayanItem {
+  const KayanItem({required this.kayanId, this.code, this.barcode, this.nameAr, this.nameEn, this.unit, this.pricePiasters = 0, this.stock = 0});
+  final String kayanId;
+  final String? code, barcode, nameAr, nameEn, unit;
+  final int pricePiasters, stock;
+
+  String get name {
+    final ar = (nameAr ?? '').trim();
+    if (ar.isNotEmpty) return ar;
+    final en = (nameEn ?? '').trim();
+    return en.isNotEmpty ? en : kayanId;
+  }
+
+  static KayanItem fromJson(Map<String, dynamic> j) => KayanItem(
+        kayanId: '${j['kayanId'] ?? ''}',
+        code: j['code'] as String?,
+        barcode: j['barcode'] as String?,
+        nameAr: j['nameAr'] as String?,
+        nameEn: j['nameEn'] as String?,
+        unit: j['unit'] as String?,
+        pricePiasters: (j['pricePiasters'] as num?)?.toInt() ?? 0,
+        stock: (j['stock'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// A customer of the office as the last sync left him. Read only.
+class KayanCustomer {
+  const KayanCustomer({required this.kayanId, this.code, this.nameAr, this.nameEn, this.phone});
+  final String kayanId;
+  final String? code, nameAr, nameEn, phone;
+
+  String get name {
+    final ar = (nameAr ?? '').trim();
+    if (ar.isNotEmpty) return ar;
+    final en = (nameEn ?? '').trim();
+    return en.isNotEmpty ? en : kayanId;
+  }
+
+  static KayanCustomer fromJson(Map<String, dynamic> j) => KayanCustomer(
+        kayanId: '${j['kayanId'] ?? ''}',
+        code: j['code'] as String?,
+        nameAr: j['nameAr'] as String?,
+        nameEn: j['nameEn'] as String?,
+        phone: j['phone'] as String?,
+      );
+}
+
+/// The office's catalogue, as the last sync left it. Read only.
+Future<List<KayanItem>> fetchKayanItems(Api api, {String q = ''}) async {
+  final r = await api.get('/kayan/items${q.trim().isEmpty ? '' : '?q=${Uri.encodeQueryComponent(q.trim())}'}');
+  if (r is! List) return const [];
+  return [for (final row in r) if (row is Map) KayanItem.fromJson(Map<String, dynamic>.from(row))];
+}
+
+/// The office's customers, as the last sync left them. Read only.
+Future<List<KayanCustomer>> fetchKayanCustomers(Api api, {String q = ''}) async {
+  final r = await api.get('/kayan/customers${q.trim().isEmpty ? '' : '?q=${Uri.encodeQueryComponent(q.trim())}'}');
+  if (r is! List) return const [];
+  return [for (final row in r) if (row is Map) KayanCustomer.fromJson(Map<String, dynamic>.from(row))];
+}
