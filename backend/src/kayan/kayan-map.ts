@@ -36,6 +36,10 @@ export interface LiteSaleForKayan {
   cardPiasters: number;
   changePiasters: number;
   creditPiasters: number;
+  /// Lite's prices are what the customer pays, VAT inside them. The rate is
+  /// taken out of the total for the printed receipt, so KAYAN has to record
+  /// the same split instead of adding tax on top of the price.
+  vatPct?: number;
   loyaltyPhone: string | null;
   party?: { phone: string | null } | null;
   kayanCashierId?: string | null;
@@ -76,12 +80,17 @@ export function toKayanSale(
         quantity: String(l.qty * f),
         unitPrice: (l.unitPricePiasters / f / 100).toFixed(4),
       };
+      // The rate travels with the line so KAYAN can take the tax back out of
+      // the price instead of charging it a second time. A shop that is not
+      // registered for VAT sends nothing, and its invoices stay as they were.
+      if ((sale.vatPct ?? 0) > 0) line.taxRate = String(sale.vatPct);
       if (l.lineDiscountPiasters > 0) line.discountAmount = fromPiasters(l.lineDiscountPiasters);
       return line;
     }),
     cashAmount: fromPiasters(Math.max(0, kept)),
     cardAmount: fromPiasters(sale.cardPiasters),
   };
+  if ((sale.vatPct ?? 0) > 0) body.pricesIncludeTax = true;
   if (sale.discountPiasters > 0) { body.discountType = 'AMOUNT'; body.discountAmount = fromPiasters(sale.discountPiasters); }
   if (sale.creditPiasters > 0) body.creditAmount = fromPiasters(sale.creditPiasters);
   if (phone) body.customerPhone = phone;

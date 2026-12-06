@@ -322,6 +322,15 @@ describe('the pure rules of the connection', () => {
     expect(m.body).toMatchObject({ discountType: 'AMOUNT', discountAmount: '3.00', creditAmount: '7.00' });
     expect(toKayanSale(sale as any, 'POS-01', () => undefined)).toEqual({ missing: [1] });
   });
+  it('a price that already includes VAT carries its rate, so KAYAN splits it instead of adding tax', () => {
+    const withVat = toKayanSale({ ...sale, vatPct: 14 } as any, 'POS-01', () => 'k1');
+    expect(withVat.body).toMatchObject({ pricesIncludeTax: true });
+    expect((withVat.body as any).lines[0].taxRate).toBe('14');
+    // A shop that is not registered sends no rate at all, and its invoices stay as they were.
+    const plain = toKayanSale({ ...sale, vatPct: 0 } as any, 'POS-01', () => 'k1');
+    expect((plain.body as any).pricesIncludeTax).toBeUndefined();
+    expect((plain.body as any).lines[0].taxRate).toBeUndefined();
+  });
   it('an address is completed and a bad one is refused', () => {
     expect(normalizeServerUrl('192.168.1.20:3000')).toBe('http://192.168.1.20:3000/api/v1');
     expect(normalizeServerUrl('https://k.example.com/api/v1/')).toBe('https://k.example.com/api/v1');
