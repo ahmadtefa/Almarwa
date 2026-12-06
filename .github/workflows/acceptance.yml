@@ -6,6 +6,11 @@ name: Acceptance run (fresh databases, pairing, sale)
 # says whether a shop can actually start, pair and sell.
 
 on:
+  # a dispatch only works from the default branch, so the branch under test starts it with a push
+  push:
+    paths:
+      - 'acceptance/**'
+      - '.github/workflows/acceptance.yml'
   workflow_dispatch:
     inputs:
       kayan_ref:
