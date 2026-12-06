@@ -102,9 +102,11 @@ jobs:
           # cannot run here: the project ships an engine-less client, and the
           # JavaScript schema engine cannot read PostgreSQL's `name` type or
           # split the dollar-quoted function bodies in these migrations.
+          # db:prepare creates the first administrator by running the built
+          # seeding program (dist/prisma/seed.js), so the build comes first.
+          npm run build
           npm run db:prepare
           npm run seed
-          npm run build
 
       - name: Till backend (schema, build)
         working-directory: backend
