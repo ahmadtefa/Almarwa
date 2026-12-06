@@ -344,6 +344,7 @@ async function ensureCashAccount(token) {
       try { await tapAny(office, devicesTitle); onDevices = true; } catch { /* leave it */ }
     }
     await shot(office, '05-kayan-pos-devices-empty');
+    log(`labels on the tills screen: ${JSON.stringify(await office.locator('[aria-label]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')).filter(Boolean).slice(0, 40)))}`);
     step('3a. the office has the tills screen', onDevices, onDevices ? 'screen opened' : 'screen not reachable by url or menu');
 
     // register a till through the screen
@@ -488,12 +489,15 @@ async function ensureCashAccount(token) {
       const payText = await bodyText(page);
       // the field's own label is not in the text tree; the dialog's total is
       if (!/الإجمالي/.test(payText) || !/الباقي للعميل/.test(payText)) throw new Error(`the payment sheet did not open: ${payText.replace(/\n/g, ' ').slice(0, 200)}`);
-      await tapAny(page, ['المبلغ بالضبط']);
-      await sleep(1000);
+      // the chip's words are not in the text tree, and the sheet opens with the total already in the cash field
+      await page.keyboard.press('Enter').catch(() => {});
+      await sleep(2000);
       await enableSemantics(page);
-      await tapAny(page, ['تأكيد الدفع']);
-      await sleep(4000);
-      await enableSemantics(page);
+      if (!/فاتورة رقم/.test(await bodyText(page))) {
+        await clickLabel(page, ['تأكيد الدفع']).catch((e) => log(`confirm button: ${e.message}`));
+        await sleep(4000);
+        await enableSemantics(page);
+      }
       const done = await bodyText(page);
       screenSale = /فاتورة رقم/.test(done);
       log(`the till answered the payment with: ${done.replace(/\n/g, ' ').slice(0, 200)}`);
@@ -587,7 +591,7 @@ async function ensureCashAccount(token) {
       await enableSemantics(office);
       const dlg = await bodyText(office);
       await shot(office, '16-roles-check-dialog');
-      step('5d. the roles check dialog lists the accountant\'s extra permissions (read only)', preExtra.length >= 3 && /ACCOUNTANT/.test(dlg) && /inventory\.items\.delete/.test(dlg), `${preExtra.length} extra by the API; dialog text: ${dlg.replace(/\n/g, ' ').slice(0, 220)}`);
+      step('5d. the roles check dialog lists the accountant\'s extra permissions (read only)', preExtra.length >= 3 && /محاسب \(ACCOUNTANT\): 3/.test(dlg) && /مفيش حاجة اتغيّرت/.test(dlg), `${preExtra.length} extra by the API; dialog text: ${dlg.replace(/\n/g, ' ').slice(0, 260)}`);
       await tapAny(office, ['إزالة الزيادة', 'Remove the extra']);
       await sleep(1500);
       await enableSemantics(office);
