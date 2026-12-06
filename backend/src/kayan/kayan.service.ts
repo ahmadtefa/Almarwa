@@ -283,9 +283,21 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (this.busy || !(await this.configured())) return;
     if (await this.versionProblem()) return;
     const act = Number(await this.get(K.activity)) || 0;
-    const due = await this.nextPushDueAt(act);
-    if (!due || due.getTime() > Date.now()) return;
+    // A sale made since the last send is not in the queue yet: the queue is filled by the send
+    // itself, so a new sale with an empty queue has to be able to start one. Without this, the
+    // first sale after pairing sat on the till until someone pressed «أرسل» by hand.
+    if (!(await this.hasUnsentSales(act))) {
+      const due = await this.nextPushDueAt(act);
+      if (!due || due.getTime() > Date.now()) return;
+    }
     await this.sync();
+  }
+
+  /// Is there a sale on this till the office has not been told about yet?
+  private async hasUnsentSales(act: number): Promise<boolean> {
+    const from = Number(await this.get(K.lastSaleId)) || 0;
+    const row = await this.db.sale.findFirst({ where: { id: { gt: from }, returnOfId: null }, select: { id: true } });
+    return !!row;
   }
 
   private async nextPushDueAt(act: number): Promise<Date | null> {

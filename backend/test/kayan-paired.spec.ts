@@ -158,6 +158,18 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(0);
   });
 
+  it('a sale made after pairing leaves on the five-second tick, without anyone pressing send (5.2)', async () => {
+    const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
+    const before = pushes;
+    const made = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
+    expect(made.status).toBe(201);
+    // nothing is queued yet: the queue is filled by the send itself
+    expect(await db.kayanSale.count({ where: { saleId: made.body.id } })).toBe(0);
+    await (kayan as any).pushIfDue();
+    expect(pushes).toBe(before + 1);
+    expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
+  });
+
   it('a sale above the shop store balance is refused with 409 row 42 (2.3)', async () => {
     const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     const r = await post('/sales', { lines: [{ itemId: item.id, qty: 99 }], cashPiasters: 742500 });
