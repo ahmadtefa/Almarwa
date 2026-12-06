@@ -213,61 +213,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       notes.push(`${gone.length} صنف اتشال من المروه، فاتقفل على الكاشير ومبقاش يتباع.`);
     }
     for (const c of boot.cashiers ?? []) await this.takeCashier(c, notes);
-    for (const c of boot.customers ?? []) await this.takeParty(c, act, notes);
     if (notes.length) {
       let old: string[] = [];
       try { old = JSON.parse((await this.get(K.overwrites)) || '[]'); } catch { /* start again */ }
       await this.put(K.overwrites, JSON.stringify([...notes, ...old].slice(0, 50)));
       for (const n of notes) await audit(this.db, { action: 'kayan_overwrite', detail: n });
-    }
-  }
-
-  /**
-   * A KAYAN customer becomes a Lite customer.
-   *
-   * The link is KAYAN's own id, so the same person is updated in place: a
-   * corrected phone or a renamed customer never leaves a second row with the
-   * old details. A customer the office added after the till last synced is
-   * created here; one the office deactivated is closed, never deleted, because
-   * his old sales still name him.
-   */
-  private async takeParty(c: any, act: number, notes: string[]) {
-    const kid = String(c.id);
-    const name = String(c.nameAr || c.nameEn || c.code || '').trim();
-    if (!name) return;
-    const phone = c.phone ? String(c.phone).trim() : null;
-    const active = c.isActive !== false;
-    const map = await this.db.kayanParty.findUnique({ where: { activityId_kayanId: { activityId: act, kayanId: kid } } });
-    let party = map ? await this.db.party.findUnique({ where: { activityId_id: { activityId: act, id: map.partyId } } }) : null;
-    if (!party && phone) {
-      // Before the link existed the till may already have this customer by
-      // phone: the office's number and the till's number are the same person.
-      const digits = phone.replace(/\D/g, '');
-      const candidates = await this.db.party.findMany({ where: { activityId: act, kind: 'CUSTOMER', phone: { not: null } } });
-      party = candidates.find((row) => String(row.phone ?? '').replace(/\D/g, '') === digits) ?? null;
-    }
-    if (!party) {
-      const created = await this.db.party.create({
-        data: { activityId: act, kind: 'CUSTOMER', name, phone, active },
-      });
-      party = created;
-    } else {
-      const data: Record<string, unknown> = {};
-      if (party.name !== name) {
-        notes.push(overwriteNote(party.name, 'الاسم', party.name, name));
-        data.name = name;
-      }
-      if ((party.phone ?? null) !== phone) {
-        notes.push(overwriteNote(party.name, 'التليفون', party.phone ?? '—', phone ?? '—'));
-        data.phone = phone;
-      }
-      if (party.active !== active) data.active = active;
-      if (Object.keys(data).length) party = await this.db.party.update({ where: { activityId_id: { activityId: act, id: party.id } }, data });
-    }
-    if (!map) {
-      await this.db.kayanParty.create({ data: { activityId: act, kayanId: kid, partyId: party.id } }).catch(() => undefined);
-    } else if (map.partyId !== party.id) {
-      await this.db.kayanParty.update({ where: { activityId_kayanId: { activityId: act, kayanId: kid } }, data: { partyId: party.id } });
     }
   }
 
