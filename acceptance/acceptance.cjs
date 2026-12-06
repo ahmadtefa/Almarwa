@@ -369,9 +369,11 @@ async function ensureCashAccount(token) {
     await tapAny(page, ['إعدادات الاتصال بالمروه']);
     await sleep(2000);
     await enableSemantics(page);
-    await typeAny(page, ['عنوان المروه'], `${KAYAN}`);
-    await typeAny(page, ['كود الجهاز'], deviceCode);
-    await typeAny(page, ['كود الاقتران'], pairingCode || '');
+    // these fields carry their hint text as the accessible name (the visible label is a separate text)
+    console.log('inputs on the pairing screen:', JSON.stringify(await page.locator('input').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))));
+    await typeAny(page, ['عنوان المروه', '192.168.1.20:3000'], `${KAYAN}`);
+    await typeAny(page, ['كود الجهاز', 'POS-01'], deviceCode);
+    await typeAny(page, ['كود الاقتران', 'ABC12345'], pairingCode || '');
     await shot(page, '10-lite-pairing-form');
     await tapAny(page, ['بدء الاقتران']);
     await sleep(5000);
