@@ -15,6 +15,16 @@ const K = {
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion',
 } as const;
 
+/** One line of the office's answer to a batch: what became of one client key. */
+type AnswerRow = {
+  clientKey: string;
+  status?: string;
+  invoiceNumber?: string | null;
+  returnNumber?: string | null;
+  reason?: string | null;
+  message?: string | null;
+};
+
 const BATCH = 50;
 
 /**
@@ -505,7 +515,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     }
     if (!bodies.length) return;
     const answer = await this.call('POST', '/pos/sales', { batchKey: `${device}-B${Date.now()}-${randomBytes(3).toString('hex')}`, sales: bodies.map(b => b.body) });
-    const results = new Map<string, any>((answer?.sales ?? []).map((r: any) => [r.clientKey, r]));
+    const results = new Map<string, AnswerRow>((answer?.sales ?? []).map((r: AnswerRow) => [r.clientKey, r]));
     for (const { row } of bodies) {
       const r = results.get(row.clientKey);
       const base = { tries: { increment: 1 }, lastTryAt: new Date() };
@@ -569,7 +579,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (!bodies.length) return;
 
     const answer = await this.call('POST', '/pos/returns', { batchKey: `${device}-RB${Date.now()}-${randomBytes(3).toString('hex')}`, returns: bodies.map(b => b.body) });
-    const results = new Map<string, any>((answer?.returns ?? []).map((r: any) => [r.clientKey, r]));
+    const results = new Map<string, AnswerRow>((answer?.returns ?? []).map((r: AnswerRow) => [r.clientKey, r]));
     for (const { row } of bodies) {
       const r = results.get(row.clientKey);
       const base = { tries: { increment: 1 }, lastTryAt: new Date() };
