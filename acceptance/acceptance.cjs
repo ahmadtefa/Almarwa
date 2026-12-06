@@ -386,6 +386,37 @@ async function ensureCashAccount(token) {
     await shot(office, '07-kayan-till-registered');
     step('3b. a till is registered', registered, registered ? `device ${deviceCode}` : 'not registered');
 
+    // The office's own item, carrying the same barcode as the till's first item, with stock in the
+    // shop store. A real shop's items are made in the office and the till sells them: without this
+    // the till has nothing the office can invoice, and the office rightly asks a decision instead.
+    if (token) {
+      try {
+        const list = await kayanApi(token, '/pos/devices');
+        const rows = Array.isArray(list) ? list : list.items || list.data || [];
+        const device = rows.find((d) => d.code === deviceCode) || rows[0];
+        const wh = await kayanApi(token, '/inventory/warehouses');
+        const whRows = Array.isArray(wh) ? wh : wh.items || wh.data || [];
+        const warehouseId = device?.warehouseId || whRows[0]?.id;
+        const warehouse = whRows.find((w) => w.id === warehouseId) || whRows[0];
+        const branchId = warehouse?.branchId || device?.branchId;
+        const made = await kayanApi(token, '/inventory/items', {
+          method: 'POST',
+          body: JSON.stringify({ code: 'CHIPS', nameAr: 'شيبسي كبير', unit: 'قطعة', barcode: ITEM_BARCODE, salePrice: '10.00', purchasePrice: '7.00' }),
+        });
+        const officeItemId = made?.id || made?.item?.id;
+        const doc = await kayanApi(token, '/inventory/stock-documents', {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'ADJUSTMENT', voucherKind: 'RECEIPT', toWarehouseId: warehouseId, branchId,
+            documentDate: new Date().toISOString().slice(0, 10),
+            reason: 'بضاعة أول المدة للاختبار', counterpartyName: 'اختبار القبول',
+            lines: [{ itemId: officeItemId, quantity: '50', unitCost: '7.00' }],
+          }),
+        });
+        log(`the office's item ${officeItemId} with 50 in warehouse ${warehouseId}: document ${doc?.documentNumber || doc?.id || 'made'}`);
+      } catch (e) { log(`the office's item: ${e.message}`); }
+    }
+
     // issue the pairing code on screen: the action is an icon, so it is found by its tooltip
     try {
       await enableSemantics(office);
