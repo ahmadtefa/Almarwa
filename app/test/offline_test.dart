@@ -73,7 +73,8 @@ void main() {
     await _pay(t);
     // الفاتورة اتحفظت في الطابور وخرجت من الشاشة
     expect(find.byKey(const Key('offlineBar')), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'السيرفر مش متصل. 1 فاتورة مستنية على الجهاز، والبيع شغال عادي');
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورة واحدة مستنية الترحيل');
+    expect(t.widget<Text>(find.byKey(const Key('lastSync'))).data, startsWith('غير متصل · آخر مزامنة'));
     expect(find.text('الفاتورة فاضية'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('pendingSales'), isNotNull);
@@ -97,14 +98,14 @@ void main() {
     await _pay(t);
     await _scan(t, '222');
     await _pay(t);
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, contains('2 فاتورة مستنية'));
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورتين مستنية الترحيل');
     final keysBefore = [...keys];
     expect(keysBefore.toSet().length, 2); // كل فاتورة بمفتاحها
     // «قفلنا وفتحنا تاني»
     await t.pumpWidget(const SizedBox());
     await t.pumpWidget(app());
     await t.pumpAndSettle();
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, contains('2 فاتورة مستنية'));
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورتين مستنية الترحيل');
     online = true;
     await t.tap(find.byKey(const Key('retryNow')));
     await t.pumpAndSettle();
@@ -122,7 +123,7 @@ void main() {
     await _pay(t);
     await t.tap(find.byKey(const Key('openPending')));
     await t.pumpAndSettle();
-    expect(find.text('فواتير مستنية السيرفر (2)'), findsOneWidget);
+    expect(find.text('فواتير مستنية الترحيل (2)'), findsOneWidget);
     expect(find.byKey(const Key('pending0')), findsOneWidget);
     expect(find.byKey(const Key('pending1')), findsOneWidget);
     expect(find.text('الإجمالي المستني: 15.00'), findsOneWidget);
@@ -145,7 +146,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('openPending')));
     await t.pumpAndSettle();
-    expect(find.textContaining('محتاجة مراجعة: '), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('pending0')), matching: find.textContaining('محتاجة مراجعة: ')), findsOneWidget);
     // المحاولة الدورية مش بتبعت المرفوضة تاني
     final before = keys.length;
     refuse = false;

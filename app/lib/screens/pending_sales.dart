@@ -51,7 +51,7 @@ class _PendingSalesScreenState extends State<PendingSalesScreen> {
     final cs = Theme.of(context).colorScheme;
     final q = widget.queue;
     return Scaffold(
-      appBar: AppBar(title: Text('فواتير مستنية السيرفر (${q.length})')),
+      appBar: AppBar(title: Text('فواتير مستنية الترحيل (${q.length})')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

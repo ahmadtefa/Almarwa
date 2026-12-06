@@ -188,8 +188,9 @@ class _CashierScreenState extends State<CashierScreen> {
         } catch (_) {}
         await prefs.remove('pendingSale');
       }
+      final lastSync = DateTime.tryParse(prefs.getString('lastSyncAt') ?? '');
       if (!mounted) return;
-      setState(() => _queue..clear()..addAll(list));
+      setState(() { _queue..clear()..addAll(list); _lastSync = lastSync; });
       if (_queue.isNotEmpty) _startRetry();
     } catch (_) {/* ملف مش مقروء: البيع يكمل عادي */}
   }
@@ -207,8 +208,29 @@ class _CashierScreenState extends State<CashierScreen> {
     setState(() { _queue.add(p); cart = Cart(); _sel = null; });
     _saveQueue();
     _startRetry();
-    toast(context, 'السيرفر مش واصل: الفاتورة اتحفظت في طابور المستني (${_queue.length}). '
-        'هتتسجل لوحدها أول ما يرجع، ومتقدرش تتسجل مرتين.');
+    // مفيش رسالة تانية: الشريط الأحمر بيقول اللي حصل، وسطر آخر مزامنة جنبه
+  }
+
+  /// صيغة العدد بالعربي: فاتورة واحدة، فاتورتين، ٣ فواتير، ١١ فاتورة.
+  static String pendingWord(int n) {
+    if (n == 1) return 'فاتورة واحدة';
+    if (n == 2) return 'فاتورتين';
+    if (n >= 3 && n <= 10) return '$n فواتير';
+    return '$n فاتورة';
+  }
+
+  /// آخر مرة السيرفر استلم فيها فاتورة: بيتكتب في سطر «آخر مزامنة».
+  DateTime? _lastSync;
+  String get _lastSyncText {
+    final t = _lastSync;
+    if (t == null) return 'لسه';
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _markSynced() async {
+    final now = DateTime.now();
+    if (mounted) setState(() => _lastSync = now);
+    try { (await SharedPreferences.getInstance()).setString('lastSyncAt', now.toIso8601String()); } catch (_) {}
   }
 
   void _startRetry() {
@@ -239,6 +261,7 @@ class _CashierScreenState extends State<CashierScreen> {
         _queue.removeAt(0);
         done++;
         await _saveQueue();
+        await _markSynced();
         if (mounted) toast(context, 'اتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])} — تقدر تطبعها من شاشة الفواتير.');
       }
     } finally {
@@ -257,6 +280,7 @@ class _CashierScreenState extends State<CashierScreen> {
           final sale = await widget.api.post('/sales', p.payload);
           _queue.remove(p);
           await _saveQueue();
+          await _markSynced();
           if (mounted) toast(context, 'اتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])} — تقدر تطبعها من شاشة الفواتير.');
         } on ApiError catch (e) {
           if (e.status == 0) { if (mounted) toast(context, 'لسه مفيش اتصال بالسيرفر. جرّب تاني بعد شوية.', error: true); return; }
@@ -541,6 +565,7 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     if (!mounted) return;
+    await _markSynced();
     await _saleDone(sale, cash);
   }
 
@@ -923,8 +948,12 @@ class _CashierScreenState extends State<CashierScreen> {
       child: Row(children: [
         Icon(Icons.cloud_off, color: cs.onErrorContainer),
         const SizedBox(width: 8),
-        Expanded(child: Text('السيرفر مش متصل. ${_queue.length} فاتورة مستنية على الجهاز، والبيع شغال عادي',
-          key: const Key('pendingCount'), style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer))),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('فيه ${pendingWord(_queue.length)} مستنية الترحيل',
+            key: const Key('pendingCount'), style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer)),
+          Text('غير متصل · آخر مزامنة $_lastSyncText',
+            key: const Key('lastSync'), style: TextStyle(fontSize: 12, color: cs.onErrorContainer.withValues(alpha: 0.85))),
+        ])),
         TextButton(key: const Key('retryNow'), onPressed: _retryQueue, child: const Text('حاول دلوقتي')),
         TextButton(key: const Key('openPending'), onPressed: _openPending, child: const Text('عرض المستني')),
       ]),
@@ -1392,7 +1421,7 @@ class _CashierScreenState extends State<CashierScreen> {
           label: FittedBox(fit: BoxFit.scaleDown, child: Text('استدعاء معلّقة (${held.length})', style: const TextStyle(fontSize: 17)))))),
         const SizedBox(width: 8),
         Expanded(child: SizedBox(height: 60, child: OutlinedButton.icon(onPressed: has ? () { setState(cart.clear); _refocus(); } : null,
-          icon: const Icon(Icons.delete_sweep_outlined, size: 24), label: const Text('مسح الكل', style: TextStyle(fontSize: 17))))),
+          icon: const Icon(Icons.delete_sweep_outlined, size: 24), label: const Text('تفريغ', style: TextStyle(fontSize: 17))))),
       ]),
       const SizedBox(height: 8),
       SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('returnBtn'), onPressed: _return,
