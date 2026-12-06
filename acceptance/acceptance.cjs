@@ -109,6 +109,18 @@ async function waitField(page, labels, timeout = 30000) {
   throw new Error(`none of these fields appeared: ${labels.join(' | ')}`);
 }
 
+/// Taps until the screen actually changes: a tap that only takes the focus away
+/// from a field does nothing else, and the button under it needs a second one.
+async function tapUntil(page, texts, check, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    try { await tapAny(page, texts); } catch (e) { log(`tap ${texts[0]} attempt ${i + 1}: ${e.message}`); }
+    await sleep(1200);
+    await enableSemantics(page);
+    if (await check()) return true;
+  }
+  return false;
+}
+
 async function shot(page, name) {
   const file = path.join(OUT, `${name}.png`);
   await page.screenshot({ path: file });
@@ -185,25 +197,34 @@ async function ensureCashAccount(token) {
     await typeAny(page, ['كلمة المرور الحالية'], 'admin1234');
     await typeAny(page, ['كلمة المرور الجديدة'], SHOP_PASSWORD);
     await typeAny(page, ['اكتبها تاني'], SHOP_PASSWORD);
-    await tapAny(page, ['احفظ كلمة المرور']);
-    await sleep(1500);
+    await tapUntil(page, ['احفظ كلمة المرور'], async () => {
+      const t = await bodyText(page);
+      return !/لسه محتاج تحفظ كلمة مرور جديدة/.test(t) || /تمام/.test(t);
+    });
     await shot(page, '02b-lite-password-saved');
     await waitField(page, ['اسم المحل']);
     await typeAny(page, ['اسم المحل'], 'محل الشهادة');
-    await tapAny(page, ['احفظ بيانات المحل']);
-    await sleep(1200);
+    await tapUntil(page, ['احفظ بيانات المحل'], async () => {
+      const t = await bodyText(page);
+      return !/لسه محتاج تكتب اسم المحل/.test(t) || /تم حفظ|تمام/.test(t);
+    });
     await waitField(page, ['اسم الصنف']);
     await typeAny(page, ['اسم الصنف'], 'شيبسي كبير');
     await typeAny(page, ['سعر البيع'], '10.00');
-    await tapAny(page, ['أضف الصنف']);
-    await sleep(1500);
+    const added = await tapUntil(page, ['أضف الصنف'], async () => {
+      const t = await bodyText(page);
+      return !/لسه محتاج تضيف صنف/.test(t);
+    });
     await shot(page, '02c-lite-item-added');
-    const ready = await bodyText(page);
-    if (/لسه محتاج تحفظ كلمة مرور جديدة/.test(ready)) {
-      step('1b. the wizard accepts a new password', false, 'the wizard still asks for a new password after saving it');
-    }
-    await tapAny(page, ['ابدأ البيع']);
-    await sleep(3000);
+    const wizard = await bodyText(page);
+    step('1b. the wizard finished all three steps', added,
+      added ? 'password, shop name and one item are saved'
+            : wizard.replace(/\n/g, ' ').slice(0, 200));
+    const started = await tapUntil(page, ['ابدأ البيع'], async () => {
+      const t = await bodyText(page);
+      return !/إعداد المحل/.test(t) || /الرئيسية|فاتورة|بيع/.test(t);
+    });
+    await sleep(2000);
     await enableSemantics(page);
 
     // ---------- 2) the home screen: every number zero, and the trial says what it is ----------
