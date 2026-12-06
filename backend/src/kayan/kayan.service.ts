@@ -348,6 +348,29 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     return { from: new Date(Date.now() - d * 86_400_000) };
   }
 
+  /**
+   * A manager re-sends one sale, not the whole queue.
+   *
+   * KAYAN holds a sale when a person has to decide something - a price, a
+   * stock figure. Once that is settled at the office, sending that one row
+   * again is enough: the rest of the queue keeps waiting as it was, and the row
+   * remembers how many times it was tried. A sale that needs a decision (an
+   * item the office removed) is not retried here; that answer comes from the
+   * office, not from pressing the button again.
+   */
+  async retrySale(saleId: number) {
+    const act = Number(await this.get(K.activity)) || 0;
+    const row = await this.db.kayanSale.findFirst({ where: { activityId: act, saleId } });
+    if (!row) fail('البيعة دي مش موجودة في قائمة الإرسال.', 'حدّث الشاشة وحاول تاني.');
+    if (row!.status === 'SYNCED') return { saleId, status: 'SYNCED', requeued: false };
+    if (row!.status === 'DECISION') {
+      fail('البيعة دي مستنية قرار من المكتب (صنف اتشال من المروه).', 'مش بتتبعت تاني من الكاشير؛ القرار من المكتب.');
+    }
+    await this.db.kayanSale.update({ where: { saleId }, data: { status: 'PENDING', reason: null, message: null } });
+    await audit(this.db, { action: 'kayan_retry', detail: `إعادة إرسال بيعة واحدة (${saleId})` });
+    return { saleId, status: 'PENDING', requeued: true };
+  }
+
   private async push(act: number) {
     const device = await this.get(K.device);
     // 1. every sale made since pairing becomes a row to send

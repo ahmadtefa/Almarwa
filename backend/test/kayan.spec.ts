@@ -180,6 +180,39 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     answer = 'SYNCED';
   });
 
+  it('the manager re-sends one held sale, and the rest of the queue is not touched', async () => {
+    // A sale KAYAN holds: the office has to settle a figure before it books.
+    answer = 'HELD';
+    const made = await post('/sales', { lines: [{ itemId: teaId, qty: 1 }], cashPiasters: 1250 });
+    expect(made.status).toBe(201);
+    await kayan.sync();
+    const held = await db.kayanSale.findFirst({ where: { status: 'HELD' } });
+    expect(held).toBeTruthy();
+
+    // KAYAN is ready for it now. One row is re-sent, not the whole queue.
+    answer = 'SYNCED';
+    const again = await post(`/kayan/retry/${held!.saleId}`, {});
+    expect(again.status).toBe(201);
+    expect(again.body).toMatchObject({ saleId: held!.saleId, status: 'PENDING', requeued: true });
+    const sent = received.length;
+    await kayan.sync();
+    expect(received.length).toBe(sent + 1);
+    expect(received[received.length - 1].clientKey).toBe(held!.clientKey);
+    expect((await db.kayanSale.findUnique({ where: { saleId: held!.saleId } }))!.status).toBe('SYNCED');
+  });
+
+  it('a sale that needs the office decision is not retried from the till', async () => {
+    const row = await db.kayanSale.create({
+      data: { saleId: 999999, activityId: 1, clientKey: 'DECISION-1', status: 'DECISION', reason: 'KAYAN_ITEM_MISSING' },
+    });
+    const r = await post(`/kayan/retry/${row.saleId}`, {});
+    expect(r.status).toBe(400);
+    expect(String(r.body.message)).toContain('قرار من المكتب');
+    expect((await db.kayanSale.findUnique({ where: { saleId: row.saleId } }))!.status).toBe('DECISION');
+    // Leave the queue as this test found it: the next test counts what waits.
+    await db.kayanSale.delete({ where: { saleId: row.saleId } });
+  });
+
   it('a sale of an item KAYAN does not know waits and says why, and Lite keeps selling', async () => {
     received = [];
     const s = await post('/sales', { lines: [{ itemId: localOnlyId, qty: 1 }], cashPiasters: 500 });

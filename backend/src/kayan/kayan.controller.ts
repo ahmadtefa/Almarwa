@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { Need } from '../auth/guard';
 import { KayanService } from './kayan.service';
 
@@ -14,6 +14,8 @@ export class KayanController {
   @Need('settings') @Post('pair') pair(@Body() b: { server?: string; deviceCode?: string; pairingCode?: string }) { return this.s.pair(b?.server ?? '', b?.deviceCode ?? '', b?.pairingCode ?? ''); }
   @Need('settings') @Post('sync') sync() { void this.s.sync(); return this.s.state(); }
   @Need('settings') @Delete('pair') unpair() { return this.s.unpair(); }
+  /// One held sale, sent again on its own, by the manager.
+  @Need('settings') @Post('retry/:saleId') retry(@Param('saleId') saleId: string) { return this.s.retrySale(Number(saleId)); }
   @Need('settings') @Get('resend/preview') preview(@Query('days') days?: string) { return this.s.resendPreview(Number(days ?? 30)); }
   @Need('settings') @Post('resend') resend(@Body() b: { days?: number }) { return this.s.resend(Number(b?.days ?? 30)); }
 }

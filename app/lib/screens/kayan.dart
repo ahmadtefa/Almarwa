@@ -49,6 +49,22 @@ class _KayanScreenState extends State<KayanScreen> {
     }
   }
 
+  /// One held sale, sent again on its own. The rest of the queue keeps waiting
+  /// as it was, and the manager does not have to re-send 30 days of invoices to
+  /// get one figure settled at the office into KAYAN.
+  Future<void> _retryOne(int saleId) async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.post('/kayan/retry/$saleId', {});
+      await _load(silent: true);
+      await _syncNow();
+    } on ApiError catch (e) {
+      if (mounted) toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _scan() async {
     setState(() { _scanning = true; _serverMsg = 'بدوّر على المروه في الشبكة...'; });
     final mine = _lan ?? await localLanAddresses();
@@ -208,7 +224,16 @@ class _KayanScreenState extends State<KayanScreen> {
           leading: Icon(switch ('${row['status']}') { 'SYNCED' => Icons.check_circle, 'DECISION' => Icons.help, 'REFUSED' => Icons.cancel, 'HELD' => Icons.pause_circle, _ => Icons.schedule }, size: 20),
           title: Text('فاتورة رقم ${row['saleId']}  ·  ${queueStatusLabel('${row['status']}')}'),
           subtitle: Text(reasonText(row['reason'] as String?, row['message'] as String?)),
-          trailing: row['invoiceNumber'] == null ? null : Text('${row['invoiceNumber']}', textDirection: TextDirection.ltr, style: th.textTheme.bodySmall),
+          trailing: row['invoiceNumber'] != null
+              ? Text('${row['invoiceNumber']}', textDirection: TextDirection.ltr, style: th.textTheme.bodySmall)
+              : (('${row['status']}' == 'HELD' || '${row['status']}' == 'REFUSED')
+                  ? IconButton(
+                      key: ValueKey('kayanRetryOne-${row['saleId']}'),
+                      tooltip: 'إرسال الفاتورة دي لوحدها',
+                      onPressed: _busy ? null : () => _retryOne(row['saleId'] as int),
+                      icon: const Icon(Icons.send, size: 18),
+                    )
+                  : null),
         ),
       ]),
       if (overwrites.isNotEmpty) ...[
