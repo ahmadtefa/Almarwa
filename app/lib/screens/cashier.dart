@@ -14,6 +14,7 @@ import '../printing_pdf.dart';
 import '../receipts.dart';
 import 'returns.dart';
 import '../theme.dart';
+import 'table.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
@@ -29,15 +30,26 @@ class _CashierScreenState extends State<CashierScreen> {
   /// F6 (تعليق) and F7 (استدعاء) keep working exactly as they did - a held bill
   /// is out of the way, not one of these two.
   static const maxOpen = 2;
+  /// Ctrl+1..9 تختار الصنف السريع اللي بالرقم ده.
+  static const _digitKeys = [
+    LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7, LogicalKeyboardKey.digit8, LogicalKeyboardKey.digit9,
+  ];
   final List<Cart> _open = [Cart()];
   int _active = 0;
   Cart get cart => _open[_active];
   set cart(Cart value) { _open[_active] = value; }
   final List<Cart> held = [];
+  /// السطر الحالي في الفاتورة: اللي الكمية بتتعدل عليه بالكيبورد، وبيبان بلون وإطار مختلفين.
+  int? _sel;
+  int get _selIndex => cart.lines.isEmpty ? -1 : (_sel ?? cart.lines.length - 1).clamp(0, cart.lines.length - 1);
   final scan = TextEditingController();
   final focus = FocusNode();
   List<dynamic> results = [];
   List<dynamic> cats = [];
+  /// الأصناف اللي بتتباع أكتر، في شريط سريع فوق الجدول. الضغط أو Ctrl+الرقم بيضيفها.
+  List<dynamic> quick = [];
   int? catId;
   /// «جملة» on the till: lines added while it is on are priced from the wholesale list and recorded as wholesale.
   bool wholesale = false;
@@ -58,7 +70,9 @@ class _CashierScreenState extends State<CashierScreen> {
     HardwareKeyboard.instance.addHandler(_hwKey);
     _loadHeld();
     _loadCats();
+    _loadQuick();
     widget.api.dataVersion.addListener(_loadCats);
+    widget.api.dataVersion.addListener(_loadQuick);
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
     PrintPrefs.load().then((v) { if (mounted) pp = v; });
@@ -156,7 +170,10 @@ class _CashierScreenState extends State<CashierScreen> {
     if (baseCost != null) _costs['${i['id']}'] = baseCost;
     if (unit != null) {
       if (baseCost != null) _costs['${i['id']}:${unit['id']}'] = baseCost * (unit['factor'] as int? ?? 1);
-      setState(() => cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL'));
+      setState(() {
+        cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL');
+        _markCurrent(i['id']);
+      });
       return;
     }
     if (isW) {
@@ -169,7 +186,16 @@ class _CashierScreenState extends State<CashierScreen> {
         qty = g;
       }
     }
-    setState(() => cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName));
+    setState(() {
+      cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName);
+      _markCurrent(i['id']);
+    });
+  }
+
+  /// بعد الإضافة، السطر الحالي هو الصنف اللي لسه اتضاف (ولو اندمج مع سطر موجود، السطر ده).
+  void _markCurrent(Object? itemId) {
+    final k = cart.lines.indexWhere((l) => l.itemId == itemId);
+    _sel = k >= 0 ? k : cart.lines.length - 1;
   }
 
   /// An unknown barcode at the till: the cashier registers the item in one step and it lands in the cart.
@@ -271,6 +297,15 @@ class _CashierScreenState extends State<CashierScreen> {
         if (catId != null && !cats.any((x) => x['id'] == catId)) { catId = null; results = []; }
       });
     } catch (_) {}
+  }
+
+  /// الأصناف السريعة: اللي المحل بيبيعها أكتر في آخر شهر (السيرفر بيرتّبها).
+  Future<void> _loadQuick() async {
+    try {
+      final q = await widget.api.get('/items/quick?limit=12');
+      if (!mounted) return;
+      setState(() => quick = (q as List?) ?? []);
+    } catch (_) {/* الشريط مش أساسي: لو مش جاي، الكاشير بيكمل بالباركود */}
   }
 
   /// Shows every item of the chosen category so the cashier taps the one she wants (null = back to the cart).
@@ -586,6 +621,7 @@ class _CashierScreenState extends State<CashierScreen> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_hwKey);
     widget.api.dataVersion.removeListener(_loadCats);
+    widget.api.dataVersion.removeListener(_loadQuick);
     _retryTimer?.cancel();
     scan.dispose();
     focus.dispose();
@@ -605,6 +641,15 @@ class _CashierScreenState extends State<CashierScreen> {
         const SingleActivator(LogicalKeyboardKey.f6): _hold,
         const SingleActivator(LogicalKeyboardKey.f7): _resume,
         const SingleActivator(LogicalKeyboardKey.f8): () { if (!cart.isEmpty) _pay(); },
+        // الأصناف السريعة: Ctrl+1..9 يضيف الصنف اللي بالرقم ده فوق
+        for (var n = 0; n < 9; n++)
+          SingleActivator(_digitKeys[n], control: true): () => _quickItem(n),
+        // الكمية على آخر صنف، من غير ما تسيب خانة الباركود
+        const SingleActivator(LogicalKeyboardKey.equal, control: true): () => _stepLast(1),
+        const SingleActivator(LogicalKeyboardKey.numpadAdd, control: true): () => _stepLast(1),
+        const SingleActivator(LogicalKeyboardKey.minus, control: true): () => _stepLast(-1),
+        const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true): () => _stepLast(-1),
+        const SingleActivator(LogicalKeyboardKey.delete, control: true): _removeLast,
       },
       child: LayoutBuilder(builder: (context, box) {
         const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
@@ -613,9 +658,12 @@ class _CashierScreenState extends State<CashierScreen> {
           key: const Key('phoneSell'), color: cs.surfaceContainerLowest, padding: const EdgeInsets.all(8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (_pendingSale != null) _offlineBar(),
-            _tabsBar(cs), const SizedBox(height: 6),
-            _scanBox(cs), _catBar(), const SizedBox(height: 6),
+            _topBar(cs), const SizedBox(height: 6),
+            _catBar(),
             Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
+            const SizedBox(height: 6),
+            _quickBar(cs),
+            _addBar(cs),
             const SizedBox(height: 6),
             SizedBox(height: 230, child: _summary(cs)),
           ]),
@@ -627,12 +675,15 @@ class _CashierScreenState extends State<CashierScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (_pendingSale != null) _offlineBar(),
-              _tabsBar(cs),
+              _topBar(cs),
               const SizedBox(height: 6),
-              _scanBox(cs),
               _catBar(),
               const SizedBox(height: 8),
               Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
+              const SizedBox(height: 8),
+              _quickBar(cs),
+              const SizedBox(height: 8),
+              _addBar(cs),
             ]),
           ),
           const SizedBox(width: 16),
@@ -722,40 +773,128 @@ class _CashierScreenState extends State<CashierScreen> {
     );
   }
 
-  Widget _scanBox(ColorScheme cs) => Card(
+  /// فوق الجدول: تابات الفواتير، و«جملة»، واسم السيرفر.
+  Widget _topBar(ColorScheme cs) => Row(children: [
+        Expanded(child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: _tabsBar(cs),
+        )),
+        // جملة: default retail, and every line remembers which list it was sold on
+        Tooltip(
+          message: wholesale ? 'البيع بسعر الجملة - دوس ترجع للقطاعي' : 'البيع بسعر القطاعي - دوس تحوّل للجملة',
+          child: FilterChip(
+            key: const Key('wholesaleChip'),
+            selected: wholesale,
+            label: const Text('جملة'),
+            avatar: Icon(wholesale ? Icons.storefront : Icons.storefront_outlined, size: 18),
+            onSelected: (v) { setState(() => wholesale = v); _refocus(); },
+          ),
+        ),
+        if (!_narrow) ...[
+          const SizedBox(width: 8),
+          Tooltip(message: 'السيرفر اللي الجهاز ده بيشتغل عليه', child: Text('السيرفر: ${serverLabel(widget.api.baseUrl)}', key: const Key('serverLabel'), style: TextStyle(fontSize: 12, color: cs.outline))),
+        ],
+      ]);
+
+  /// الشريط الثابت أسفل الجدول: خانة الصنف وزرار الإضافة. بيفضل ظاهر مهما طالت الفاتورة،
+  /// فالتركيز بيرجع له بعد كل صنف من غير ما حد يطلع لفوق.
+  Widget _addBar(ColorScheme cs) => Card(
+        key: const Key('addBar'),
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(children: [
-            Expanded(child: TextField(
-              key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
-              style: const TextStyle(fontSize: 22),
-              decoration: InputDecoration(
-                hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
-                prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
-                filled: true, fillColor: cs.surfaceContainerLowest,
-                contentPadding: const EdgeInsets.symmetric(vertical: 16),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              onSubmitted: _submit,
-            )),
-            const SizedBox(width: 8),
-            // جملة: default retail, and every line remembers which list it was sold on
-            Tooltip(
-              message: wholesale ? 'البيع بسعر الجملة - دوس ترجع للقطاعي' : 'البيع بسعر القطاعي - دوس تحوّل للجملة',
-              child: FilterChip(
-                key: const Key('wholesaleChip'),
-                selected: wholesale,
-                label: const Text('جملة'),
-                avatar: Icon(wholesale ? Icons.storefront : Icons.storefront_outlined, size: 18),
-                onSelected: (v) { setState(() => wholesale = v); _refocus(); },
-              ),
-            ),
-            const SizedBox(width: 8),
-            Tooltip(message: 'السيرفر اللي الجهاز ده بيشتغل عليه', child: Text('السيرفر: ${serverLabel(widget.api.baseUrl)}', key: const Key('serverLabel'), style: TextStyle(fontSize: 12, color: cs.outline))),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: TextField(
+                key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
+                style: const TextStyle(fontSize: 22),
+                decoration: InputDecoration(
+                  hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
+                  prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
+                  filled: true, fillColor: cs.surfaceContainerLowest,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 16),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onSubmitted: _submit,
+              )),
+              const SizedBox(width: 8),
+              if (_narrow)
+                Tooltip(message: 'إضافة الصنف', child: SizedBox(height: 58, width: 58,
+                  child: FilledButton(key: const Key('addItemBtn'), style: FilledButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => _submit(scan.text), child: const Icon(Icons.add_shopping_cart, size: 26))))
+              else
+                SizedBox(height: 58, child: FilledButton.icon(
+                  key: const Key('addItemBtn'),
+                  onPressed: () => _submit(scan.text),
+                  icon: const Icon(Icons.add_shopping_cart, size: 24),
+                  label: const Text('إضافة صنف', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                )),
+            ]),
+            if (!_narrow) ...[const SizedBox(height: 6),
+              Align(alignment: AlignmentDirectional.centerStart, child: Text(
+                'Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
+                key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.outline))),
+            ],
           ]),
         ),
       );
+
+  /// شريط الأصناف السريعة: أوسع أزرار على الشاشة، وكل واحد برقمه للكيبورد.
+  Widget _quickBar(ColorScheme cs) {
+    if (quick.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      height: 84,
+      child: ListView.separated(
+        key: const Key('quickBar'),
+        scrollDirection: Axis.horizontal,
+        itemCount: quick.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (_, n) {
+          final i = quick[n] as Map<String, dynamic>;
+          final name = '${i['name'] ?? ''}';
+          return SizedBox(width: 160, child: Tooltip(message: name, child: OutlinedButton(
+            key: Key('quick$n'),
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), alignment: AlignmentDirectional.centerStart),
+            onPressed: () => _quickItem(n),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(6)),
+                  child: Text('${n + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                const SizedBox(width: 6),
+                Expanded(child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15))),
+              ]),
+              const SizedBox(height: 2),
+              Text(fmtMoney(i['pricePiasters'] ?? 0), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            ]),
+          )));
+        },
+      ),
+    );
+  }
+
+  Future<void> _quickItem(int n) async {
+    if (n < 0 || n >= quick.length) return;
+    await _addItem(quick[n] as Map<String, dynamic>);
+  }
+
+  /// Ctrl+= و Ctrl+- على آخر صنف في الفاتورة: الصنف اللي لسه اتضاف.
+  void _stepLast(int dir) {
+    if (_frozen()) return;
+    if (cart.lines.isEmpty) { _refocus(); return; }
+    final l = cart.lines[_selIndex];
+    final step = l.isWeight ? 100 : 1;
+    setState(() => cart.setQty(l.itemId, l.qty + dir * step, unitId: l.unitId));
+    _refocus();
+  }
+
+  void _removeLast() {
+    if (_frozen()) return;
+    if (cart.lines.isEmpty) { _refocus(); return; }
+    final l = cart.lines[_selIndex];
+    setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId));
+    _refocus();
+  }
 
   Widget _catBar() => cats.isEmpty ? const SizedBox.shrink() : SizedBox(
         height: 46,
@@ -777,7 +916,8 @@ class _CashierScreenState extends State<CashierScreen> {
             for (final i in results)
               ListTile(
                 leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?, size: 48),
-                title: Text(i['name'], style: const TextStyle(fontSize: 18)),
+                title: Tooltip(message: '${i['name']}',
+                  child: Text('${i['name']}', style: const TextStyle(fontSize: 18), maxLines: 2)),
                 subtitle: Text('رصيد ${i['stock']}'),
                 trailing: Text(fmtMoney(i['pricePiasters']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 onTap: () async { await _addItem(i as Map<String, dynamic>); if (catId == null) setState(() => results = []); _refocus(); },
@@ -789,12 +929,19 @@ class _CashierScreenState extends State<CashierScreen> {
   bool _narrow = false;
 
   /// Phone: one cart line = name on top, then qty buttons, total and delete.
-  Widget _narrowLine(CartLine l, int n, ColorScheme cs, int step) => Container(
-        color: n.isEven ? null : cs.surfaceContainerLowest,
+  Widget _narrowLine(CartLine l, int n, ColorScheme cs, int step) => InkWell(
+        key: Key('line$n'),
+        onTap: () { setState(() => _sel = n); _refocus(); },
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: n == _selIndex ? cs.primaryContainer.withValues(alpha: 0.75) : rowBg(context, n),
+          border: n == _selIndex ? BorderDirectional(start: BorderSide(color: cs.primary, width: 4)) : null,
+        ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: Text(l.label, style: const TextStyle(fontSize: 16), maxLines: 2, overflow: TextOverflow.ellipsis)),
+            Expanded(child: Tooltip(message: l.label,
+              child: Text(l.label, style: const TextStyle(fontSize: 16), maxLines: 2, overflow: TextOverflow.ellipsis))),
             if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
               child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
           ]),
@@ -815,7 +962,7 @@ class _CashierScreenState extends State<CashierScreen> {
             IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { if (_frozen()) return; setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
           ]),
         ]),
-      );
+      ));
 
   static const _wQty = 150.0, _wPrice = 100.0, _wTotal = 120.0, _wDel = 48.0;
 
@@ -857,12 +1004,19 @@ class _CashierScreenState extends State<CashierScreen> {
             final l = cart.lines[n];
             final step = l.isWeight ? 100 : 1;
             if (_narrow) return _narrowLine(l, n, cs, step);
-            return Container(
-              color: n.isEven ? null : cs.surfaceContainerLowest,
+            return InkWell(
+              key: Key('line$n'),
+              onTap: () { setState(() => _sel = n); _refocus(); },
+              child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              decoration: BoxDecoration(
+                color: n == _selIndex ? cs.primaryContainer.withValues(alpha: 0.75) : rowBg(context, n),
+                border: n == _selIndex ? BorderDirectional(start: BorderSide(color: cs.primary, width: 4)) : null,
+              ),
               child: Row(children: [
-                Expanded(child: Row(children: [
-                  Flexible(child: Text(l.label, style: const TextStyle(fontSize: 18), overflow: TextOverflow.ellipsis)),
+                Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Flexible(child: Tooltip(message: l.label,
+                    child: Text(l.label, style: const TextStyle(fontSize: 18), maxLines: 2, overflow: TextOverflow.ellipsis))),
                   if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
                     child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
                 ])),
@@ -897,7 +1051,7 @@ class _CashierScreenState extends State<CashierScreen> {
                 )),
                 SizedBox(width: _wDel, child: IconButton(tooltip: 'حذف الصنف', color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); })),
               ]),
-            );
+            ));
           },
         ),
       ),
@@ -1064,19 +1218,26 @@ class _CashierScreenState extends State<CashierScreen> {
       ),
       const SizedBox(height: 12),
       Row(children: [
-        Expanded(child: OutlinedButton(onPressed: has ? _discount : null, child: const Text('خصم (F4)'))),
+        Expanded(child: SizedBox(height: 60, child: OutlinedButton.icon(onPressed: has ? _discount : null,
+          icon: const Icon(Icons.percent, size: 24), label: const Text('خصم (F4)', style: TextStyle(fontSize: 17))))),
         const SizedBox(width: 8),
-        Expanded(child: OutlinedButton(onPressed: has ? _hold : null, child: const Text('تعليق (F6)'))),
+        Expanded(child: SizedBox(height: 60, child: OutlinedButton.icon(onPressed: has ? _hold : null,
+          icon: const Icon(Icons.pause_circle_outline, size: 24), label: const Text('تعليق (F6)', style: TextStyle(fontSize: 17))))),
       ]),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: OutlinedButton(onPressed: held.isNotEmpty && !has ? _resume : null, child: Text('استدعاء معلّقة (${held.length})'))),
+        Expanded(child: SizedBox(height: 60, child: OutlinedButton.icon(onPressed: held.isNotEmpty && !has ? _resume : null,
+          icon: const Icon(Icons.unarchive_outlined, size: 24),
+          label: FittedBox(fit: BoxFit.scaleDown, child: Text('استدعاء معلّقة (${held.length})', style: const TextStyle(fontSize: 17)))))),
         const SizedBox(width: 8),
-        Expanded(child: OutlinedButton(onPressed: has ? () { setState(cart.clear); _refocus(); } : null, child: const Text('مسح الكل'))),
+        Expanded(child: SizedBox(height: 60, child: OutlinedButton.icon(onPressed: has ? () { setState(cart.clear); _refocus(); } : null,
+          icon: const Icon(Icons.delete_sweep_outlined, size: 24), label: const Text('مسح الكل', style: TextStyle(fontSize: 17))))),
       ]),
       const SizedBox(height: 8),
-      TextButton.icon(key: const Key('returnBtn'), onPressed: _return, icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم')),
-      TextButton.icon(key: const Key('reprintLast'), onPressed: _reprintLast, icon: const Icon(Icons.print), label: const Text('إعادة طباعة آخر فاتورة')),
+      SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('returnBtn'), onPressed: _return,
+        icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم', style: TextStyle(fontSize: 16)))),
+      SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('reprintLast'), onPressed: _reprintLast,
+        icon: const Icon(Icons.print), label: const Text('إعادة طباعة آخر فاتورة', style: TextStyle(fontSize: 16)))),
     ]));
   }
 }

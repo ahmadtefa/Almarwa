@@ -92,6 +92,37 @@ export class ItemsController {
       return { created, updated, errors, skipped: errors.length };
     });
   }
+  /**
+   * The items this shop rings up most, for the till's quick pad.
+   * Ranked by how many sale lines each one had over the last 30 days - a count,
+   * not money, so a kilo item and a piece item are compared the same way.
+   * With no sales yet the pad still fills, from the catalogue in name order.
+   */
+  @Get('quick') async quick(@Query('limit') limit?: string) {
+    const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 12, 1), 24);
+    const since = new Date(Date.now() - 30 * 86400000);
+    const lines = await this.db.saleLine.findMany({
+      where: { sale: { at: { gte: since }, status: { not: 'VOID' } } },
+      select: { itemId: true },
+    });
+    const count = new Map<number, number>();
+    for (const l of lines) count.set(l.itemId, (count.get(l.itemId) ?? 0) + 1);
+    const ids = [...count.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id).slice(0, take);
+    const picked: any[] = [];
+    if (ids.length) {
+      const rows = await this.db.item.findMany({ where: { id: { in: ids }, active: true }, include: { category: true, image: IMG, units: UNITS } });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of ids) { const r = byId.get(id); if (r) picked.push(withV(r)); }
+    }
+    if (picked.length < take) {
+      const more = await this.db.item.findMany({
+        where: { active: true, id: { notIn: [...ids, 0] } },
+        include: { category: true, image: IMG, units: UNITS }, orderBy: { name: 'asc' }, take: take - picked.length,
+      });
+      picked.push(...more.map(withV));
+    }
+    return picked;
+  }
   /** Distinct shelf names, for the stocktake filter. */
   @Get('shelves') shelves() {
     return this.db.item.findMany({ where: { active: true, shelf: { not: null } }, select: { shelf: true }, distinct: ['shelf'], orderBy: { shelf: 'asc' } }).then(r => r.map(x => x.shelf));
