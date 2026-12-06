@@ -1,0 +1,124 @@
+import { Body, Controller, Get, Header, Post, Query } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { PrismaService } from '../prisma.service';
+import { Public } from '../auth/guard';
+import { activityId } from '../common/activity-context';
+
+/**
+ * شاشة العرض اللي العميل بيشوفها (TV أو تابلت على الشبكة).
+ *
+ * الكاشير بيبعت الفاتورة الحالية على /display/live، والشاشة بتقراها كل ثانية.
+ * آخر فاتورة بتتحفظ في الذاكرة (مفيش كتابة في الداتابيز لكل صنف)، ومفتاح عشوائي
+ * لكل نشاط هو اللي بيحمي القراءة: من غير المفتاح الشاشة مبتعرضش حاجة.
+ */
+@Controller('display')
+export class DisplayController {
+  constructor(private db: PrismaService) {}
+
+  /** آخر فاتورة، بمفتاح الشاشة. بتتمسح من نفسها بعد دقيقتين لو الكاشير بطل يبعت. */
+  private static live = new Map<string, any>();
+  private static readonly staleMs = 120_000;
+
+  /** مفتاح الشاشة للنشاط الحالي: بيتولد مرة واحدة ويفضل ثابت عشان الرابط يتحفظ على التلفزيون. */
+  private async keyFor(act: number): Promise<string> {
+    const k = `displayKey:${act}`;
+    const row = await this.db.setting.findUnique({ where: { key: k } });
+    if (row?.value) return row.value;
+    const value = randomBytes(4).toString('hex');
+    await this.db.setting.create({ data: { key: k, value } }).catch(() => {});
+    return (await this.db.setting.findUnique({ where: { key: k } }))?.value ?? value;
+  }
+
+  /** من الكاشير: الأصناف والإجمالي اللي على الشاشة دلوقتي (فاتورة فاضية = شاشة ترحيب). */
+  @Post('live')
+  async push(@Body() b: { items?: any[]; totalPiasters?: number; shopName?: string; lines?: number }) {
+    const key = await this.keyFor(activityId());
+    DisplayController.live.set(key, {
+      shopName: String(b?.shopName ?? '').slice(0, 80),
+      items: Array.isArray(b?.items) ? b!.items.slice(0, 100).map((x: any) => ({
+        name: String(x?.name ?? '').slice(0, 120),
+        qty: String(x?.qty ?? '').slice(0, 20),
+        totalPiasters: Math.max(0, Math.round(Number(x?.totalPiasters) || 0)),
+      })) : [],
+      totalPiasters: Math.max(0, Math.round(Number(b?.totalPiasters) || 0)),
+      lines: Math.max(0, Math.round(Number(b?.lines) || 0)),
+      at: Date.now(),
+    });
+    return { key, url: `/display?k=${key}` };
+  }
+
+  /** الشاشة: بتقرا آخر حاجة بالمفتاح. من غير مفتاح صح، أو لو الكاشير ساكت، بترجع فاضية. */
+  @Public() @Get('live')
+  read(@Query('k') k?: string) {
+    const d = k ? DisplayController.live.get(k) : null;
+    if (!d) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };
+    if (Date.now() - d.at > DisplayController.staleMs) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };
+    return { ok: true, idle: d.items.length === 0, shopName: d.shopName, items: d.items, totalPiasters: d.totalPiasters, lines: d.lines };
+  }
+
+  /** صفحة الشاشة نفسها: بتتفتح في أي متصفح على الشبكة، ومحتاجة مفتاح النشاط في الرابط. */
+  @Public() @Get()
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  page() {
+    return PAGE;
+  }
+}
+
+/** صفحة واحدة، بلا مكتبات: إطار أسود، أسماء كبيرة، وإجمالي أكبر. بتسأل السيرفر كل ثانية. */
+const PAGE = `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>شاشة العرض</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0b1220; color:#f4f7fb; font-family: "Segoe UI", Tahoma, Arial, sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { padding:18px 28px; font-size:28px; font-weight:700; color:#8fd3ff; border-bottom:1px solid #1d2b45; display:flex; justify-content:space-between; align-items:center; }
+  header .clock { font-size:22px; color:#7c8aa5; font-weight:400; }
+  main { flex:1; display:flex; flex-direction:column; padding:18px 28px; gap:10px; overflow:hidden; }
+  .row { display:grid; grid-template-columns: 1fr 120px 170px; gap:14px; align-items:center; padding:12px 16px; border-radius:12px; background:#111c30; font-size:30px; }
+  .row:nth-child(even) { background:#152238; }
+  .row .qty { text-align:center; color:#9fb3d1; font-size:26px; }
+  .row .amt { text-align:left; font-variant-numeric: tabular-nums; font-weight:700; }
+  .empty { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; color:#7c8aa5; }
+  .empty .big { font-size:52px; color:#8fd3ff; font-weight:700; }
+  footer { padding:20px 28px 28px; border-top:1px solid #1d2b45; display:flex; justify-content:space-between; align-items:flex-end; }
+  footer .label { font-size:26px; color:#9fb3d1; }
+  footer .total { font-size:76px; font-weight:800; color:#4ade80; font-variant-numeric: tabular-nums; line-height:1; }
+  .pill { font-size:20px; color:#0b1220; background:#8fd3ff; padding:6px 14px; border-radius:999px; font-weight:700; }
+</style></head>
+<body>
+<header><span id="shop">المحل</span><span class="clock" id="clock"></span></header>
+<main id="list"><div class="empty"><div class="big">أهلاً بيك</div><div>الفاتورة هتظهر هنا لحظة بلحظة</div></div></main>
+<footer><div class="label" id="lines">0 صنف</div><div style="text-align:left"><div class="label">الإجمالي</div><div class="total" id="total">0.00</div></div></footer>
+<script>
+  var key = new URLSearchParams(location.search).get('k') || '';
+  function money(p) { return (p / 100).toFixed(2); }
+  function tick() {
+    document.getElementById('clock').textContent = new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  }
+  function draw(d) {
+    document.getElementById('shop').textContent = d.shopName || 'المحل';
+    var list = document.getElementById('list');
+    document.getElementById('total').textContent = money(d.totalPiasters || 0);
+    document.getElementById('lines').textContent = (d.lines || 0) + ' صنف';
+    if (!d.items || !d.items.length) {
+      list.innerHTML = '<div class="empty"><div class="big">أهلاً بيك</div><div>الفاتورة هتظهر هنا لحظة بلحظة</div></div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < d.items.length; i++) {
+      var it = d.items[i];
+      html += '<div class="row"><div>' + escapeHtml(it.name) + '</div><div class="qty">' + escapeHtml(it.qty) + '</div><div class="amt">' + money(it.totalPiasters) + '</div></div>';
+    }
+    list.innerHTML = html;
+  }
+  function escapeHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function poll() {
+    fetch('/display/live?k=' + encodeURIComponent(key)).then(function (r) { return r.json(); }).then(draw).catch(function () {
+      draw({ items: [], totalPiasters: 0, lines: 0, shopName: 'السيرفر مش واصل' });
+    });
+  }
+  tick(); setInterval(tick, 10000); poll(); setInterval(poll, 1000);
+</script>
+</body></html>`;

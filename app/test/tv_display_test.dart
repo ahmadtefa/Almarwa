@@ -1,0 +1,107 @@
+import 'dart:convert';
+import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/screens/cashier.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+http.Response _json(Object o, [int code = 200]) =>
+    http.Response.bytes(utf8.encode(jsonEncode(o)), code, headers: {'content-type': 'application/json; charset=utf-8'});
+
+Future<void> _scan(WidgetTester t, String code) async {
+  await t.enterText(find.byKey(const Key('scan')), code);
+  await t.testTextInput.receiveAction(TextInputAction.done);
+  await t.pumpAndSettle();
+}
+
+void main() {
+  late Api api;
+  final pushes = <Map<String, dynamic>>[];
+  setUp(() {
+    pushes.clear();
+    SharedPreferences.setMockInitialValues({});
+    final client = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
+      if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 99});
+      if (p == '/display/live' && req.method == 'POST') {
+        pushes.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return _json({'key': 'abc12345', 'url': '/display?k=abc12345'}, 201);
+      }
+      return _json([]);
+    });
+    api = Api('http://192.168.1.5:3100', client: client)..token = 't';
+  });
+
+  Widget app() => MaterialApp(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: CashierScreen(api: api)),
+      );
+
+  testWidgets('شاشة العرض: بتشغّل من الزرار، بتاخد رابط للمفتاح، وبتنبعت مع كل تغيير', (t) async {
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    expect(pushes, isEmpty); // مش شغالة: مفيش أي إرسال
+
+    await _scan(t, '111');
+    await t.tap(find.byKey(const Key('tvBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('tvEnable')));
+    await t.pumpAndSettle();
+
+    // الرابط اللي يتفتح على التلفزيون
+    expect(find.byKey(const Key('tvUrl')), findsOneWidget);
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrl'))).data, 'http://192.168.1.5:3100/display?k=abc12345');
+    // أول إرسال فيه الفاتورة اللي على الشاشة
+    expect(pushes.length, 1);
+    expect(pushes.first['totalPiasters'], 1000);
+    expect((pushes.first['items'] as List).first['name'], 'شاي');
+    await t.tap(find.text('تمام'));
+    await t.pumpAndSettle();
+
+    // صنف تاني: الشاشة بتتحدث في الثانية اللي بعدها
+    await _scan(t, '111');
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(pushes.length, 2);
+    expect(pushes.last['totalPiasters'], 2000);
+    expect((pushes.last['items'] as List).first['qty'], '2');
+
+    // مفيش تغيير: مفيش إرسال جديد
+    await t.pump(const Duration(seconds: 2));
+    await t.pumpAndSettle();
+    expect(pushes.length, 2);
+
+    // نقفلها: الزرار يرجع يقول «شغالة» وبعدين «للعميل»
+    await t.tap(find.byKey(const Key('tvBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('tvDisable')));
+    await t.pumpAndSettle();
+    expect(find.text('شاشة العرض للعميل'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('الاختيار بيتحفظ: شاشة العرض ترجع شغالة لوحدها بعد إعادة التشغيل', (t) async {
+    SharedPreferences.setMockInitialValues({'tvDisplayOn': true});
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    expect(pushes, isNotEmpty);
+    expect(pushes.last['totalPiasters'], 1000);
+    await t.pumpWidget(const SizedBox());
+  });
+}

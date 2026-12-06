@@ -33,6 +33,10 @@ void main() {
         {'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 99},
         {'id': 2, 'name': 'سكر', 'pricePiasters': 500, 'unitType': 'PIECE', 'stock': 40},
       ]);
+      if (p == '/auth/badge-check') {
+        final code = req.url.queryParameters['code'] ?? '';
+        return _json(code == '99990000' ? {'isBadge': true, 'name': 'محمود الكاشير', 'active': true} : {'isBadge': false});
+      }
       if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 99});
       if (p == '/items/barcode/333') return _json({'id': 3, 'name': longName, 'pricePiasters': 2500, 'unitType': 'PIECE', 'stock': 7});
       if (p.startsWith('/items/barcode/')) return _json({'message': 'x'}, 404);
@@ -65,7 +69,8 @@ void main() {
     // twenty lines later the bar is still on screen, in the same place
     final before = t.getRect(find.byKey(const Key('addBar')));
     for (var i = 0; i < 6; i++) { await _scan(t, '111'); }
-    expect(t.getRect(find.byKey(const Key('addBar'))), before);
+    // نفس المكان: قاع الشريط ما اتحركش، والجدول هو اللي اتحرك فوقه
+    expect(t.getRect(find.byKey(const Key('addBar'))).bottom, before.bottom);
     expect(_total(t), '60.00');
     // the button adds whatever is typed, and the box is ready for the next one
     await t.enterText(find.byKey(const Key('scan')), '111');
@@ -114,7 +119,8 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await t.pumpAndSettle();
     expect(_total(t), '25.00');
-    expect(find.textContaining('شاي العروسة'), findsOneWidget);
+    // الشاي اتشال، والصنف الطويل فضل في الجدول
+    expect(find.descendant(of: find.byKey(const Key('line0')), matching: find.textContaining('شاي العروسة')), findsOneWidget);
   });
 
   testWidgets('a long item name wraps to two lines and keeps the whole name in a tooltip', (t) async {
@@ -144,6 +150,24 @@ void main() {
     expect(bg('line0'), isNot(bg('line1'))); // two different tones, not the same row twice
     expect(border('line1'), isNotNull); // the one just added is the current one
     expect(border('line0'), isNull);
+  });
+
+  testWidgets('a staff card on the reader is not treated as an item', (t) async {
+    await open(t);
+    await _scan(t, '99990000');
+    expect(find.textContaining('كارت دخول'), findsOneWidget);
+    expect(find.textContaining('محمود الكاشير'), findsOneWidget);
+    expect(_total(t), '0.00'); // مفيش صنف اتضاف
+    expect(find.byKey(const Key('scanOk')), findsNothing);
+  });
+
+  testWidgets('every scan confirms itself with the item and the amount in the add bar', (t) async {
+    await open(t);
+    await _scan(t, '111');
+    expect(find.byKey(const Key('scanOk')), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('scanOk'))).data, contains('شاي'));
+    expect(t.widget<Text>(find.byKey(const Key('scanOk'))).data, contains('10.00'));
+    expect(find.byKey(const Key('addHint')), findsNothing); // السطر حل محل التلميح
   });
 
   testWidgets('on a phone the bar is still there and the buttons are icon-sized, nothing overflows', (t) async {

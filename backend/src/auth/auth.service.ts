@@ -211,6 +211,15 @@ export class AuthService implements OnModuleInit {
     await audit(this.db, { action: 'user_badge', detail: `إلغاء كارت الدخول بتاع «${u?.fullName ?? id}»` });
     return { ok: true };
   }
+  /** قراءة الكود من غير تسجيل دخول: هل ده كارت كاشير؟ الاسم بيرجع عشان الشاشة تقول لمين الكارت. */
+  async badgeCheck(code: string) {
+    const c = (code ?? '').trim();
+    if (!c || c.length > 64) return { isBadge: false };
+    const u = await this.db.user.findUnique({ where: { badgeHash: this.hashCode(c) }, select: { fullName: true, active: true } });
+    if (!u) return { isBadge: false };
+    return { isBadge: true, name: u.fullName, active: u.active };
+  }
+
   async badgeLogin(code: string, ip = 'local') {
     const f = this.cardFails.get(ip);
     if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);

@@ -45,6 +45,8 @@ class _CashierScreenState extends State<CashierScreen> {
   final List<Cart> held = [];
   /// السطر الحالي في الفاتورة: اللي الكمية بتتعدل عليه بالكيبورد، وبيبان بلون وإطار مختلفين.
   int? _sel;
+  /// آخر صنف دخل من القارئ: بيتكتب في شريط الإضافة كتأكيد بصري للمسح.
+  CartLine? _lastScan;
   int get _selIndex => cart.lines.isEmpty ? -1 : (_sel ?? cart.lines.length - 1).clamp(0, cart.lines.length - 1);
   final scan = TextEditingController();
   final focus = FocusNode();
@@ -64,6 +66,12 @@ class _CashierScreenState extends State<CashierScreen> {
   /// طابور الفواتير اللي اتدفعت والسيرفر مكانش واصل. الكاشير بيكمل بيع عادي،
   /// وكل فاتورة بتتحفظ بمفتاحها، والطابور بيتحاول لوحده كل 15 ثانية.
   final List<PendingSale> _queue = [];
+  /// شاشة العرض للعميل: لما تتشغل على الجهاز ده، الفاتورة الحالية بتتبعت للسيرفر كل
+  /// ثانية (لو اتغيرت بس)، والتلفزيون بيعرضها من رابط ثابت فيه مفتاح النشاط.
+  bool _tvOn = false;
+  Timer? _tvTimer;
+  String? _tvKey;
+  String _tvSig = '';
   Timer? _retryTimer;
   bool _retrying = false;
 
@@ -80,6 +88,82 @@ class _CashierScreenState extends State<CashierScreen> {
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
     PrintPrefs.load().then((v) { if (mounted) pp = v; });
     _loadQueue();
+    _loadTv();
+  }
+
+  /// الجهاز ده شغّل شاشة العرض قبل كده؟ الاختيار بيتحفظ، والكاشير بيلاقيها شغالة بعد إعادة التشغيل.
+  Future<void> _loadTv() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (!mounted || !(p.getBool('tvDisplayOn') ?? false)) return;
+      setState(() => _tvOn = true);
+      _startTv();
+    } catch (_) {}
+  }
+
+  void _startTv() {
+    _tvTimer?.cancel();
+    _tvTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pushTv());
+  }
+
+  /// بيبعت الفاتورة للسيرفر لو اتغيرت. لو الإرسال فشل، بنعيد في الثانية اللي بعدها.
+  Future<void> _pushTv() async {
+    final sig = ['${shop['shopName'] ?? ''}', cart.total, cart.lines.length,
+      ...cart.lines.map((l) => '${l.itemId}:${l.unitId}:${l.qty}:${l.total}')].join('|');
+    if (sig == _tvSig) return;
+    try {
+      final r = await widget.api.post('/display/live', {
+        'shopName': '${shop['shopName'] ?? ''}',
+        'lines': cart.lines.length,
+        'totalPiasters': cart.total,
+        'items': [for (final l in cart.lines) {'name': l.label, 'qty': fmtQty(l.isWeight, l.qty), 'totalPiasters': l.total}],
+      });
+      if (r is Map && r['key'] != null) _tvKey = '${r['key']}';
+      _tvSig = sig;
+    } catch (_) {/* الشاشة مش أساسية للبيع: لو السيرفر مش واصل بنحاول تاني بعد شوية */}
+  }
+
+  String get _tvUrl => '${widget.api.baseUrl.replaceAll(RegExp(r'/+$'), '')}/display?k=${_tvKey ?? ''}';
+
+  /// زرار شاشة العرض: بيشغّلها على الجهاز ده ويعرض الرابط اللي يتفتح على التلفزيون.
+  Future<void> _tvDialog() async {
+    if (!_tvOn) {
+      final on = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+        title: const Text('شاشة العرض للعميل'),
+        content: const Text('بتشغّل شاشة على التلفزيون أو تابلت قدام العميل، بتعرض الأصناف والإجمالي لحظة بلحظة.\n\n'
+            'بعد ما تشغّلها هيطلع لك رابط، افتحه في متصفح التلفزيون مرة واحدة ويفضل شغال.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(key: const Key('tvEnable'), onPressed: () => Navigator.pop(ctx, true), child: const Text('شغّلها')),
+        ],
+      ));
+      if (on != true) return;
+      setState(() => _tvOn = true);
+      await _pushTv(); // نجيب المفتاح من السيرفر
+      try { (await SharedPreferences.getInstance()).setBool('tvDisplayOn', true); } catch (_) {}
+      _startTv();
+      if (!mounted) return;
+    }
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('شاشة العرض شغالة'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('افتح الرابط ده في متصفح التلفزيون أو التابلت اللي قدام العميل:'),
+        const SizedBox(height: 8),
+        SelectableText(_tvUrl, key: const Key('tvUrl'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        const Text('لو الرابط فيه فراغات أو ناقص، اتأكد إن السيرفر شغال وإن التلفزيون على نفس الشبكة.', style: TextStyle(fontSize: 12)),
+      ]),
+      actions: [
+        TextButton(key: const Key('tvDisable'), onPressed: () async {
+          setState(() { _tvOn = false; _tvSig = ''; });
+          _tvTimer?.cancel(); _tvTimer = null;
+          try { (await SharedPreferences.getInstance()).setBool('tvDisplayOn', false); } catch (_) {}
+          if (ctx.mounted) Navigator.pop(ctx);
+        }, child: const Text('اقفلها على الجهاز ده')),
+        FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+      ],
+    ));
+    _refocus();
   }
 
   /// الفواتير المستنية من مرة فاتت (البرنامج اتقفل والسيرفر لسه مش واصل): ترجع للطابور وبنكمل.
@@ -225,6 +309,8 @@ class _CashierScreenState extends State<CashierScreen> {
       setState(() {
         cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL');
         _markCurrent(i['id']);
+        final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
+        if (k >= 0) _scannedOk(cart.lines[k]);
       });
       return;
     }
@@ -241,13 +327,33 @@ class _CashierScreenState extends State<CashierScreen> {
     setState(() {
       cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName);
       _markCurrent(i['id']);
+      final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
+      if (k >= 0) _scannedOk(cart.lines[k]);
     });
+  }
+
+  /// تأكيد المسح: صوت قصير من النظام، وسطر في شريط الإضافة بيقول إيه اللي دخل وبكام،
+  /// عشان الكاشير يعرف من غير ما يبص على الجدول. لو الجهاز مفيهوش صوت، السطر بيفضل.
+  void _scannedOk(CartLine line) {
+    try { SystemSound.play(SystemSoundType.alert); } catch (_) {}
+    _lastScan = line;
   }
 
   /// بعد الإضافة، السطر الحالي هو الصنف اللي لسه اتضاف (ولو اندمج مع سطر موجود، السطر ده).
   void _markCurrent(Object? itemId) {
     final k = cart.lines.indexWhere((l) => l.itemId == itemId);
     _sel = k >= 0 ? k : cart.lines.length - 1;
+  }
+
+  /// الكود مش صنف: يمكن يكون كارت دخول كاشير على نفس القارئ. بنسأل السيرفر قبل ما نعرض «سجّل الصنف»،
+  /// عشان ما نفتحش خانة تسجيل صنف لصاحب كارت. بيرجع اسم صاحب الكارت، أو null لو مش كارت.
+  Future<String?> _isStaffCard(String code) async {
+    if (code.length < 4 || code.length > 64) return null;
+    try {
+      final r = await widget.api.get('/auth/badge-check?code=${Uri.encodeComponent(code)}');
+      if (r is Map && r['isBadge'] == true) return '${r['name'] ?? ''}';
+    } catch (_) {/* السيرفر مش واصل: نكمل بالمسار العادي */}
+    return null;
   }
 
   /// An unknown barcode at the till: the cashier registers the item in one step and it lands in the cart.
@@ -383,6 +489,9 @@ class _CashierScreenState extends State<CashierScreen> {
     } on ApiError catch (e) {
       if (e.status != 404) {
         if (mounted) toast(context, e.message, error: true);
+      } else if (await _isStaffCard(q) case final String who) {
+        // نفس القارئ بيقرا كارت دخول الكاشير: الكارت مش صنف، وبنقول لمين
+        if (mounted) toast(context, 'الكارت ده كارت دخول${who.isEmpty ? '' : ' بتاع «$who»'} — مش صنف، فمتضافش للفاتورة.', error: true);
       } else if (RegExp(r'^\d{4,}$').hasMatch(q)) {
         // looks like a barcode but is not registered: register it here in one step, without leaving the till
         await _quickAdd(q);
@@ -667,6 +776,7 @@ class _CashierScreenState extends State<CashierScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_hwKey);
+    _tvTimer?.cancel();
     widget.api.dataVersion.removeListener(_loadCats);
     widget.api.dataVersion.removeListener(_loadQuick);
     _retryTimer?.cancel();
@@ -878,11 +988,16 @@ class _CashierScreenState extends State<CashierScreen> {
                   label: const Text('إضافة صنف', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                 )),
             ]),
-            if (!_narrow) ...[const SizedBox(height: 6),
-              Align(alignment: AlignmentDirectional.centerStart, child: Text(
-                'Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
-                key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.outline))),
-            ],
+            const SizedBox(height: 6),
+            Align(alignment: AlignmentDirectional.centerStart, child: _lastScan == null
+              ? Text('Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
+                  key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.outline))
+              : Row(children: [
+                  Icon(Icons.check_circle, size: 16, color: Brand.ok),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('اتضاف: ${_lastScan!.label} × ${fmtQty(_lastScan!.isWeight, _lastScan!.qty)} = ${fmtMoney(_lastScan!.total)}',
+                    key: const Key('scanOk'), maxLines: 2, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Brand.ok))),
+                ])),
           ]),
         ),
       );
@@ -1284,6 +1399,8 @@ class _CashierScreenState extends State<CashierScreen> {
         icon: const Icon(Icons.undo), label: const Text('مرتجع بالرقم', style: TextStyle(fontSize: 16)))),
       SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('reprintLast'), onPressed: _reprintLast,
         icon: const Icon(Icons.print), label: const Text('إعادة طباعة آخر فاتورة', style: TextStyle(fontSize: 16)))),
+      SizedBox(height: 52, child: OutlinedButton.icon(key: const Key('tvBtn'), onPressed: _tvDialog,
+        icon: const Icon(Icons.tv), label: Text(_tvOn ? 'شاشة العرض: شغالة' : 'شاشة العرض للعميل', style: const TextStyle(fontSize: 16)))),
     ]));
   }
 }
