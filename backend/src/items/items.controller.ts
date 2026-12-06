@@ -45,7 +45,11 @@ export class ItemsController {
     const withCost = (r.user.perms ?? []).includes('cost');
     const out = [];
     for (const row of rows) {
-      const existing = row.error ? null : await this.db.item.findFirst({ where: { active: true, ...(row.barcode ? { barcode: row.barcode } : { name: row.name }) } });
+      const existing = row.error ? null : await this.db.item.findFirst({ where: { ...(row.barcode ? { barcode: row.barcode } : { active: true, name: row.name }) } });
+      if (!row.error && row.barcode) {
+        const unit = existing ? null : await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: row.barcode } } });
+        if (unit || (existing && !existing.active)) row.error = `السطر ${row.row}: الباركود مستخدم لصنف تاني.`;
+      }
       out.push({ ...row, ...(withCost ? {} : { costPiasters: undefined }), itemId: existing?.id ?? null,
         status: row.error ? 'ERROR' : existing ? 'UPDATE' : 'NEW', currentStock: existing?.stock ?? null, currentPrice: existing?.pricePiasters ?? null });
     }
@@ -64,7 +68,11 @@ export class ItemsController {
       let created = 0, updated = 0;
       const errors: string[] = [];
       for (const row of usable as ImportRow[]) {
-        const existing = await tx.item.findFirst({ where: { active: true, ...(row.barcode ? { barcode: row.barcode } : { name: row.name }) } });
+        const existing = await tx.item.findFirst({ where: { ...(row.barcode ? { barcode: row.barcode } : { active: true, name: row.name }) } });
+        if (row.barcode) {
+          const unit = existing ? null : await tx.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: row.barcode } } });
+          if (unit || (existing && !existing.active)) fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
+        }
         let categoryId: number | null = existing?.categoryId ?? null;
         if (row.category) {
           const c = await tx.category.upsert({ where: { activityId_name: { activityId: act(), name: row.category } }, update: {}, create: { name: row.category, activityId: act() } });
@@ -225,6 +233,14 @@ export class ItemsController {
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     this.check(b);
+    // One barcode per activity: editing an item to a barcode another item or
+    // unit already carries is refused here, with the same words as create,
+    // instead of failing on the database rule with an unreadable error.
+    if (b.barcode) {
+      const takenItem = await this.db.item.findFirst({ where: { activityId: act(), barcode: b.barcode, NOT: { id } }, select: { id: true } });
+      const takenUnit = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } });
+      if (takenItem || takenUnit) fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
+    }
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
     const supplierId = b.supplierId === undefined ? undefined : await this.supplierOf(b.supplierId);
