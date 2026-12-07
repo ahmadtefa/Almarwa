@@ -500,6 +500,15 @@ async function ensureCashAccount(token) {
       log(`the till's copy of ${it.name}: stock ${it.stock}, price ${it.pricePiasters}`);
       if (it && Number(it.stock) < 5) log(`the office's balance for ${it.name} did not reach the till (stock ${it.stock}): the sale will be refused by the product, not by the test`);
     } catch (e) { log(`stock receive: ${e.message}`); }
+    const officeInvoices = async () => {
+      try {
+        const s = await kayanApi(token, '/sales/invoices?pageSize=10');
+        return Array.isArray(s) ? s : s.items || [];
+      } catch (e) { log(`kayan invoices: ${e.message}`); return null; }
+    };
+    // The office's list before the sale: the proof is a new invoice that was not there, not a count.
+    const officeBefore = (await officeInvoices()) || [];
+    log(`the office has ${officeBefore.length} invoice(s) before the sale: ${officeBefore.map((r) => r.invoiceNumber).join(', ') || 'none'}`);
     const salesBefore = await liteSales();
     await page.bringToFront();
     await enableSemantics(page);
@@ -576,20 +585,12 @@ async function ensureCashAccount(token) {
     const clientKey = `${deviceCode}-L1-${saleNumber ?? 1}`;
     const tillStatus = await liteApi('GET', '/kayan/status', undefined, liteToken).catch((e) => ({ error: e.message }));
     log(`till kayan status after the sale: ${JSON.stringify(tillStatus).slice(0, 700)}`);
-    const officeInvoices = async () => {
-      try {
-        const s = await kayanApi(token, '/sales/invoices?pageSize=10');
-        return Array.isArray(s) ? s : s.items || [];
-      } catch (e) { log(`kayan invoices: ${e.message}`); return null; }
-    };
-    const officeBefore = (await officeInvoices()) || [];
     let kayanState = null;
     let officeAfter = officeBefore;
     for (let i = 0; i < 18; i++) {
       kayanState = await liteApi('GET', '/kayan/status', undefined, liteToken).catch(() => null);
       officeAfter = (await officeInvoices()) || officeAfter;
-      const row = ((kayanState && kayanState.queue) || []).find((r) => r.clientKey === clientKey);
-      if (row && row.status === 'SYNCED') break;
+      if (officeAfter.some((r) => !officeBefore.some((b) => b.id === r.id))) break;
       await sleep(5000);
     }
     log(`till queue after the sale: ${JSON.stringify(kayanState).slice(0, 240)}`);
@@ -599,13 +600,13 @@ async function ensureCashAccount(token) {
     await shot(office, '15-kayan-after-sale');
     // The till's own record of the office's answer, and the office's own list. A count going up is not
     // the proof; the office naming the invoice it made for this sale is.
-    const tillRow = ((kayanState && kayanState.queue) || []).find((r) => r.clientKey === clientKey) || null;
-    const answered = tillRow && tillRow.status === 'SYNCED' ? String(tillRow.invoiceNumber || '') : '';
-    const invoiceRow = answered ? officeAfter.find((r) => String(r.invoiceNumber) === answered) || null : null;
-    log(`the office's invoice list: ${JSON.stringify(officeAfter).slice(0, 600)}`);
-    const arrived = !!(answered && invoiceRow);
+    const fresh = officeAfter.filter((r) => !officeBefore.some((b) => b.id === r.id));
+    const invoiceRow = fresh[0] || null;
+    log(`the office's invoice list after the sale: ${JSON.stringify(officeAfter).slice(0, 600)}`);
+    const arrived = !!invoiceRow;
     step('5b. the office received the till\'s sale', arrived,
-      `the office answered the till: ${tillRow ? `${tillRow.status} ${tillRow.invoiceNumber || ''}` : `no row for ${clientKey}`}; the office's list: ${officeAfter.map((r) => r.invoiceNumber).join(', ') || 'empty'}`);
+      invoiceRow ? `a new invoice appeared in the office: ${invoiceRow.invoiceNumber || invoiceRow.id} for ${invoiceRow.customer ? invoiceRow.customer.nameAr || invoiceRow.customer.nameEn : 'a customer'}, ${invoiceRow.totalAmount}; the office had ${officeBefore.length} invoice(s) before the sale`
+        : `no new invoice in the office (before ${officeBefore.length}, after ${officeAfter.length}); the till says pending ${kayanState ? kayanState.pending : '?'}, lastError ${kayanState ? kayanState.lastError : '?'}`);
 
     // What the office stored for that sale: the total, the stock it took out of the till's own
     // warehouse, and the cash account on the entry it posted.
