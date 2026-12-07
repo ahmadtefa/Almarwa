@@ -739,7 +739,14 @@ async function ensureCashAccount(token) {
       // the restore writes its own audit rows, so the audit log is the one table that cannot match
       const diff = Object.keys({ ...sa, ...sb }).filter((k) => k !== 'auditLog' && sa[k] !== sb[k]).map((k) => `${k}: ${sb[k]} -> ${sa[k]}`);
       step('6b. KAYAN backup: downloaded as JSON (' + buf.length + ' bytes), restored, and every table count matches', diff.length === 0 && !!parsed.tables, diff.length === 0 ? `tables ${Object.keys(parsed.tables || {}).length}; role grants ${sb.rolePermission} -> ${sa.rolePermission}` : diff.join('; ').slice(0, 400));
-    } catch (e) { step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message); }
+    } catch (e) {
+      // The office keeps the real cause in its own log; the refusal on the wire is only the sentence.
+      try {
+        const lines = fs.readFileSync('/tmp/kayan.log', 'utf8').split('\n').filter((l) => /restore|P2002|P2003|23505|23503/i.test(l));
+        for (const line of lines.slice(-12)) log(`kayan log: ${line.slice(0, 400)}`);
+      } catch (err) { log(`kayan log: ${err.message}`); }
+      step('6b. KAYAN backup: downloaded as JSON, restored, and every table count matches', false, e.message);
+    }
   } catch (e) {
     step('run', false, e.message);
     await shot(page, '99-failure').catch(() => {});
