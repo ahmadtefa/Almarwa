@@ -93,4 +93,35 @@ describe('login names and passwords: Arabic, spaces, 6-character minimum', () =>
     expect(e.status).toBe(200);
     expect((await request(h).post('/auth/switch').send({ userId: made.id, pin: '9999' })).status).toBe(201);
   });
+
+  // The owner's rule (Ahmed, 2026-12-07): a cashier never sees cost or profit. The tick is refused
+  // for a cashier account on the server, so no screen, export or detail view can show it; a manager
+  // keeps it. Hiding it only in the screen would leave it one request away.
+  describe('the cost rule: a cashier never carries the cost tick', () => {
+    it('refuses the tick on a new cashier account and stores nothing', async () => {
+      await free();
+      const before = await db.user.count();
+      const r = await mk({ username: 'كاشير-تكلفة', password: 'abcd12', job: 'CASHIER', perms: ['sell', 'return', 'cost'] });
+      expect(r.status).toBe(400);
+      expect(JSON.stringify(r.body)).toContain('كاشير');
+      expect(await db.user.count()).toBe(before);
+      expect(await db.user.findFirst({ where: { username: 'كاشير-تكلفة' } })).toBeNull();
+    });
+
+    it('refuses the same tick when an existing cashier is edited, and leaves the row as it was', async () => {
+      await free();
+      const made = (await mk({ username: 'كاشير-تكلفة-٢', password: 'abcd12', job: 'CASHIER' }).expect(201)).body;
+      const r = await request(h).put(`/users/${made.id}`).set(A()).send({ job: 'CASHIER', perms: ['sell', 'return', 'cost'] });
+      expect(r.status).toBe(400);
+      const row = await db.user.findUnique({ where: { id: made.id } });
+      expect(String(row!.perms ?? '')).not.toContain('cost');
+    });
+
+    it('keeps the tick for a manager, so the rule is about the cashier only', async () => {
+      await free();
+      const made = (await mk({ username: 'مدير-تكلفة', password: 'abcd12', job: 'MANAGER', perms: ['sell', 'reports', 'cost'] }).expect(201)).body;
+      const listed = (await request(h).get('/users').set(A()).expect(200)).body.find((u: any) => u.id === made.id);
+      expect(listed.perms).toContain('cost');
+    });
+  });
 });

@@ -83,6 +83,10 @@ export class AuthService implements OnModuleInit {
     } else if (role !== 'OWNER' && b.job === undefined && b.role === undefined && cur) {
       perms = undefined as any; // unchanged
     }
+    // The owner's rule: a cashier never sees cost or profit, so the tick is refused for a cashier
+    // account instead of being stored and hidden. A manager keeps it.
+    if (role === 'CASHIER' && typeof perms === 'string' && perms.split(',').includes('cost'))
+      fail('التكلفة مش متاحة لحساب كاشير.', 'شيل علامة «يشوف التكلفة والربح» من الحساب، أو خلّي نوعه مدير. لم يتغير شيء.');
     return { role: role as Role, job, perms };
   }
 

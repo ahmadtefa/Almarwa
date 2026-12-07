@@ -41,7 +41,10 @@ class JobPerms extends StatelessWidget {
     if (job == 'OWNER') const Padding(padding: EdgeInsets.all(8), child: Text('المالك معاه كل الصلاحيات.', style: TextStyle(fontSize: 12)))
     else ...[
       const Padding(padding: EdgeInsets.only(top: 6), child: Text('الصلاحيات اتحددت حسب الوظيفة. شيل أو زوّد اللي تحبه.', style: TextStyle(fontSize: 12))),
+      // A cashier never sees cost or profit (the owner's rule, refused by the server too), so the
+      // tick is not offered for one.
       for (final e in permLabel.entries)
+        if (!(job == 'CASHIER' && e.key == 'cost'))
         CheckboxListTile(
           key: Key('perm-${e.key}'), dense: true, controlAffinity: ListTileControlAffinity.leading, contentPadding: EdgeInsets.zero,
           title: Text(e.value), value: perms.contains(e.key),
@@ -50,6 +53,10 @@ class JobPerms extends StatelessWidget {
     ],
   ]);
 }
+
+/// What is sent as the user's ticks. A cashier never carries the cost tick: the server refuses it,
+/// and an account made before the rule must still be editable.
+List<String> permsFor(String job, Set<String> perms) => job == 'CASHIER' ? (perms.toList()..remove('cost')) : perms.toList();
 
 String jobOf(Map<String, dynamic> u) => (u['job'] as String?) ?? (u['role'] == 'OWNER' ? 'OWNER' : u['role'] == 'MANAGER' ? 'MANAGER' : 'CASHIER');
 
@@ -95,7 +102,7 @@ class _UsersScreenState extends State<UsersScreen> {
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(key: const Key('nuSave'), onPressed: () => Navigator.pop(c, true), child: const Text('إضافة'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'job': job, if (job != 'OWNER') 'perms': perms.toList(), if (pin.text.trim().isNotEmpty) 'pin': pin.text.trim()}));
+    final r = await guard(context, () => widget.api.post('/users', {'username': un.text.trim(), 'password': pw.text, 'fullName': fn.text.trim(), 'job': job, if (job != 'OWNER') 'perms': permsFor(job, perms), if (pin.text.trim().isNotEmpty) 'pin': pin.text.trim()}));
     if (r != null) { if (mounted) toast(context, 'اتضاف المستخدم.'); _load(); }
   }
 
@@ -131,7 +138,7 @@ class _UsersScreenState extends State<UsersScreen> {
       actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'job': job, if (job != 'OWNER') 'perms': perms.toList(), 'active': active, 'seesCompanyData': seesCompany, if (pw.text.isNotEmpty) 'password': pw.text,
+    final r = await guard(context, () => widget.api.put('/users/${u['id']}', {'fullName': fn.text, 'job': job, if (job != 'OWNER') 'perms': permsFor(job, perms), 'active': active, 'seesCompanyData': seesCompany, if (pw.text.isNotEmpty) 'password': pw.text,
       if (pin.text.isNotEmpty || hasPin != (u['hasPin'] == true)) 'pin': pin.text.trim()}));
     if (r != null) { if (mounted) toast(context, 'اتحفظ التعديل.'); _load(); }
   }
