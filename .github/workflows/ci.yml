@@ -489,8 +489,12 @@ jobs:
           # The wizard's own reading of a fresh shop, and how many activities exist: nothing else is
           # asked before these two, so they describe the program exactly as it arrived.
           $status = Try-Read 'setupStatus' { Invoke-RestMethod http://localhost:3100/setup/status -Headers $h }
-          $acts = Try-Read 'activitiesAtFirstRun' { @((Invoke-RestMethod http://localhost:3100/activities -Headers $h).activities) }
-          if ($null -ne $acts -and $acts.Count -ne 0) { $proof.wrong += "the program arrived with $($acts.Count) activities" }
+          $acts = @(Try-Read 'activitiesAtFirstRun' { @((Invoke-RestMethod http://localhost:3100/activities -Headers $h).activities) })
+          # The program opens its first run with one activity of its own («النشاط الأساسي») and the
+          # owner's account: structure, not shop data. Anything beyond that one activity would be data
+          # the shop never typed.
+          if ($acts.Count -gt 1) { $proof.wrong += "the program arrived with $($acts.Count) activities" }
+          if ($acts.Count -eq 1) { $proof['firstActivity'] = $acts[0].name }
           if ($status) {
             if ([int]$status.itemsCount -ne 0) { $proof.wrong += "the wizard counts $($status.itemsCount) items" }
             if ($status.setupDone) { $proof.wrong += "the wizard says the setup is already finished" }
@@ -500,11 +504,11 @@ jobs:
           # The shop's lists need an activity to answer, and a fresh shop has none: the first one is
           # created here, the same one the program's first screen creates. It is not a table the
           # backup counts, so it changes none of the numbers below.
-          if ($null -ne $acts -and $acts.Count -eq 0) {
+          if ($acts.Count -eq 0) {
             $made = Invoke-RestMethod -Method Post -Uri http://localhost:3100/activities -Headers $h -ContentType 'application/json' -Body '{"name":"المحل الرئيسي"}'
             $h['x-activity'] = "$($made.activity.id)"
             $proof['firstActivityCreatedByProof'] = $true
-          } elseif ($null -ne $acts -and $acts.Count -gt 0) {
+          } else {
             $h['x-activity'] = "$($acts[0].id)"
           }
 
@@ -512,7 +516,8 @@ jobs:
           $parties = Try-Read 'partiesList' { Invoke-RestMethod http://localhost:3100/parties -Headers $h }
           $sales = Try-Read 'salesList' { Invoke-RestMethod http://localhost:3100/sales -Headers $h }
           function Count-Of($r) {
-            if ($null -eq $r) { return $null }
+            # an empty JSON list arrives as nothing at all; a read that failed is recorded separately
+            if ($null -eq $r) { return 0 }
             if ($r -is [array]) { return $r.Count }
             foreach ($k in 'items','parties','sales','activities','rows') { if ($null -ne $r.$k) { return @($r.$k).Count } }
             return @($r).Count
@@ -520,7 +525,7 @@ jobs:
           foreach ($pair in @(@('items', $items), @('parties', $parties), @('sales', $sales))) {
             $n = Count-Of $pair[1]
             $proof.reads["$($pair[0])Count"] = $n
-            if ($null -ne $n -and $n -ne 0) { $proof.wrong += "the $($pair[0]) list holds $n" }
+            if ($n -ne 0) { $proof.wrong += "the $($pair[0]) list holds $n" }
           }
 
           # The program's own backup lists the row count of every table it knows, so a table that
