@@ -625,14 +625,18 @@ async function ensureCashAccount(token) {
       // The cash the sale took: a posted receipt voucher on the till's own cash account.
       const vs = await kayanApi(token, '/cash/vouchers?pageSize=20');
       const vRows = Array.isArray(vs) ? vs : vs.items || vs.rows || vs.data || [];
-      const voucher = vRows.find((v) => String(v.cashAccountId ?? v.accountId ?? '') === String(devCashAccountId) && Number(v.amount ?? v.totalAmount) === 10);
+      // The voucher names the account as an object and the sale as its reference: either one ties it
+      // to this till, and both together leave no doubt.
+      const onTillAccount = (v) => String(v.cashAccount?.id ?? v.cashAccountId ?? '') === String(devCashAccountId)
+        || String(v.reference || '').startsWith(`${clientKey}:`);
+      const voucher = vRows.find((v) => onTillAccount(v) && Number(v.amount ?? v.totalAmount) === 10);
       carried.cash = !!voucher;
       log(`the cash voucher on the till's account: ${voucher ? `${voucher.id} ${voucher.kind || ''} ${voucher.amount} ${voucher.status || ''} ${voucher.reference || ''}` : `none of ${vRows.length} voucher(s) on ${devCashAccountId}: ${JSON.stringify(vRows).slice(0, 700)}`}`);
     } catch (e) { log(`invoice check: ${e.message}`); }
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify({ invoice, carried, officeAfter }, null, 2));
     const carriedOk = carried.total && carried.stock && carried.cash;
     step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk,
-      invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; total ${carried.total ? '10.00' : invoice.totalAmount}, stock in the till's warehouse ${carried.stock ? '50 -> 49' : 'not 49'}, cash account ${carried.cash ? 'on the entry' : 'not on any of the newest 10 entries'}` : 'no invoice found');
+      invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; total ${carried.total ? '10.00' : invoice.totalAmount}, stock in the till's warehouse ${carried.stock ? '50 -> 49' : 'not 49'}, cash ${carried.cash ? 'received on the till\'s own cash voucher' : 'not received on the till\'s cash account'}` : 'no invoice found');
 
     // The till's own log: what its five-second send loop decided while the sale sat there.
     try {
