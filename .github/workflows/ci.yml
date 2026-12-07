@@ -419,11 +419,19 @@ jobs:
           # A shop's first look at the program must be an empty one. The machine is put back to the
           # state of a new PC, the Setup under test is installed on it, and the program is asked what
           # it holds: the wizard's own status, the lists the shop sees, and the row count of every
-          # table in the program's own backup.
+          # table in the program's own backup. Every read is recorded, so a run that cannot finish
+          # still says exactly what it saw.
           $app = "C:\Program Files\AlmarwaLite"
           $data = Join-Path $env:ProgramData 'AlmarwaLite'
           $out = "C:\ProgramData\almarwa-fresh-proof"
           New-Item -ItemType Directory -Force $out | Out-Null
+          $proof = [ordered]@{ installedAt = (Get-Date).ToString('o'); reads = [ordered]@{}; readErrors = @(); wrong = @() }
+          function Save-Proof { $proof | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $out 'fresh-install-empty.json') }
+          function Try-Read([string]$name, [scriptblock]$what) {
+            try { $v = & $what; $proof.reads[$name] = $v; return $v }
+            catch { $m = "$($_.Exception.Message)"; Write-Host "could not read ${name}: $m"; $proof.readErrors += "${name}: $m"; return $null }
+          }
+
           Get-Process | Where-Object { $_.Name -match 'almarwa|postgres|node' } | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 3
           Remove-Item -Recurse -Force $app -ErrorAction SilentlyContinue
@@ -469,54 +477,69 @@ jobs:
 
           $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
           $h = @{ Authorization = "Bearer $($login.token)" }
-          # A fresh install ships one owner with a password he must replace before the program answers
-          # anything else, so the proof replaces it here: the same first step a shop takes, and the
-          # only account a fresh install has.
+          # A fresh install ships one owner whose password must be replaced before the program answers
+          # anything else: the same first step a shop takes, and the only account a fresh install has.
           if ($login.mustChangePassword) {
             Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/change-password -Headers $h -ContentType 'application/json' -Body '{"oldPassword":"admin1234","newPassword":"Shop-Pass-2026!"}' | Out-Null
             $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"Shop-Pass-2026!"}'
             $h = @{ Authorization = "Bearer $($login.token)" }
           }
-          $status = Invoke-RestMethod http://localhost:3100/setup/status -Headers $h
-          $items = Invoke-RestMethod http://localhost:3100/items -Headers $h
-          $parties = Invoke-RestMethod http://localhost:3100/parties -Headers $h
-          $sales = Invoke-RestMethod http://localhost:3100/sales -Headers $h
-          $acts = Invoke-RestMethod http://localhost:3100/activities -Headers $h
+          $proof['ownerChangedPassword'] = -not $login.mustChangePassword
+
+          # The wizard's own reading of a fresh shop, and how many activities exist: nothing else is
+          # asked before these two, so they describe the program exactly as it arrived.
+          $status = Try-Read 'setupStatus' { Invoke-RestMethod http://localhost:3100/setup/status -Headers $h }
+          $acts = Try-Read 'activitiesAtFirstRun' { @((Invoke-RestMethod http://localhost:3100/activities -Headers $h).activities) }
+          if ($null -ne $acts -and $acts.Count -ne 0) { $proof.wrong += "the program arrived with $($acts.Count) activities" }
+          if ($status) {
+            if ([int]$status.itemsCount -ne 0) { $proof.wrong += "the wizard counts $($status.itemsCount) items" }
+            if ($status.setupDone) { $proof.wrong += "the wizard says the setup is already finished" }
+            if ($status.shopName) { $proof.wrong += "a shop name is already set: $($status.shopName)" }
+          }
+
+          # The shop's lists need an activity to answer, and a fresh shop has none: the first one is
+          # created here, the same one the program's first screen creates. It is not a table the
+          # backup counts, so it changes none of the numbers below.
+          if ($null -ne $acts -and $acts.Count -eq 0) {
+            $made = Invoke-RestMethod -Method Post -Uri http://localhost:3100/activities -Headers $h -ContentType 'application/json' -Body '{"name":"المحل الرئيسي"}'
+            $h['x-activity'] = "$($made.activity.id)"
+            $proof['firstActivityCreatedByProof'] = $true
+          } elseif ($null -ne $acts -and $acts.Count -gt 0) {
+            $h['x-activity'] = "$($acts[0].id)"
+          }
+
+          $items = Try-Read 'itemsList' { Invoke-RestMethod http://localhost:3100/items -Headers $h }
+          $parties = Try-Read 'partiesList' { Invoke-RestMethod http://localhost:3100/parties -Headers $h }
+          $sales = Try-Read 'salesList' { Invoke-RestMethod http://localhost:3100/sales -Headers $h }
           function Count-Of($r) {
-            if ($null -eq $r) { return 0 }
+            if ($null -eq $r) { return $null }
             if ($r -is [array]) { return $r.Count }
             foreach ($k in 'items','parties','sales','activities','rows') { if ($null -ne $r.$k) { return @($r.$k).Count } }
             return @($r).Count
           }
-          $counts = [ordered]@{
-            items = (Count-Of $items); parties = (Count-Of $parties); sales = (Count-Of $sales); activities = (Count-Of $acts)
-            setupItemsCount = $status.itemsCount; setupDone = $status.setupDone; shopName = $status.shopName
+          foreach ($pair in @(@('items', $items), @('parties', $parties), @('sales', $sales))) {
+            $n = Count-Of $pair[1]
+            $proof.reads["$($pair[0])Count"] = $n
+            if ($null -ne $n -and $n -ne 0) { $proof.wrong += "the $($pair[0]) list holds $n" }
           }
-          Write-Host ($counts | ConvertTo-Json -Compress)
 
           # The program's own backup lists the row count of every table it knows, so a table that
           # arrived with demo rows cannot hide behind a screen that happens to look empty.
-          $backup = Invoke-RestMethod -Method Post -Uri http://localhost:3100/backup/now -Headers $h
-          $rows = $backup.rows
-          $withRows = @()
-          foreach ($t in $rows.PSObject.Properties) { if ([int]$t.Value -gt 0) { $withRows += "$($t.Name)=$($t.Value)" } }
-          Write-Host ("tables with rows on a fresh install: " + ($withRows -join ', '))
-
-          $mustBeZero = @('Item','Category','Party','PartyEntry','Sale','SaleLine','SaleReturn','SaleReturnLine','Purchase','PurchaseLine','PurchaseReturn','PurchaseReturnLine','StockMove','StockBatch','StockAlert','Expense','ExpenseCategory','Shift','DrawerMove','ItemPriceLog','LoyaltyEvent','LoyaltyReset','KayanItem','CompanyItem','CompanyCustomer','KayanCount','KayanSale','KayanReturn','ItemImage','ItemUnit')
-          $wrong = @()
-          foreach ($t in $mustBeZero) { if ([int]$rows.$t -gt 0) { $wrong += "$t=$($rows.$t)" } }
-          if ($counts.items -ne 0) { $wrong += "the items list holds $($counts.items)" }
-          if ($counts.parties -ne 0) { $wrong += "the parties list holds $($counts.parties)" }
-          if ($counts.sales -ne 0) { $wrong += "the sales list holds $($counts.sales)" }
-          if ([int]$status.itemsCount -ne 0) { $wrong += "the wizard counts $($status.itemsCount) items" }
-          if ($status.setupDone) { $wrong += "the wizard says the setup is already finished" }
-          if ($status.shopName) { $wrong += "a shop name is already set: $($status.shopName)" }
-          $proof = [ordered]@{
-            installedAt = (Get-Date).ToString('o'); setupStatus = $status; lists = $counts
-            tablesWithRows = $withRows; tableRows = $rows; mustBeZero = $mustBeZero; wrong = $wrong
+          $backup = Try-Read 'backup' { Invoke-RestMethod -Method Post -Uri http://localhost:3100/backup/now -Headers $h }
+          if ($backup -and $backup.rows) {
+            $rows = $backup.rows
+            $withRows = @()
+            foreach ($t in $rows.PSObject.Properties) { if ([int]$t.Value -gt 0) { $withRows += "$($t.Name)=$($t.Value)" } }
+            $proof['tablesWithRows'] = $withRows
+            Write-Host ("tables with rows on a fresh install: " + ($withRows -join ', '))
+            $mustBeZero = @('Item','Category','Party','PartyEntry','Sale','SaleLine','SaleReturn','SaleReturnLine','Purchase','PurchaseLine','PurchaseReturn','PurchaseReturnLine','StockMove','StockBatch','StockAlert','Expense','ExpenseCategory','Shift','DrawerMove','ItemPriceLog','LoyaltyEvent','LoyaltyReset','KayanItem','CompanyItem','CompanyCustomer','KayanCount','KayanSale','KayanReturn','ItemImage','ItemUnit')
+            $proof['mustBeZero'] = $mustBeZero
+            foreach ($t in $mustBeZero) { if ([int]$rows.$t -gt 0) { $proof.wrong += "$t=$($rows.$t)" } }
           }
-          $proof | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $out 'fresh-install-empty.json')
-          if ($wrong.Count) { throw ("a fresh install is not empty: " + ($wrong -join '; ')) }
+
+          Save-Proof
+          if ($proof.readErrors.Count) { throw ("the fresh install could not be fully read: " + ($proof.readErrors -join '; ')) }
+          if ($proof.wrong.Count) { throw ("a fresh install is not empty: " + ($proof.wrong -join '; ')) }
           Write-Host "ok  a fresh install holds no items, no invoices, no customers and no stock moves"
 
           # The picture is the installed program itself on that fresh machine, before anybody has
