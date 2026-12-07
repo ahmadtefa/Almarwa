@@ -586,7 +586,7 @@ async function ensureCashAccount(token) {
     let kayanState = null;
     let officeAfter = officeBefore;
     for (let i = 0; i < 18; i++) {
-      kayanState = await liteApi('GET', '/kayan/state', undefined, liteToken).catch(() => null);
+      kayanState = await liteApi('GET', '/kayan/status', undefined, liteToken).catch(() => null);
       officeAfter = (await officeInvoices()) || officeAfter;
       const row = ((kayanState && kayanState.queue) || []).find((r) => r.clientKey === clientKey);
       if (row && row.status === 'SYNCED') break;
