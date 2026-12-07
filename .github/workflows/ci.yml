@@ -469,6 +469,14 @@ jobs:
 
           $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
           $h = @{ Authorization = "Bearer $($login.token)" }
+          # A fresh install ships one owner with a password he must replace before the program answers
+          # anything else, so the proof replaces it here: the same first step a shop takes, and the
+          # only account a fresh install has.
+          if ($login.mustChangePassword) {
+            Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/change-password -Headers $h -ContentType 'application/json' -Body '{"oldPassword":"admin1234","newPassword":"Shop-Pass-2026!"}' | Out-Null
+            $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"Shop-Pass-2026!"}'
+            $h = @{ Authorization = "Bearer $($login.token)" }
+          }
           $status = Invoke-RestMethod http://localhost:3100/setup/status -Headers $h
           $items = Invoke-RestMethod http://localhost:3100/items -Headers $h
           $parties = Invoke-RestMethod http://localhost:3100/parties -Headers $h
