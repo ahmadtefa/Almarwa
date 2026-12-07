@@ -615,16 +615,19 @@ async function ensureCashAccount(token) {
     try {
       if (!invoice) throw new Error('the office has no invoice row for this sale');
       carried.total = Number(invoice.totalAmount) === 10;
+      // The stock the sale took out of the till's own warehouse: 50 before it, 49 after.
       const bal = await kayanApi(token, `/inventory/stock/by-warehouse?warehouseId=${devWarehouseId}`);
       const balRows = Array.isArray(bal) ? bal : bal.items || bal.rows || bal.data || [];
       const mine = balRows.find((r) => String(r.itemId) === String(officeItemId));
-      carried.stock = !!mine && Math.round(Number(mine.quantity)) === 49;
+      const inTill = mine ? (mine.warehouses || []).find((w) => String(w.warehouseId) === String(devWarehouseId)) || (mine.warehouses || [])[0] : null;
+      carried.stock = !!inTill && Math.round(Number(inTill.quantity)) === 49;
       log(`the item in the till's warehouse after the sale: ${JSON.stringify(mine || balRows.slice(0, 3)).slice(0, 300)}`);
-      const jes = await kayanApi(token, '/accounting/journal-entries?pageSize=10');
-      const jeRows = Array.isArray(jes) ? jes : jes.items || jes.rows || [];
-      const entry = jeRows.find((e) => (e.lines || []).some((l) => String(l.accountId) === String(devCashAccountId)));
-      carried.cash = !!entry;
-      log(`the entry that carries the till's cash account: ${entry ? `${entry.id} ${entry.reference || entry.description || ''} ${JSON.stringify(entry.lines).slice(0, 240)}` : 'none in the newest 10'}`);
+      // The cash the sale took: a posted receipt voucher on the till's own cash account.
+      const vs = await kayanApi(token, '/cash/vouchers?pageSize=20');
+      const vRows = Array.isArray(vs) ? vs : vs.items || vs.rows || vs.data || [];
+      const voucher = vRows.find((v) => String(v.cashAccountId) === String(devCashAccountId) && Number(v.amount) === 10);
+      carried.cash = !!voucher;
+      log(`the cash voucher on the till's account: ${voucher ? `${voucher.id} ${voucher.kind || ''} ${voucher.amount} ${voucher.status || ''} ${voucher.reference || ''}` : `none of ${vRows.length} voucher(s) on ${devCashAccountId}`}`);
     } catch (e) { log(`invoice check: ${e.message}`); }
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify({ invoice, carried, officeAfter }, null, 2));
     const carriedOk = carried.total && carried.stock && carried.cash;
