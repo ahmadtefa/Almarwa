@@ -413,6 +413,121 @@ jobs:
           if (Test-Path $app) { throw "program folder survived the clean uninstall" }
           if (-not (Test-Path $data)) { throw "clean silent uninstall deleted the shop's data" }
           Write-Host "ok  clean install uninstalled cleanly, data kept"
+      - name: Prove a fresh install is empty (no items, invoices, customers, stock moves, no demo data)
+        shell: pwsh
+        run: |
+          # A shop's first look at the program must be an empty one. The machine is put back to the
+          # state of a new PC, the Setup under test is installed on it, and the program is asked what
+          # it holds: the wizard's own status, the lists the shop sees, and the row count of every
+          # table in the program's own backup.
+          $app = "C:\Program Files\AlmarwaLite"
+          $data = Join-Path $env:ProgramData 'AlmarwaLite'
+          $out = "C:\ProgramData\almarwa-fresh-proof"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Get-Process | Where-Object { $_.Name -match 'almarwa|postgres|node' } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          Remove-Item -Recurse -Force $app -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+          if ((Test-Path $app) -or (Test-Path $data)) { throw "the machine could not be returned to a fresh state" }
+          Write-Host "ok  the machine is back to a fresh state: no program and no shop data"
+
+          $p = Start-Process -FilePath "dist\Almarwa-Lite-Setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=server' -PassThru
+          # -Wait also waits for a child process (the server) that still holds the inherited handles, and hangs
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw "the install did not finish in 10 minutes" }
+          if ($p.ExitCode -ne 0) { throw "install exit code $($p.ExitCode)" }
+          Write-Host "ok  the Setup installed on a machine that never ran it"
+
+          # The server is started the way the Start-menu shortcut does, with a basic-user token:
+          # PostgreSQL refuses to run with an administrative token and the runner is an administrator.
+          $vbs = Join-Path $app 'server\start-server.vbs'
+          icacls $data /grant "Users:(OI)(CI)M" /T 2>$null | Out-Null
+          Start-Process -FilePath "runas.exe" -ArgumentList '/trustlevel:0x20000', "wscript.exe `"$vbs`""
+          function Wait-Ping { param([int]$tries)
+            for ($i = 0; $i -lt $tries; $i++) {
+              Start-Sleep 2
+              try { $r = Invoke-RestMethod http://localhost:3100/ping -TimeoutSec 2; if ($r.app -eq 'almarwa') { return $true } } catch {}
+            }
+            return $false
+          }
+          $ok = Wait-Ping 45
+          if (-not $ok) {
+            # a restricted token is not accepted on every runner: use a real standard user
+            $pw = ConvertTo-SecureString 'Almarwa-Ci-2026!' -AsPlainText -Force
+            if (-not (Get-LocalUser -Name 'almarwaci' -ErrorAction SilentlyContinue)) {
+              New-LocalUser -Name 'almarwaci' -Password $pw -PasswordNeverExpires | Out-Null
+            }
+            icacls $data /grant "almarwaci:(OI)(CI)M" /T 2>$null | Out-Null
+            $cred = New-Object System.Management.Automation.PSCredential('almarwaci', $pw)
+            Start-Process -FilePath "wscript.exe" -ArgumentList "`"$vbs`"" -Credential $cred
+            $ok = Wait-Ping 45
+          }
+          if (-not $ok) {
+            Get-Content (Join-Path $data 'server.log') -Tail 60 -ErrorAction SilentlyContinue
+            throw "the freshly installed program did not answer on 3100"
+          }
+          Write-Host "ok  the freshly installed program answers on 3100"
+
+          $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
+          $h = @{ Authorization = "Bearer $($login.token)" }
+          $status = Invoke-RestMethod http://localhost:3100/setup/status -Headers $h
+          $items = Invoke-RestMethod http://localhost:3100/items -Headers $h
+          $parties = Invoke-RestMethod http://localhost:3100/parties -Headers $h
+          $sales = Invoke-RestMethod http://localhost:3100/sales -Headers $h
+          $acts = Invoke-RestMethod http://localhost:3100/activities -Headers $h
+          function Count-Of($r) {
+            if ($null -eq $r) { return 0 }
+            if ($r -is [array]) { return $r.Count }
+            foreach ($k in 'items','parties','sales','activities','rows') { if ($null -ne $r.$k) { return @($r.$k).Count } }
+            return @($r).Count
+          }
+          $counts = [ordered]@{
+            items = (Count-Of $items); parties = (Count-Of $parties); sales = (Count-Of $sales); activities = (Count-Of $acts)
+            setupItemsCount = $status.itemsCount; setupDone = $status.setupDone; shopName = $status.shopName
+          }
+          Write-Host ($counts | ConvertTo-Json -Compress)
+
+          # The program's own backup lists the row count of every table it knows, so a table that
+          # arrived with demo rows cannot hide behind a screen that happens to look empty.
+          $backup = Invoke-RestMethod -Method Post -Uri http://localhost:3100/backup/now -Headers $h
+          $rows = $backup.rows
+          $withRows = @()
+          foreach ($t in $rows.PSObject.Properties) { if ([int]$t.Value -gt 0) { $withRows += "$($t.Name)=$($t.Value)" } }
+          Write-Host ("tables with rows on a fresh install: " + ($withRows -join ', '))
+
+          $mustBeZero = @('Item','Category','Party','PartyEntry','Sale','SaleLine','SaleReturn','SaleReturnLine','Purchase','PurchaseLine','PurchaseReturn','PurchaseReturnLine','StockMove','StockBatch','StockAlert','Expense','ExpenseCategory','Shift','DrawerMove','ItemPriceLog','LoyaltyEvent','LoyaltyReset','KayanItem','CompanyItem','CompanyCustomer','KayanCount','KayanSale','KayanReturn','ItemImage','ItemUnit')
+          $wrong = @()
+          foreach ($t in $mustBeZero) { if ([int]$rows.$t -gt 0) { $wrong += "$t=$($rows.$t)" } }
+          if ($counts.items -ne 0) { $wrong += "the items list holds $($counts.items)" }
+          if ($counts.parties -ne 0) { $wrong += "the parties list holds $($counts.parties)" }
+          if ($counts.sales -ne 0) { $wrong += "the sales list holds $($counts.sales)" }
+          if ([int]$status.itemsCount -ne 0) { $wrong += "the wizard counts $($status.itemsCount) items" }
+          if ($status.setupDone) { $wrong += "the wizard says the setup is already finished" }
+          if ($status.shopName) { $wrong += "a shop name is already set: $($status.shopName)" }
+          $proof = [ordered]@{
+            installedAt = (Get-Date).ToString('o'); setupStatus = $status; lists = $counts
+            tablesWithRows = $withRows; tableRows = $rows; mustBeZero = $mustBeZero; wrong = $wrong
+          }
+          $proof | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $out 'fresh-install-empty.json')
+          if ($wrong.Count) { throw ("a fresh install is not empty: " + ($wrong -join '; ')) }
+          Write-Host "ok  a fresh install holds no items, no invoices, no customers and no stock moves"
+
+          # The picture is the installed program itself on that fresh machine, before anybody has
+          # typed anything into it.
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $ui = Start-Process -FilePath (Join-Path $app 'almarwa_lite.exe') -PassThru
+          Start-Sleep -Seconds 25
+          $bounds = [Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object Drawing.Bitmap($bounds.Width, $bounds.Height)
+          $g = [Drawing.Graphics]::FromImage($bmp)
+          try { $g.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size); $bmp.Save((Join-Path $out 'fresh-install-first-screen.png'), [Drawing.Imaging.ImageFormat]::Png) } finally { $g.Dispose(); $bmp.Dispose() }
+          Stop-Process -Id $ui.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "ok  photographed the installed program on the fresh machine"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: almarwa-fresh-install-proof
+          path: C:\ProgramData\almarwa-fresh-proof
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: almarwa-lite-setup
