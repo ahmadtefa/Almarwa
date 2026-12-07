@@ -625,9 +625,9 @@ async function ensureCashAccount(token) {
       // The cash the sale took: a posted receipt voucher on the till's own cash account.
       const vs = await kayanApi(token, '/cash/vouchers?pageSize=20');
       const vRows = Array.isArray(vs) ? vs : vs.items || vs.rows || vs.data || [];
-      const voucher = vRows.find((v) => String(v.cashAccountId) === String(devCashAccountId) && Number(v.amount) === 10);
+      const voucher = vRows.find((v) => String(v.cashAccountId ?? v.accountId ?? '') === String(devCashAccountId) && Number(v.amount ?? v.totalAmount) === 10);
       carried.cash = !!voucher;
-      log(`the cash voucher on the till's account: ${voucher ? `${voucher.id} ${voucher.kind || ''} ${voucher.amount} ${voucher.status || ''} ${voucher.reference || ''}` : `none of ${vRows.length} voucher(s) on ${devCashAccountId}`}`);
+      log(`the cash voucher on the till's account: ${voucher ? `${voucher.id} ${voucher.kind || ''} ${voucher.amount} ${voucher.status || ''} ${voucher.reference || ''}` : `none of ${vRows.length} voucher(s) on ${devCashAccountId}: ${JSON.stringify(vRows).slice(0, 700)}`}`);
     } catch (e) { log(`invoice check: ${e.message}`); }
     fs.writeFileSync(path.join(OUT, 'kayan-invoice.json'), JSON.stringify({ invoice, carried, officeAfter }, null, 2));
     const carriedOk = carried.total && carried.stock && carried.cash;
