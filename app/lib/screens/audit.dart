@@ -24,6 +24,7 @@ class _AuditScreenState extends State<AuditScreen> {
     'drawer_out': 'سحب من الدرج',
     'drawer_open': 'فتح الدرج',
     'party_payment_reverse': 'عكس دفعة على حساب',
+    'party_purchase_reverse': 'عكس بضاعة على حساب',
     'user_create': 'إضافة مستخدم',
     'user_update': 'تعديل مستخدم',
     'user_badge': 'كارت دخول',

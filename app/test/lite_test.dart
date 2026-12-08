@@ -249,6 +249,37 @@ void partyTests() {
     expect(sent!['amountPiasters'], 10000);
     expect(sent!['kind'], 'PAYMENT');
   });
+
+  testWidgets('goods typed by hand can be reversed from the statement; an invoice line cannot', (t) async {
+    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    String? path; Map<String, dynamic>? sent;
+    final api = Api('http://x', client: MockClient((r) async {
+      final j = {'content-type': 'application/json; charset=utf-8'};
+      if (r.method == 'POST') { path = r.url.path; sent = jsonDecode(r.body); return http.Response('{"id":11}', 201, headers: j); }
+      if (r.url.path == '/parties') return http.Response(jsonEncode([{'id': 1, 'name': 'شركة النيل', 'kind': 'SUPPLIER'}]), 200, headers: j);
+      if (r.url.path == '/purchases') return http.Response(jsonEncode([]), 200, headers: j);
+      return http.Response(jsonEncode({'party': {'id': 1, 'name': 'شركة النيل', 'kind': 'SUPPLIER'}, 'boughtPiasters': 1400000, 'paidPiasters': 0, 'remainingPiasters': 1400000,
+        'entries': [
+          {'id': 7, 'kind': 'PURCHASE', 'amountPiasters': 1000000, 'at': '2026-12-01T09:00:00.000Z', 'note': 'رصيد افتتاحي', 'drawerPiasters': 0, 'reversed': false, 'manual': true},
+          {'id': 8, 'kind': 'PURCHASE', 'amountPiasters': 400000, 'at': '2026-12-02T09:00:00.000Z', 'note': 'فاتورة شراء 00000012', 'drawerPiasters': 0, 'reversed': false, 'manual': false}],
+        'sales': []}), 200, headers: j);
+    }));
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('party-1')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('reverse-7')), findsOneWidget);
+    expect(find.text('عكس البضاعة'), findsOneWidget);
+    expect(find.byKey(const Key('reverse-8')), findsNothing); // an invoice line is corrected from the invoice
+    await t.tap(find.byKey(const Key('reverse-7')));
+    await t.pumpAndSettle();
+    expect(find.text('عكس بضاعة'), findsWidgets);
+    await t.enterText(find.byKey(const Key('reverseReason')), 'اتسجلت مرتين');
+    await t.tap(find.byKey(const Key('reverseSave')));
+    await t.pumpAndSettle();
+    expect(path, '/parties/1/entry/7/reverse');
+    expect(sent!['reason'], 'اتسجلت مرتين');
+  });
 }
 
 void unitTests() {

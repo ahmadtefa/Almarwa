@@ -66,7 +66,7 @@ describe('reversing a payment on a customer or supplier account', () => {
     // the reversal line itself cannot be reversed
     const rev = (await stmt(c.id)).entries.find((e: any) => e.kind === 'PAYMENT_REVERSAL');
     const r2 = await post(owner, `/parties/${c.id}/entry/${rev.id}/reverse`, { reason: 'x1' }).expect(400);
-    expect(r2.body.message).toContain('الدفعات بس');
+    expect(r2.body.message).toContain('الدفعات والبضاعة اليدوية بس');
     // and a payment of another account is not found under this one
     const other = (await post(owner, '/parties', { name: 'عميل تالت', kind: 'CUSTOMER', phone: '01000000003' })).body;
     await post(owner, `/parties/${other.id}/entry/${pay.id}/reverse`, { reason: 'غلط' }).expect(404);
