@@ -1,5 +1,23 @@
 #define AppName "المروه لايت"
 #define AppVer GetEnv("APP_VERSION")
+
+; ملفات تشغيل Visual C++ اللي البرنامج وقاعدة البيانات محتاجينها جنبهم. البرنامج بيحطها في مجلد البناء
+; (app/windows/CMakeLists.txt) وبتتنسخ من نسخة الأداة اللي بنت البرنامج، مش من System32.
+; جهاز ويندوز نضيف من غير الـredistributable بيفتح البرنامج ويقول VCRUNTIME140_1.dll مش موجود من غير الملفات دي.
+#define VCRuntimeDir "..\app\build\windows\x64\runner\Release"
+#define VCRuntimeRequired "msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll"
+#define VCRuntimeAlso "concrt140.dll,msvcp140_1.dll,msvcp140_2.dll,msvcp140_atomic_wait.dll,msvcp140_codecvt_ids.dll"
+
+; حزمة من غير الملفات دي = برنامج مش بيفتح عند الناس. البناء بيقف هنا وبيقول السبب.
+#if !FileExists(VCRuntimeDir + "\msvcp140.dll")
+  #error "msvcp140.dll مش في مجلد بناء الويندوز (app\build\windows\x64\runner\Release). ملفات تشغيل Visual C++ لازم تكون جنب البرنامج قبل ما يتعمل الـSetup."
+#endif
+#if !FileExists(VCRuntimeDir + "\vcruntime140.dll")
+  #error "vcruntime140.dll مش في مجلد بناء الويندوز. ملفات تشغيل Visual C++ لازم تكون جنب البرنامج قبل ما يتعمل الـSetup."
+#endif
+#if !FileExists(VCRuntimeDir + "\vcruntime140_1.dll")
+  #error "vcruntime140_1.dll مش في مجلد بناء الويندوز. ملفات تشغيل Visual C++ لازم تكون جنب البرنامج قبل ما يتعمل الـSetup."
+#endif
 [Setup]
 AppId={{7B1E6C0A-3C58-4E55-9A4E-A1A2A3A4A5A6}
 AppName={#AppName}
@@ -25,6 +43,11 @@ Source: "..\app\windows\runner\resources\app_icon.ico"; DestDir: "{app}"; Flags:
 Source: "stage\server\*"; DestDir: "{app}\server"; Excludes: "public-key.pem"; Flags: recursesubdirs ignoreversion; Tasks: server
 ; the vendor public key is always rewritten, also on an upgrade, so an older key can never stay behind
 Source: "stage\server\backend\public-key.pem"; DestDir: "{app}\server\backend"; Flags: ignoreversion; Tasks: server
+; ملفات التشغيل جنب سيرفر البرنامج وجنب برامج قاعدة البيانات: جهاز نضيف من غير الـredistributable بيقف هنا كمان
+Source: "{#VCRuntimeDir}\msvcp140.dll,{#VCRuntimeDir}\vcruntime140.dll,{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\concrt140.dll,{#VCRuntimeDir}\msvcp140_1.dll,{#VCRuntimeDir}\msvcp140_2.dll,{#VCRuntimeDir}\msvcp140_atomic_wait.dll,{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140.dll,{#VCRuntimeDir}\vcruntime140.dll,{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\concrt140.dll,{#VCRuntimeDir}\msvcp140_1.dll,{#VCRuntimeDir}\msvcp140_2.dll,{#VCRuntimeDir}\msvcp140_atomic_wait.dll,{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
 ; used from [Code] before the old server is stopped (never installed from here; the copy under server\ is the installed one)
 Source: "server\stop-almarwa.ps1"; Flags: dontcopy
 [Icons]
@@ -50,6 +73,37 @@ Filename: "taskkill"; Parameters: "/F /T /IM almarwa-node.exe"; Flags: runhidden
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+// كل ملفات التشغيل اللي البرنامج محتاجها. اللستة دي صريحة عن قصد: أي ملف ناقص معناه برنامج مش بيفتح.
+function MissingRuntimeFiles(): String;
+var
+  names: array of String;
+  dirs: array of String;
+  i, j: Integer;
+begin
+  Result := '';
+  names := ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+  SetArrayLength(dirs, 1);
+  dirs[0] := ExpandConstant('{app}');
+  if IsTaskSelected('server') then
+  begin
+    SetArrayLength(dirs, 2);
+    dirs[1] := ExpandConstant('{app}\server');
+  end;
+  for i := 0 to GetArrayLength(dirs) - 1 do
+    for j := 0 to GetArrayLength(names) - 1 do
+      if not FileExists(AddBackslash(dirs[i]) + names[j]) then
+        Result := Result + #13#10 + AddBackslash(dirs[i]) + names[j];
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    if MissingRuntimeFiles() <> '' then
+      MsgBox('التثبيت خلص بس البرنامج ناقصه ملفات تشغيل من ويندوز، ومش هيفتح من غيرها:' + #13#10 +
+        MissingRuntimeFiles() + #13#10 + #13#10 +
+        'شغّل مثبت المروه لايت تاني «Run as administrator». لو الرسالة رجعت تاني، ابعت الصورة دي للدعم الفني.',
+        mbError, MB_OK);
+end;
 // An upgrade must not fail because the old Almarwa server still holds its files. The app's private PostgreSQL keeps
 // postgres.exe running from {app}\server, and Windows will not replace a running exe: the Setup then stops with
 // "Setup was unable to automatically close all applications (PostgreSQL Server)".

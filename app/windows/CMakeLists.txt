@@ -106,3 +106,27 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
+
+# === Visual C++ runtime beside the program ===
+# The app is built with the MSVC toolset and links against the Visual C++ runtime (msvcp140.dll,
+# vcruntime140.dll, vcruntime140_1.dll). Flutter does not copy it, so a Windows PC that never had the
+# redistributable stops at start-up with "VCRUNTIME140_1.dll was not found". The runtime comes from the
+# redistributable of the toolset that built this exe, never from System32, and the build fails when one of
+# the three files is missing: a Setup that does not carry them is a program that does not start.
+if(MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+  include(InstallRequiredSystemLibraries)
+  set(ALMARWA_VC_REQUIRED msvcp140.dll vcruntime140.dll vcruntime140_1.dll)
+  set(ALMARWA_VC_FOUND "")
+  foreach(_dll ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS})
+    get_filename_component(_name "${_dll}" NAME)
+    list(APPEND ALMARWA_VC_FOUND "${_name}")
+  endforeach()
+  foreach(_need ${ALMARWA_VC_REQUIRED})
+    if(NOT _need IN_LIST ALMARWA_VC_FOUND)
+      message(FATAL_ERROR "The Visual C++ runtime file ${_need} is not in this toolset's redistributable, so it cannot be put beside the program. Install the Visual Studio C++ x64 build tools (with the redistributable) and build again: without it the program does not start on a PC that never had the runtime.")
+    endif()
+  endforeach()
+  install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+  message(STATUS "Visual C++ runtime beside the program: ${ALMARWA_VC_FOUND}")
+endif()
