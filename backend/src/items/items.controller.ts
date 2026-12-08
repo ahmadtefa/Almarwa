@@ -7,6 +7,7 @@ import { fail } from '../common/errors';
 import { StockService } from '../stock/stock.service';
 import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-import';
 import { audit } from '../common/audit';
+import { digitsLatin, idsByNameKey, searchKey } from '../common/search';
 import { KayanService } from '../kayan/kayan.service';
 
 const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
@@ -25,8 +26,10 @@ export class ItemsController {
   @Get() async list(@Query('q') q?: string, @Query('categoryId') categoryId?: string, @Query('shelf') shelf?: string, @Query('limit') limit?: string, @Query('offset') offset?: string) {
     const take = Math.min(Math.max(parseInt(limit ?? '', 10) || 500, 1), 5000);
     const skip = Math.max(parseInt(offset ?? '', 10) || 0, 0);
+    // the name is matched after folding أ/إ/آ/ا, ى/ي, ة/ه, tashkeel and Arabic-Indic digits; a barcode is matched exactly (digits only folded)
+    const nameIds = q && searchKey(q) ? await idsByNameKey(this.db, 'Item', q) : [];
     const where: any = { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(shelf ? { shelf } : {}), ...(q ? { OR: [
-      { name: { contains: q, mode: 'insensitive' } }, { barcode: q }] } : {}) };
+      { id: { in: nameIds } }, { barcode: q }, ...(digitsLatin(q) !== q ? [{ barcode: digitsLatin(q) }] : [])] } : {}) };
     const rows = await this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where, orderBy: { name: 'asc' }, take, skip });
     return rows.map(withV); // a full page means there may be more: the screen asks for the next offset
   }
