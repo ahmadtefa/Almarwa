@@ -564,8 +564,9 @@ model PartyEntry {
   partyId        Int
   party          Party    @relation(fields: [activityId, partyId], references: [activityId, id])
   at             DateTime
-  kind           String   // PAYMENT | PURCHASE
+  kind           String   // PAYMENT | PURCHASE | PURCHASE_RETURN | PAYMENT_REVERSAL
   amountPiasters Int
+  reversesId     Int?     // PAYMENT_REVERSAL only: the payment this entry cancels (a payment is never deleted or edited)
   note           String?
   drawerPiasters Int      @default(0) // signed cash effect on the open shift's drawer (+ in, - out)
   shiftId        Int?

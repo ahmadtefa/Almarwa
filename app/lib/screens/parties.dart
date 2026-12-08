@@ -191,6 +191,26 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }
 
+  String _entryLabel(Map e) => switch (e['kind']) { 'PURCHASE' => 'بضاعة', 'PURCHASE_RETURN' => 'مرتجع شراء', 'PAYMENT_REVERSAL' => 'عكس دفعة', _ => 'دفعة' };
+
+  /// A wrong payment is cancelled, not deleted: the statement keeps both lines, with the reason.
+  Future<void> _reverse(int partyId, Map e) async {
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true,
+      title: const Text('عكس دفعة'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('الدفعة ${fmtMoney(e['amountPiasters'])} هتفضل ظاهرة في الكشف ومعاها سطر يلغيها. الحساب بيرجع زي ما كان قبلها.'),
+        if ((e['drawerPiasters'] ?? 0) != 0) const Padding(padding: EdgeInsets.only(top: 6), child: Text('الدفعة دي كانت على الدرج: الفلوس هترجع في درج الوردية المفتوحة دلوقتي.')),
+        TextField(key: const Key('reverseReason'), controller: reason, maxLength: 100, decoration: const InputDecoration(labelText: 'السبب (مطلوب)')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('reverseSave'), onPressed: () => Navigator.pop(context, true), child: const Text('اعكس الدفعة'))],
+    ));
+    if (ok != true || !mounted) return;
+    final r = await guard(context, () => widget.api.post('/parties/$partyId/entry/${e['id']}/reverse', {'reason': reason.text}));
+    if (r != null) { toast(context, 'الدفعة اتعكست.'); _open(partyId); }
+  }
+
   Future<void> _entry(bool purchase) async {
     final supplier = st!['party']['kind'] == 'SUPPLIER';
     final amount = TextEditingController(), note = TextEditingController();
@@ -396,11 +416,14 @@ class _PartiesScreenState extends State<PartiesScreen> {
       const Divider(),
       if ((s['entries'] as List).isEmpty && (s['sales'] as List).isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
         child: Text('مفيش حركات على الحساب ده لسه.', style: TextStyle(color: mutedText(context)))),
-      for (final e in (s['entries'] as List)) ListTile(dense: true,
-        leading: Icon(e['kind'] == 'PURCHASE' ? Icons.inventory_2_outlined : Icons.payments_outlined, size: 18,
-          color: e['kind'] == 'PURCHASE' ? Brand.warn : Brand.ok),
-        title: Text('${e['kind'] == 'PURCHASE' ? 'بضاعة' : 'دفعة'}  ${fmtMoney(e['amountPiasters'])}'),
-        subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}')),
+      for (final e in (s['entries'] as List)) ListTile(dense: true, key: Key('entry-${e['id']}'),
+        leading: Icon(e['kind'] == 'PURCHASE' ? Icons.inventory_2_outlined : e['kind'] == 'PAYMENT_REVERSAL' ? Icons.undo : Icons.payments_outlined, size: 18,
+          color: e['kind'] == 'PURCHASE' ? Brand.warn : e['kind'] == 'PAYMENT_REVERSAL' ? Brand.mute : Brand.ok),
+        title: Text('${_entryLabel(e)}  ${fmtMoney(e['amountPiasters'])}${e['reversed'] == true ? '  (اتعكست)' : ''}',
+          style: e['reversed'] == true ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
+        subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}'),
+        trailing: e['kind'] == 'PAYMENT' && e['reversed'] != true
+          ? TextButton(key: Key('reverse-${e['id']}'), onPressed: () => _reverse(s['party']['id'] as int, e), child: const Text('عكس الدفعة')) : null),
       for (final x in (s['sales'] as List)) ListTile(dense: true,
         leading: const Icon(Icons.receipt_long_outlined, size: 18, color: Brand.navy),
         title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'),
