@@ -8,6 +8,16 @@ import { digitsLatin, idsByNameKey } from '../common/search';
 import { audit } from '../common/audit';
 
 const fmtDate = (d: Date) => d.toISOString().slice(0, 10);
+// a line that cancels another line: the statement keeps both, and the cancelled one is marked «اتعكست»
+const REVERSALS = new Set(['PAYMENT_REVERSAL', 'PURCHASE_REVERSAL', 'OPENING_REVERSAL', 'SUPPLIER_REFUND_REVERSAL']);
+const REVERSIBLE = new Set(['PAYMENT', 'PURCHASE', 'OPENING', 'SUPPLIER_REFUND']);
+// the cancelling line each reversible kind writes: its own kind, the Arabic label, and the log action
+const REVERSE_OF: Record<string, [string, string, string]> = {
+  PAYMENT: ['PAYMENT_REVERSAL', 'عكس دفعة', 'party_payment_reverse'],
+  PURCHASE: ['PURCHASE_REVERSAL', 'عكس بضاعة', 'party_purchase_reverse'],
+  OPENING: ['OPENING_REVERSAL', 'عكس رصيد افتتاحي', 'party_opening_reverse'],
+  SUPPLIER_REFUND: ['SUPPLIER_REFUND_REVERSAL', 'عكس مبلغ مسترد', 'party_supplier_refund_reverse'],
+};
 // the note every purchase invoice writes on the «بضاعة» line it creates (same shape as purchases.service)
 const pad8 = (n: number) => String(n).padStart(8, '0');
 const invoiceNote = (n: number) => `فاتورة شراء ${pad8(n)}`;
@@ -121,13 +131,14 @@ export class PartiesController {
     const p = await this.db.party.findUnique({ where: { id } });
     if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
     const raw = await this.db.partyEntry.findMany({ where: { partyId: id }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
-    const reversed = new Set(raw.filter(e => (e.kind === 'PAYMENT_REVERSAL' || e.kind === 'PURCHASE_REVERSAL') && e.reversesId !== null).map(e => e.reversesId as number));
+    const reversed = new Set(raw.filter(e => REVERSALS.has(e.kind) && e.reversesId !== null).map(e => e.reversesId as number));
     // a supplier's invoices tell which «بضاعة» lines came from a purchase invoice and which the cashier typed by hand
     const all = p!.kind === 'SUPPLIER'
-      ? await this.db.purchase.findMany({ where: { supplierId: id }, select: { number: true, status: true, paidPiasters: true } })
+      ? await this.db.purchase.findMany({ where: { supplierId: id },
+          select: { number: true, status: true, totalPiasters: true, paidPiasters: true, creditPiasters: true, returns: { select: { refundTotalPiasters: true } } } })
       : [];
     const invoiceNotes = new Set(all.map(x => invoiceNote(x.number)));
-    const entries = raw.map(e => ({ ...e, reversed: (e.kind === 'PAYMENT' || e.kind === 'PURCHASE') && reversed.has(e.id),
+    const entries = raw.map(e => ({ ...e, reversed: REVERSIBLE.has(e.kind) && reversed.has(e.id),
       manual: e.kind === 'PURCHASE' && !invoiceNotes.has(e.note ?? '') }));
     const sum = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
     if (p!.kind === 'SUPPLIER') {
@@ -138,19 +149,29 @@ export class PartiesController {
       // payments, and remaining stays the ledger (bought - paid = remaining still holds).
       const invoices = all.filter(x => x.status !== 'VOID');
       const paidAtInvoice = invoices.reduce((a, x) => a + x.paidPiasters, 0);
+      const returned = invoices.reduce((a, x) => a + x.returns.reduce((y, r) => y + r.refundTotalPiasters, 0), 0);
       // goods handed over on account that were typed by hand stay a «بضاعة» line until one is reversed; a reversed
-      // line stays on the statement but no longer counts as bought, and the reversal puts it back
-      const bought = sum('PURCHASE') - sum('PURCHASE_REVERSAL') - sum('PURCHASE_RETURN') + paidAtInvoice;
-      const paid = paidAtInvoice + sum('PAYMENT') - sum('PAYMENT_REVERSAL');
-      return { party: p, entries, boughtPiasters: bought, paidPiasters: paid,
-        remainingPiasters: sum('PURCHASE') - sum('PURCHASE_REVERSAL') - sum('PURCHASE_RETURN') - sum('PAYMENT') + sum('PAYMENT_REVERSAL'), sales: [] as any[] };
+      // line stays on the statement but no longer counts as bought
+      const manual = entries.filter(e => e.manual).reduce((a, e) => a + e.amountPiasters, 0) - sum('PURCHASE_REVERSAL');
+      const bought = invoices.reduce((a, x) => a + x.totalPiasters, 0) - returned + manual;
+      // the owner's rule: money back from the supplier settles what we paid first, and only what is left over after
+      // the paid is fully settled becomes a balance in our favour. A return of 11,400 against 6,000 paid and 6,000
+      // refunded leaves zero, never minus 12,000; a refund of 700 against 400 owed leaves 300 for us.
+      const paidCash = paidAtInvoice + sum('PAYMENT') - sum('PAYMENT_REVERSAL');
+      const refund = sum('SUPPLIER_REFUND') - sum('SUPPLIER_REFUND_REVERSAL');
+      const paidEffective = Math.max(0, paidCash - refund), excess = Math.max(0, refund - paidCash);
+      return { party: p, entries, boughtPiasters: bought, paidPiasters: paidEffective, refundExcessPiasters: excess,
+        remainingPiasters: bought - paidEffective - excess, sales: [] as any[] };
     }
     const sales = await this.db.sale.findMany({ where: { partyId: id, status: { not: 'VOID' } }, include: { returns: true }, orderBy: { number: 'desc' } });
     const bought = sales.reduce((a, s) => a + s.totalPiasters, 0);
     const returned = sales.reduce((a, s) => a + s.returns.reduce((x, r) => x + r.refundTotalPiasters, 0), 0);
     const owed = sales.reduce((a, s) => a + s.creditPiasters - s.returns.reduce((x, r) => x + r.creditOffsetPiasters, 0), 0);
-    const payments = sum('PAYMENT') - sum('PAYMENT_REVERSAL'), remaining = owed - payments;
-    return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: bought - returned - remaining, remainingPiasters: remaining,
+    // a balance carried over from the shop's old books (a customer who already owed money before he moved to the
+    // program): typed once by the owner with its reason, and it raises what he owes exactly like an unpaid invoice
+    const opening = sum('OPENING') - sum('OPENING_REVERSAL');
+    const payments = sum('PAYMENT') - sum('PAYMENT_REVERSAL'), remaining = owed + opening - payments;
+    return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: bought - returned + opening - remaining, remainingPiasters: remaining,
       sales: sales.map(s => ({ number: s.number, at: s.at, totalPiasters: s.totalPiasters, creditPiasters: s.creditPiasters })) };
   }
 
@@ -163,6 +184,8 @@ export class PartiesController {
     }
     return { rows: out.filter(r => r.remainingPiasters !== 0),
       receivablesPiasters: out.filter(r => r.kind === 'CUSTOMER' && r.remainingPiasters > 0).reduce((a, r) => a + r.remainingPiasters, 0),
+      // customers who are in credit (a return refunded more than they owed): their own line, never netted off
+      customerCreditsPiasters: out.filter(r => r.kind === 'CUSTOMER' && r.remainingPiasters < 0).reduce((a, r) => a - r.remainingPiasters, 0),
       payablesPiasters: out.filter(r => r.kind === 'SUPPLIER' && r.remainingPiasters > 0).reduce((a, r) => a + r.remainingPiasters, 0) };
   }
 
@@ -171,21 +194,37 @@ export class PartiesController {
 
   @Need('reports') @Get() all() { return this.db.party.findMany({ where: { active: true }, orderBy: { name: 'asc' } }); }
 
-  /** One small form: customer paid us, we paid the supplier, or supplier delivered goods on account (purchase). */
+  /** One small form: customer paid us, we paid the supplier, supplier delivered goods on account (purchase), a
+   * customer's opening balance from the old books, or money the supplier handed back. */
   @Need('reports') @Post(':id/entry') async entry(@Param('id', ParseIntPipe) id: number, @Body() b: { kind?: string; amountPiasters?: number; note?: string; fromDrawer?: boolean }, @Req() r: any) {
     const st = await this.balanceOf(id), supplier = st.party!.kind === 'SUPPLIER';
-    const kind = b.kind === 'PURCHASE' ? 'PURCHASE' : 'PAYMENT';
+    const kind = ['PURCHASE', 'OPENING', 'SUPPLIER_REFUND'].includes(b.kind ?? '') ? (b.kind as string) : 'PAYMENT';
     if (kind === 'PURCHASE' && !supplier) fail('المشتريات للموردين بس.', 'اختار حساب مورّد.');
+    if (kind === 'OPENING' && supplier) fail('الرصيد الافتتاحي للعملاء بس.', 'للمورّد استخدم «بضاعة اتسلمت (آجل)» أو سجّل فاتورة شراء.');
+    if (kind === 'SUPPLIER_REFUND' && !supplier) fail('المبلغ المسترد بيتسجل على حساب مورّد بس.', 'اختار حساب مورّد.');
     if (!Number.isInteger(b.amountPiasters) || (b.amountPiasters as number) <= 0 || (b.amountPiasters as number) > 1_000_000_000_00) fail('المبلغ غير صحيح.', 'اكتب المبلغ بالأرقام (أكبر من صفر).');
-    const amount = b.amountPiasters as number;
+    const amount = b.amountPiasters as number, note = (b.note ?? '').trim().slice(0, 200);
     if (kind === 'PAYMENT' && amount > st.remainingPiasters) fail(`المبلغ أكبر من المتبقي (${st.remainingPiasters / 100}).`, 'اكتب مبلغ لا يزيد عن المتبقي.');
+    // a refund is not capped at what we owe: a supplier can hand back more than his balance, and the account then
+    // flips to «لينا عنده» (the owner's rule). The screen warns when the balance changes side; it does not refuse.
+    if ((kind === 'OPENING' || kind === 'SUPPLIER_REFUND') && note.length < 2) fail('السبب مطلوب.', 'اكتب سبب الحركة (مثلًا: رصيد افتتاحي من البرنامج القديم).');
     let shiftId: number | null = null, drawer = 0;
-    if (kind === 'PAYMENT' && b.fromDrawer) {
+    if ((kind === 'PAYMENT' || kind === 'SUPPLIER_REFUND') && b.fromDrawer) {
       const s = await this.db.shift.findFirst({ where: { userId: r.user.sub, closedAt: null } });
       if (!s) fail('مفيش وردية مفتوحة عشان الدرج.', 'افتح وردية الأول، أو اختار «مش من الدرج».');
-      shiftId = s!.id; drawer = supplier ? -amount : amount;
+      // cash leaves the drawer when we pay a supplier, and comes into it when he gives money back
+      shiftId = s!.id; drawer = kind === 'SUPPLIER_REFUND' ? amount : supplier ? -amount : amount;
     }
-    return this.db.partyEntry.create({ data: { activityId: act(),  partyId: id, at: new Date(), kind, amountPiasters: amount, note: (b.note ?? '').trim().slice(0, 200) || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
+    const made = await this.db.$transaction(async tx => {
+      const e = await tx.partyEntry.create({ data: { activityId: act(), partyId: id, at: new Date(), kind, amountPiasters: amount, note: note || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
+      if (kind === 'OPENING') await audit(tx, { userId: r.user.sub, action: 'party_opening_balance', ref: String(id), detail: `رصيد افتتاحي ${amount / 100}: ${note}`, amountPiasters: amount });
+      if (kind === 'SUPPLIER_REFUND') await audit(tx, { userId: r.user.sub, action: 'party_supplier_refund', ref: String(id), detail: `مبلغ مسترد من المورد ${amount / 100}: ${note}`, amountPiasters: amount });
+      return e;
+    });
+    // the balance after the line, and whether it changed side: the screen warns, it does not refuse
+    const after = (await this.balanceOf(id)).remainingPiasters;
+    return { ...made, remainingPiasters: after,
+      flipped: st.remainingPiasters !== 0 && after !== 0 && (st.remainingPiasters > 0) !== (after > 0) };
   }
 
   /**
@@ -202,8 +241,8 @@ export class PartiesController {
       await tx.$queryRaw`SELECT id FROM "PartyEntry" WHERE id = ${entryId} AND "activityId" = ${act()} FOR UPDATE`;
       const e = await tx.partyEntry.findFirst({ where: { id: entryId, partyId: id, activityId: act() } });
       if (!e) fail('الحركة دي مش موجودة على الحساب ده.', 'حدّث كشف الحساب واختار الحركة من جديد.', 404);
-      if (e!.kind !== 'PAYMENT' && e!.kind !== 'PURCHASE')
-        fail('اللي بيتعكس هو الدفعات والبضاعة اليدوية بس.', 'فواتير الشراء ومرتجعاتها بتتصحح من شاشتها (إلغاء الفاتورة أو مرتجع شراء).');
+      if (!REVERSIBLE.has(e!.kind))
+        fail('اللي بيتعكس هو الدفعات والبضاعة اليدوية والرصيد الافتتاحي والمبلغ المسترد بس.', 'فواتير الشراء ومرتجعاتها بتتصحح من شاشتها (إلغاء الفاتورة أو مرتجع شراء).');
       if (e!.kind === 'PURCHASE') {
         // the «بضاعة» line a purchase invoice writes belongs to that invoice: it is corrected by voiding it or by a return
         const nums = await tx.purchase.findMany({ where: { supplierId: id }, select: { number: true } });
@@ -218,11 +257,11 @@ export class PartiesController {
         if (!s) fail('الدفعة دي كانت على الدرج ومفيش وردية مفتوحة.', 'افتح وردية الأول علشان الفلوس ترجع في الدرج.');
         shiftId = s!.id;
       }
-      const pay = e!.kind === 'PAYMENT', label = pay ? 'عكس دفعة' : 'عكس بضاعة';
-      const rev = await tx.partyEntry.create({ data: { activityId: act(), partyId: id, at: new Date(), kind: pay ? 'PAYMENT_REVERSAL' : 'PURCHASE_REVERSAL',
+      const [revKind, label, action] = REVERSE_OF[e!.kind];
+      const rev = await tx.partyEntry.create({ data: { activityId: act(), partyId: id, at: new Date(), kind: revKind,
         amountPiasters: e!.amountPiasters, note: `${label} ${fmtDate(e!.at)}: ${reason}`.slice(0, 200),
-        drawerPiasters: pay ? -e!.drawerPiasters : 0, shiftId, userId: r.user.sub, reversesId: entryId } });
-      await audit(tx, { userId: r.user.sub, action: pay ? 'party_payment_reverse' : 'party_purchase_reverse', ref: String(entryId),
+        drawerPiasters: -e!.drawerPiasters, shiftId, userId: r.user.sub, reversesId: entryId } });
+      await audit(tx, { userId: r.user.sub, action, ref: String(entryId),
         detail: `${label} ${e!.amountPiasters / 100}: ${reason}`, amountPiasters: e!.amountPiasters });
       return rev;
     });

@@ -280,9 +280,51 @@ void partyTests() {
     expect(path, '/parties/1/entry/7/reverse');
     expect(sent!['reason'], 'اتسجلت مرتين');
   });
+
+  testWidgets('supplier in our favour reads «لينا عنده», and money back is typed with its reason', (t) async {
+    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    Map<String, dynamic>? sent;
+    final api = Api('http://x', client: MockClient((r) async {
+      final j = {'content-type': 'application/json; charset=utf-8'};
+      if (r.method == 'POST') { sent = jsonDecode(r.body); return http.Response('{"id":12,"remainingPiasters":-30000,"flipped":true}', 201, headers: j); }
+      if (r.url.path == '/parties') return http.Response(jsonEncode([{'id': 1, 'name': 'شركة النيل', 'kind': 'SUPPLIER'}]), 200, headers: j);
+      return http.Response(jsonEncode({'party': {'id': 1, 'name': 'شركة النيل', 'kind': 'SUPPLIER'}, 'boughtPiasters': 40000, 'paidPiasters': 0, 'remainingPiasters': -30000, 'refundExcessPiasters': 70000,
+        'entries': [
+          {'id': 9, 'kind': 'SUPPLIER_REFUND', 'amountPiasters': 70000, 'at': '2026-12-03T09:00:00.000Z', 'note': 'رجّع زيادة', 'drawerPiasters': 0, 'reversed': false, 'manual': false}],
+        'sales': []}), 200, headers: j);
+    }));
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('party-1')));
+    await t.pumpAndSettle();
+    expect(find.text('لينا عنده'), findsWidgets); // never a bare minus sign
+    expect(find.textContaining('-300'), findsNothing);
+    // the two forms the owner types by hand are there, and the customer's opening balance is not offered to a supplier
+    expect(find.byKey(const Key('refundEntry')), findsOneWidget);
+    expect(find.byKey(const Key('openingEntry')), findsNothing);
+    await t.tap(find.byKey(const Key('refundEntry')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('entryAmount')), findsOneWidget);
+    await t.enterText(find.byKey(const Key('entryAmount')), '700');
+    await t.enterText(find.byKey(const Key('entryNote')), 'رجّع زيادة');
+    await t.tap(find.byKey(const Key('entrySave')));
+    await t.pumpAndSettle();
+    expect(sent!['kind'], 'SUPPLIER_REFUND');
+    expect(sent!['amountPiasters'], 70000);
+  });
 }
 
 void unitTests() {
+  test('an item with no cost behind it is marked blind on the cart, and nothing else changes', () {
+    final c = Cart();
+    expect(c.hasBlind, isFalse);
+    c.add(1, 'شاي', 1000);
+    expect(c.hasBlind, isFalse);
+    c.add(2, 'سكر', 500, blind: true);
+    expect(c.hasBlind, isTrue);
+    expect(c.total, 1500);
+  });
+
   test('cart keeps piece and carton lines apart, sends unitId, survives hold/resume, price refresh per unit', () {
     final c = Cart();
     c.add(1, 'مياه', 500);

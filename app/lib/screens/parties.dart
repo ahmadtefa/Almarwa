@@ -191,7 +191,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }
 
-  String _entryLabel(Map e) => switch (e['kind']) { 'PURCHASE' => 'بضاعة', 'PURCHASE_RETURN' => 'مرتجع شراء', 'PAYMENT_REVERSAL' => 'عكس دفعة', 'PURCHASE_REVERSAL' => 'عكس بضاعة', _ => 'دفعة' };
+  String _entryLabel(Map e) => switch (e['kind']) { 'PURCHASE' => 'بضاعة', 'PURCHASE_RETURN' => 'مرتجع شراء', 'PAYMENT_REVERSAL' => 'عكس دفعة',
+    'PURCHASE_REVERSAL' => 'عكس بضاعة', 'OPENING' => 'رصيد افتتاحي', 'OPENING_REVERSAL' => 'عكس رصيد افتتاحي',
+    'SUPPLIER_REFUND' => 'مبلغ مسترد من المورّد', 'SUPPLIER_REFUND_REVERSAL' => 'عكس مبلغ مسترد', _ => 'دفعة' };
 
   /// A wrong payment, or goods typed on the account by mistake, is cancelled, not deleted: the statement keeps
   /// both lines, with the reason.
@@ -213,24 +215,42 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (r != null) { toast(context, pay ? 'الدفعة اتعكست.' : 'البضاعة اتعكست.'); _open(partyId); }
   }
 
-  Future<void> _entry(bool purchase) async {
+  Future<void> _entry(String kind) async {
     final supplier = st!['party']['kind'] == 'SUPPLIER';
+    // a purchase, an opening balance from the shop's old books, or money a supplier handed back: the last two are
+    // typed once by the owner and carry a reason, so they are never a guess
+    final needsReason = kind == 'OPENING' || kind == 'SUPPLIER_REFUND';
     final amount = TextEditingController(), note = TextEditingController();
     var drawer = false;
+    final title = switch (kind) {
+      'PURCHASE' => 'بضاعة اتسلمت (آجل)',
+      'OPENING' => 'رصيد افتتاحي من البرنامج القديم',
+      'SUPPLIER_REFUND' => 'مبلغ مسترد من المورّد',
+      _ => supplier ? 'دفعنا للمورّد' : 'العميل دفع',
+    };
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
-      title: Text(purchase ? 'بضاعة اتسلمت (آجل)' : supplier ? 'دفعنا للمورّد' : 'العميل دفع'),
+      title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('entryAmount'), controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ')),
-        TextField(controller: note, decoration: const InputDecoration(labelText: 'ملاحظة (اختياري)')),
-        if (!purchase) CheckboxListTile(key: const Key('entryDrawer'), contentPadding: EdgeInsets.zero, value: drawer, onChanged: (v) => setD(() => drawer = v ?? false), title: Text(supplier ? 'اتدفع من درج الكاش' : 'اتحط في درج الكاش')),
+        TextField(key: const Key('entryNote'), controller: note, decoration: InputDecoration(labelText: needsReason ? 'السبب (مطلوب)' : 'ملاحظة (اختياري)')),
+        if (kind == 'PAYMENT' || kind == 'SUPPLIER_REFUND') CheckboxListTile(key: const Key('entryDrawer'), contentPadding: EdgeInsets.zero, value: drawer, onChanged: (v) => setD(() => drawer = v ?? false),
+          title: Text(kind == 'SUPPLIER_REFUND' ? 'الفلوس دخلت درج الكاش' : supplier ? 'اتدفع من درج الكاش' : 'اتحط في درج الكاش')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('entrySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
     final p = parseMoney(amount.text);
     if (p == null || p <= 0) { toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط مثل 250 أو 250.50.', error: true); return; }
-    final r = await guard(context, () => widget.api.post('/parties/${st!['party']['id']}/entry', {'kind': purchase ? 'PURCHASE' : 'PAYMENT', 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer}));
-    if (r != null) { toast(context, 'اتسجل.'); _open(st!['party']['id']); }
+    if (needsReason && note.text.trim().length < 2) { toast(context, 'السبب مطلوب. اكتب سبب الحركة.', error: true); return; }
+    final r = await guard(context, () => widget.api.post('/parties/${st!['party']['id']}/entry', {'kind': kind, 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer}));
+    if (r != null) {
+      // the balance changed side: say so instead of leaving the owner to notice it later
+      final left = (r['remainingPiasters'] as num?)?.toInt() ?? 0;
+      toast(context, r['flipped'] == true
+        ? 'اتسجل. خد بالك: الرصيد اتقلب — بقى ${left < 0 ? 'لينا عنده' : 'علينا'} ${fmtMoney(left.abs())}.'
+        : 'اتسجل.');
+      _open(st!['party']['id']);
+    }
   }
 
   /// Loyalty line: what the number has accumulated, its tier, and the reset. Nothing here changes a sale.
@@ -401,18 +421,20 @@ class _PartiesScreenState extends State<PartiesScreen> {
       _statementLine(supplier ? 'اشتريناه' : 'اشترى', fmtMoney(s['boughtPiasters'] ?? 0)),
       _statementLine(supplier ? 'دفعنا' : 'دفع', fmtMoney(s['paidPiasters'] ?? 0), tone: Tone.ok),
       Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Row(children: [
-        Expanded(child: Text('${supplier ? 'علينا' : 'عليه'} (المتبقي)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
-        Text(fmtMoney(owed), key: const Key('remaining'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19,
+        Expanded(child: Text(owed < 0 ? (supplier ? 'لينا عنده' : 'ليه عندنا') : '${supplier ? 'علينا' : 'عليه'} (المتبقي)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15))),
+        Text(fmtMoney(owed.abs()), key: const Key('remaining'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19,
           color: owed > 0 ? Brand.danger : Brand.ok, fontFeatures: const [FontFeature.tabularFigures()])),
         const SizedBox(width: 8),
-        StatusBadge(owed > 0 ? (supplier ? 'لينا' : 'عليه') : 'مسدد', owed > 0 ? Tone.bad : Tone.ok),
+        StatusBadge(owed > 0 ? (supplier ? 'لينا' : 'عليه') : owed < 0 ? (supplier ? 'لينا عنده' : 'عليه عندنا') : 'مسدد', owed > 0 ? Tone.bad : Tone.ok),
       ])),
       if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
       if (!supplier) _loyaltyBlock(s),
       const SizedBox(height: 8),
       Wrap(spacing: 8, children: [
-        FilledButton(key: const Key('payEntry'), onPressed: () => _entry(false), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
-        if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry(true), child: const Text('بضاعة اتسلمت (آجل)')),
+        FilledButton(key: const Key('payEntry'), onPressed: () => _entry('PAYMENT'), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
+        if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry('PURCHASE'), child: const Text('بضاعة اتسلمت (آجل)')),
+        if (supplier) OutlinedButton(key: const Key('refundEntry'), onPressed: () => _entry('SUPPLIER_REFUND'), child: const Text('مبلغ مسترد من المورّد')),
+        if (!supplier) OutlinedButton(key: const Key('openingEntry'), onPressed: () => _entry('OPENING'), child: const Text('رصيد افتتاحي')),
         OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
       ]),
       const Divider(),
@@ -424,9 +446,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
         title: Text('${_entryLabel(e)}  ${fmtMoney(e['amountPiasters'])}${e['reversed'] == true ? '  (اتعكست)' : ''}',
           style: e['reversed'] == true ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
         subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}'),
-        trailing: ((e['kind'] == 'PAYMENT' || (e['kind'] == 'PURCHASE' && e['manual'] == true)) && e['reversed'] != true)
+        trailing: ((e['kind'] == 'PAYMENT' || e['kind'] == 'OPENING' || e['kind'] == 'SUPPLIER_REFUND' || (e['kind'] == 'PURCHASE' && e['manual'] == true)) && e['reversed'] != true)
           ? TextButton(key: Key('reverse-${e['id']}'), onPressed: () => _reverse(s['party']['id'] as int, e),
-              child: Text(e['kind'] == 'PAYMENT' ? 'عكس الدفعة' : 'عكس البضاعة')) : null),
+              child: Text(e['kind'] == 'PAYMENT' ? 'عكس الدفعة' : e['kind'] == 'PURCHASE' ? 'عكس البضاعة' : e['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ')) : null),
       for (final x in (s['sales'] as List)) ListTile(dense: true,
         leading: const Icon(Icons.receipt_long_outlined, size: 18, color: Brand.navy),
         title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'),

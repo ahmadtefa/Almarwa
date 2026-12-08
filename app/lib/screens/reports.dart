@@ -244,11 +244,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _balancesView() {
     final rows = ((data?['rows'] ?? []) as List).cast<Map<String, dynamic>>();
-    final rec = (data?['receivablesPiasters'] as num?)?.toInt() ?? 0, pay = (data?['payablesPiasters'] as num?)?.toInt() ?? 0;
+    final rec = (data?['receivablesPiasters'] as num?)?.toInt() ?? 0, pay = (data?['payablesPiasters'] as num?)?.toInt() ?? 0,
+        custCredit = (data?['customerCreditsPiasters'] as num?)?.toInt() ?? 0;
     if (rows.isEmpty) return const Center(child: Text('مفيش أرصدة مفتوحة. كل الحسابات صفر.', key: Key('emptyBalances')));
     return ListView(children: [
       Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('ليّنا على العملاء: ${fmtMoney(rec)}   |   علينا للموردين: ${fmtMoney(pay)}',
         key: const Key('balancesTotals'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+      // a customer in credit is money we owe him: its own line, never netted off what the others owe
+      if (custCredit > 0) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('علينا للعملاء (أرصدة سالبة): ${fmtMoney(custCredit)}',
+        key: const Key('customerCredits'), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B7F3B)))),
       for (final r in rows) ListTile(
         key: Key('balance-${r['id']}'),
         title: Text(r['name']),

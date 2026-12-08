@@ -10,7 +10,9 @@ import { audit } from '../common/audit';
 import { digitsLatin, idsByNameKey, searchKey } from '../common/search';
 import { KayanService } from '../kayan/kayan.service';
 
-const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null }; };
+// `noReceiptOrValue`: the item was never received (or its cost was never typed), so a sale of it carries no real cost.
+// A cashier must never receive cost, so the till gets this one flag instead of the number behind it.
+const withV = (i: any) => { const { image, ...rest } = i; return { ...rest, imageV: image ? image.updatedAt.getTime() : null, noReceiptOrValue: (i.costPiasters ?? 0) === 0 }; };
 const IMG = { select: { updatedAt: true } };
 const UNITS = { select: { id: true, name: true, factor: true, pricePiasters: true, barcode: true }, orderBy: { factor: 'asc' as const } };
 

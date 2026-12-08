@@ -192,6 +192,12 @@ export class SalesService {
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);
       if (overriddenLines.length) await audit(tx, { userId, action: 'price_override', ref: String(sale.number), detail: overriddenLines.join('، ') });
+      // an item that was never received (or whose cost was never typed) sells at a cost of zero, so the profit on it
+      // is unknown: the log keeps who sold it, when, which item and on which invoice
+      const blind = [...new Set(input.lines.map(l => l.itemId))].filter(x => (byId.get(x)?.costPiasters ?? 0) === 0);
+      if (blind.length)
+        await audit(tx, { userId, action: 'sale_zero_cost', ref: String(sale.number),
+          detail: `بيع بتكلفة صفر: ${blind.map(x => `${byId.get(x)!.name} (${input.lines.filter(l => l.itemId === x).reduce((a, l) => a + l.qty, 0)})`).join('، ')}` });
       if (cappedDisc > 0 && (overPctCap || overAmountCap))
         await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${cappedDisc / 100} على إجمالي ${grossAll / 100} (أكبر من ${capMode === 'AMOUNT' ? `${maxAmount / 100} جنيه` : `${maxPct}%`})`, amountPiasters: cappedDisc });
       return sale;

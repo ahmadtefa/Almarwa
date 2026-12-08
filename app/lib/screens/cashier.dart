@@ -339,7 +339,7 @@ class _CashierScreenState extends State<CashierScreen> {
     if (unit != null) {
       if (baseCost != null) _costs['${i['id']}:${unit['id']}'] = baseCost * (unit['factor'] as int? ?? 1);
       setState(() {
-        cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL');
+        cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL', blind: i['noReceiptOrValue'] == true);
         _markCurrent(i['id']);
         final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
         if (k >= 0) _scannedOk(cart.lines[k]);
@@ -357,7 +357,7 @@ class _CashierScreenState extends State<CashierScreen> {
       }
     }
     setState(() {
-      cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName);
+      cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName, blind: i['noReceiptOrValue'] == true);
       _markCurrent(i['id']);
       final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
       if (k >= 0) _scannedOk(cart.lines[k]);
@@ -1227,6 +1227,11 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     return Column(children: [
       header,
+      // a line with no cost behind it (never received, or its cost was never typed): one quiet line, no cost number
+      if (cart.hasBlind) Container(key: const Key('blindCostWarn'), width: double.infinity, color: Brand.warn.withValues(alpha: 0.12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: const Text('فيه صنف في الفاتورة من غير تكلفة (اتسلم من غير فاتورة أو تكلفته مش مكتوبة). البيع بيمشي عادي، بس الربح مش هيبان صح.',
+          style: TextStyle(fontSize: 12, color: Brand.warn))),
       Expanded(
         child: ListView.separated(
           itemCount: cart.lines.length,
