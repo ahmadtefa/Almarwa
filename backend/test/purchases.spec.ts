@@ -70,7 +70,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     const v = await request(h()).post('/purchases/1/void').set(auth()).send({ reason: 'غلط' });
     expect(v.status).toBe(400); expect(v.body.fix).toContain('مرتجع');
     const sugar = (await db.item.findFirst({ where: { name: 'سكر' } }))!;
-    const p = await request(h()).post('/purchases').set(auth()).send({ lines: [{ itemId: sugar.id, qty: 5, costPiasters: 300 }] });
+    const p = await request(h()).post('/purchases').set(auth()).send({ paySource: 'OUTSIDE', lines: [{ itemId: sugar.id, qty: 5, costPiasters: 300 }] });
     expect(p.status).toBe(201);
     const v2 = await request(h()).post('/purchases/2/void').set(auth()).send({ reason: 'اتسجلت غلط' });
     expect(v2.status).toBe(201); expect(v2.body.status).toBe('VOID');
@@ -270,7 +270,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   it('purchase return takes units out at their line cost and recalculates the average', async () => {
     const oil = (await request(h()).post('/items').set(auth()).send({ name: 'زيت', pricePiasters: 1000, costPiasters: 400 })).body;
     await request(h()).post('/stock/receive').set(auth()).send({ itemId: oil.id, qty: 10 }).expect(201); // 10 @ 400
-    const p = await request(h()).post('/purchases').set(auth()).send({ lines: [{ itemId: oil.id, qty: 10, costPiasters: 700 }] }).expect(201); // 20 @ 550
+    const p = await request(h()).post('/purchases').set(auth()).send({ paySource: 'OUTSIDE', lines: [{ itemId: oil.id, qty: 10, costPiasters: 700 }] }).expect(201); // 20 @ 550
     let it = (await db.item.findUnique({ where: { id: oil.id } }))!;
     expect(it.costPiasters).toBe(550);
     const full = await db.purchase.findFirst({ where: { number: p.body.number }, include: { lines: true } });
@@ -281,7 +281,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     expect(it.stock).toBe(15); expect(it.costPiasters).toBe(500);
     // voiding an invoice whose goods were sold is refused and points to a purchase return
     const t = { Authorization: `Bearer ${(await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' })).body.token}` };
-    const p2 = await request(h()).post('/purchases').set(auth()).send({ lines: [{ itemId: oil.id, qty: 5, costPiasters: 500 }] }).expect(201);
+    const p2 = await request(h()).post('/purchases').set(auth()).send({ paySource: 'OUTSIDE', lines: [{ itemId: oil.id, qty: 5, costPiasters: 500 }] }).expect(201);
     await request(h()).post('/sales').set(t).send({ lines: [{ itemId: oil.id, qty: 16 }] }).expect(201); // 20 - 16 = 4 left
     const v = await request(h()).post(`/purchases/${p2.body.number}/void`).set(auth()).send({ reason: 'غلط' });
     expect(v.status).toBe(400); expect(v.body.fix).toContain('مرتجع شراء');
@@ -313,7 +313,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     await request(h()).post('/sales').set(t).send({ lines: [{ itemId: beans.id, qty: 2 }] }).expect(201); // stock 1
     const open2 = (await request(h()).get('/alerts').set(auth())).body;
     expect(open2.count).toBe(1);
-    await request(h()).post('/purchases').set(auth()).send({ lines: [{ itemId: beans.id, qty: 10, costPiasters: 100 }] }).expect(201);
+    await request(h()).post('/purchases').set(auth()).send({ paySource: 'OUTSIDE', lines: [{ itemId: beans.id, qty: 10, costPiasters: 100 }] }).expect(201);
     expect((await request(h()).get('/alerts').set(auth())).body.count).toBe(0);
     const hist2 = (await request(h()).get('/alerts/history').set(auth())).body;
     expect(hist2[0].how).toBe('PURCHASE'); expect(hist2[0].purchaseNumber).toBeTruthy();
