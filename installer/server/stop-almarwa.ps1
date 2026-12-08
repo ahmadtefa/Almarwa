@@ -70,6 +70,14 @@ try {
   foreach ($name in @('almarwa-node', 'almarwa_lite')) {
     foreach ($p in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) { $apps += $p; Stop-One $p }
   }
+  # 2b) the tray icon under the clock (a hidden powershell running almarwa-tray.ps1)
+  try {
+    foreach ($w in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like '*almarwa-tray.ps1*' })) {
+      $tp = Get-Process -Id $w.ProcessId -ErrorAction SilentlyContinue
+      if ($tp) { $apps += $tp; Stop-One $tp }
+    }
+  } catch { }
   Wait-Exit $apps 15
 } catch {
   # never fail the install or the uninstall from here: worst case the Setup shows its own "close these programs" prompt

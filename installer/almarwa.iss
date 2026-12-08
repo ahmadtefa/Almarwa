@@ -50,10 +50,14 @@ Source: "{#VCRuntimeDir}\msvcp140.dll,{#VCRuntimeDir}\vcruntime140.dll,{#VCRunti
 Source: "{#VCRuntimeDir}\concrt140.dll,{#VCRuntimeDir}\msvcp140_1.dll,{#VCRuntimeDir}\msvcp140_2.dll,{#VCRuntimeDir}\msvcp140_atomic_wait.dll,{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
 ; used from [Code] before the old server is stopped (never installed from here; the copy under server\ is the installed one)
 Source: "server\stop-almarwa.ps1"; Flags: dontcopy
+; أمر إعادة تعيين كلمة مرور المالك في فولدر التثبيت (محلي بس، بيسأل عن كلمة المرور وهي مستخبية)
+Source: "server\reset-owner.cmd"; DestDir: "{app}"; Flags: ignoreversion; Tasks: server
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\almarwa_lite.exe"; IconFilename: "{app}\app_icon.ico"
 Name: "{commonstartup}\Almarwa Server"; Filename: "wscript.exe"; Parameters: """{app}\server\start-server.vbs"""; Tasks: server
+; الأيقونة تحت الساعة: نفس أمر إعادة التعيين من غير ما تفتح البرنامج
+Name: "{commonstartup}\Almarwa Server Tray"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\server\almarwa-tray.ps1"""; Tasks: server
 [Run]
 Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden skipifdoesntexist; StatusMsg: "تحديث أيقونات ويندوز..."
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Almarwa Lite"" dir=in action=allow protocol=TCP localport=3100-3109 profile=private"; Flags: runhidden; Tasks: server
