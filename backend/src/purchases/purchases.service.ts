@@ -96,7 +96,9 @@ export class PurchasesService {
       const total = lines.reduce((a, l) => a + l.amountPiasters, 0) + charges;
       const src: PaySource = input.paySource === 'DRAWER' || input.paySource === 'CREDIT' ? input.paySource
         : input.paySource === 'OUTSIDE' ? 'OUTSIDE'
-        : (input.paidPiasters ?? 0) > 0 || input.paidPiasters === undefined ? 'OUTSIDE' : 'CREDIT';
+        // a shop types the goods first and the money later: an empty paid amount is a full credit (آجل),
+        // and only a number the user wrote makes it cash. An explicit source still wins.
+        : (input.paidPiasters ?? 0) > 0 ? 'OUTSIDE' : 'CREDIT';
       if (src === 'CREDIT' && (input.paidPiasters ?? 0) > 0) fail('اخترت آجل ومع كده كتبت مبلغ مدفوع.', 'خلي المدفوع فاضي (صفر)، أو غيّر المصدر لـ«من الدرج» أو «من برّه الدرج».');
       const paid = src === 'CREDIT' ? 0 : (input.paidPiasters ?? total);
       if (!Number.isInteger(paid) || paid < 0 || paid > total) fail('المدفوع غير صحيح.', 'المدفوع من صفر لحد إجمالي الفاتورة. الباقي بينزل على حساب المورد.');
