@@ -275,6 +275,11 @@ jobs:
           KillAll $d2
           if ($fail.Count) { $fail | ForEach-Object { Write-Host "FAIL $_" }; throw "legacy-encoding checks failed" }
           Write-Host "legacy-encoding checks ok"
+      - name: Installer checks (runtime files present, one file per Source line)
+        shell: pwsh
+        run: |
+          node installer\check-runtime.mjs
+          node installer\almarwa-iss.test.mjs
       - name: Build Setup (single file)
         shell: pwsh
         env: { APP_VERSION: '0.1.${{ github.run_number }}' }

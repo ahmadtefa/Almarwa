@@ -5,8 +5,6 @@
 ; (app/windows/CMakeLists.txt) وبتتنسخ من نسخة الأداة اللي بنت البرنامج، مش من System32.
 ; جهاز ويندوز نضيف من غير الـredistributable بيفتح البرنامج ويقول VCRUNTIME140_1.dll مش موجود من غير الملفات دي.
 #define VCRuntimeDir "..\app\build\windows\x64\runner\Release"
-#define VCRuntimeRequired "msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll"
-#define VCRuntimeAlso "concrt140.dll,msvcp140_1.dll,msvcp140_2.dll,msvcp140_atomic_wait.dll,msvcp140_codecvt_ids.dll"
 
 ; حزمة من غير الملفات دي = برنامج مش بيفتح عند الناس. البناء بيقف هنا وبيقول السبب.
 #if !FileExists(VCRuntimeDir + "\msvcp140.dll")
@@ -44,10 +42,23 @@ Source: "stage\server\*"; DestDir: "{app}\server"; Excludes: "public-key.pem"; F
 ; the vendor public key is always rewritten, also on an upgrade, so an older key can never stay behind
 Source: "stage\server\backend\public-key.pem"; DestDir: "{app}\server\backend"; Flags: ignoreversion; Tasks: server
 ; ملفات التشغيل جنب سيرفر البرنامج وجنب برامج قاعدة البيانات: جهاز نضيف من غير الـredistributable بيقف هنا كمان
-Source: "{#VCRuntimeDir}\msvcp140.dll,{#VCRuntimeDir}\vcruntime140.dll,{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server"; Flags: ignoreversion; Tasks: server
-Source: "{#VCRuntimeDir}\concrt140.dll,{#VCRuntimeDir}\msvcp140_1.dll,{#VCRuntimeDir}\msvcp140_2.dll,{#VCRuntimeDir}\msvcp140_atomic_wait.dll,{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
-Source: "{#VCRuntimeDir}\msvcp140.dll,{#VCRuntimeDir}\vcruntime140.dll,{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion; Tasks: server
-Source: "{#VCRuntimeDir}\concrt140.dll,{#VCRuntimeDir}\msvcp140_1.dll,{#VCRuntimeDir}\msvcp140_2.dll,{#VCRuntimeDir}\msvcp140_atomic_wait.dll,{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+; كل ملف في سطر Source لوحده: Inno بياخد القيمة اللي بين علامتي التنصيص كمسار واحد، فقائمة مفصولة بفواصل تفشل بـ"Source file ... does not exist".
+Source: "{#VCRuntimeDir}\msvcp140.dll"; DestDir: "{app}\server"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\vcruntime140.dll"; DestDir: "{app}\server"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\concrt140.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_1.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_2.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_atomic_wait.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\vcruntime140.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\vcruntime140_1.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion; Tasks: server
+Source: "{#VCRuntimeDir}\concrt140.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_1.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_2.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_atomic_wait.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
+Source: "{#VCRuntimeDir}\msvcp140_codecvt_ids.dll"; DestDir: "{app}\server\backend\node_modules\@embedded-postgres\windows-x64\native\bin"; Flags: ignoreversion skipifsourcedoesntexist; Tasks: server
 ; used from [Code] before the old server is stopped (never installed from here; the copy under server\ is the installed one)
 Source: "server\stop-almarwa.ps1"; Flags: dontcopy
 [Icons]
