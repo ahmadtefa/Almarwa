@@ -36,15 +36,50 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   Map<String, dynamic>? done;
   List<ReceiptLine> doneLines = [];
   int? clientSeq;
+  // the day's receipts, newest sale first: the cashier picks one instead of typing its number
+  DateTime day = DateTime.now();
+  List<Map<String, dynamic>> daySales = [];
+  bool dayBusy = false;
+  bool _autoPicked = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.initial != null) { box.text = '${widget.initial}'; WidgetsBinding.instance.addPostFrameCallback((_) => _find()); }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadDay());
   }
 
   @override
   void dispose() { box.dispose(); focus.dispose(); super.dispose(); }
+
+  String get _dayParam => '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
+  /// The receipts of [day], newest first. One receipt on the day picks itself: the cashier does not choose from a list of one.
+  Future<void> _loadDay() async {
+    setState(() => dayBusy = true);
+    final r = await guard(context, () => widget.api.get('/sales/for-return?date=$_dayParam'));
+    if (!mounted) return;
+    final rows = r is List ? r.map((e) => Map<String, dynamic>.from(e as Map)).toList() : <Map<String, dynamic>>[];
+    setState(() { daySales = rows; dayBusy = false; });
+    if (!_autoPicked && rows.length == 1 && sale == null && done == null) {
+      _autoPicked = true;
+      box.text = '${rows.first['number']}';
+      await _find();
+    }
+  }
+
+  Future<void> _pickDay() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(now.year - 3), lastDate: now, helpText: 'فواتير يوم');
+    if (picked == null || !mounted) return;
+    setState(() { day = picked; _autoPicked = false; });
+    await _loadDay();
+  }
+
+  Future<void> _open(int number) async {
+    box.text = '$number';
+    await _find();
+  }
 
   Future<void> _find() async {
     final n = parseInvoiceNumber(box.text);
@@ -96,6 +131,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
         named.add(ReceiptLine('${l['item']['name']}${l['unitName'] != null ? ' (${l['unitName']})' : ''}', fmtQty(_isW(l), e.value), l['unitPricePiasters'], per['amountPiasters'] as int));
       }
       setState(() { done = r as Map<String, dynamic>; doneLines = named; });
+      _loadDay();
       _print(auto: true);
     } on ApiError catch (e) {
       if (e.status == 403 && e.message.contains('موافقة')) {
@@ -170,10 +206,46 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
           const SizedBox(width: 8),
           FilledButton(key: const Key('findInvoice'), onPressed: _find, child: const Text('بحث')),
         ]))),
+        if (sale == null && done == null) ..._dayList(cs),
         if (sale != null && done == null) ..._invoice(cs),
         if (done != null) ..._doneView(cs),
       ]))),
     );
+  }
+
+  /// Today's receipts, newest sale first: number, time and total on one row, and a tap opens the receipt.
+  List<Widget> _dayList(ColorScheme cs) {
+    final today = DateTime.now();
+    final isToday = day.year == today.year && day.month == today.month && day.day == today.day;
+    final label = isToday ? 'فواتير النهارده' : 'فواتير يوم ${day.day}/${day.month}/${day.year}';
+    return [
+      const SizedBox(height: 8),
+      Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ListTile(
+          title: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text('من الأحدث للأقدم. اضغط على الفاتورة ترجع منها.'),
+          trailing: IconButton(key: const Key('retPickDay'), tooltip: 'اختار يوم تاني', icon: const Icon(Icons.calendar_month), onPressed: dayBusy ? null : _pickDay),
+        ),
+        const Divider(height: 1),
+        if (dayBusy) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+        if (!dayBusy && daySales.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('مفيش فواتير في اليوم ده. اكتب رقم الفاتورة فوق لو معاك الإيصال.', key: Key('retNoSales'))),
+        if (!dayBusy)
+          for (final s in daySales)
+            ListTile(
+              key: Key('retSale-${s['number']}'),
+              leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Text('${s['number']}', style: const TextStyle(fontSize: 11))),
+              title: Text('فاتورة ${fmtInvNo(s['number'])} - ${fmtMoney(s['totalPiasters'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('${_clock(DateTime.parse('${s['at']}').toLocal())} · ${s['lineCount']} صنف${s['returned'] == true ? ' · اترجع جزء منها' : ''}'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () => _open(s['number'] as int),
+            ),
+      ])),
+    ];
+  }
+
+  String _clock(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    return '$h:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'ص' : 'م'}';
   }
 
   List<Widget> _invoice(ColorScheme cs) {

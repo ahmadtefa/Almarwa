@@ -20,6 +20,8 @@ export class SalesController {
       customer: customer?.trim() || undefined, amountPiasters: amount ? Math.round(Number(amount) * 100) : undefined, limit: limit ? Number(limit) : undefined });
   }
   @Get('sales/mine/last') mine(@Req() r: any) { return this.s.lastOf(r.user.sub); }
+  // before the number route: the returns screen asks for a day of receipts, not one receipt
+  @Need('return') @Get('sales/for-return') forReturn(@Query('date') date?: string, @Query('number') number?: string) { return this.s.forReturn(date, number ? Number(number) : undefined); }
   @Get('sales/:number') get(@Param('number', ParseIntPipe) n: number) { return this.s.byNumber(n); }
   @Get('shift') cur(@Req() r: any) { return this.sh.current(r.user.sub); }
   /** The cashier's own open shift: totals and what the drawer should hold (unless the owner turned this off in Settings). */

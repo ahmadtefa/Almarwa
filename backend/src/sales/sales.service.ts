@@ -9,6 +9,7 @@ import { AuthService } from '../auth/auth.service';
 import { can } from '../auth/permissions';
 import { normalisePhone } from '../common/phone';
 import { audit } from '../common/audit';
+import { businessDate } from '../kayan/kayan-map';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -415,6 +416,25 @@ export class SalesService {
     const { returns, passwordHash, ...rest } = s as any;
     // paidPiasters = what the customer actually paid toward the bill (the invoice screen and the receipt read it)
     return { ...rest, paidPiasters: s.totalPiasters - s.creditPiasters, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
+  }
+
+  /**
+   * One shop day of receipts, newest sale first, for the returns screen: the
+   * cashier picks the receipt instead of typing its number. The order is the
+   * invoice number itself - eight digits, numeric, so the newest sale is always
+   * the first row - and never the amount or a name.
+   */
+  async forReturn(date?: string, number?: number) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date ?? '')) ? String(date) : businessDate(new Date());
+    const start = new Date(`${day}T00:00:00`);
+    if (isNaN(start.getTime())) fail('التاريخ غير صحيح.', 'اختار اليوم من التقويم.');
+    const rows = await this.db.sale.findMany({
+      where: { activityId: act(), at: { gte: start, lt: new Date(start.getTime() + 86400000) }, status: { not: 'VOID' }, ...(number ? { number } : {}) },
+      orderBy: { number: 'desc' },
+      take: 200,
+      select: { number: true, at: true, totalPiasters: true, creditPiasters: true, _count: { select: { lines: true, returns: true } } },
+    });
+    return rows.map((r) => ({ number: r.number, at: r.at, totalPiasters: r.totalPiasters, creditPiasters: r.creditPiasters, lineCount: r._count.lines, returned: r._count.returns > 0 }));
   }
 
   /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */
