@@ -408,6 +408,10 @@ async function ensureCashAccount(token) {
           body: JSON.stringify({
             code: 'CHIPS', nameAr: OFFICE_ITEM, unit: 'قطعة', barcode: ITEM_BARCODE,
             salePrice: '10.00', purchasePrice: '7.00', openingQuantity: '50', openingUnitCost: '7.00',
+            // Into the shelf the till sells from. Left to the office's own
+            // default, the 50 lands on another shelf and the till has nothing
+            // to sell - which is the office being right, and the run wrong.
+            ...(device?.warehouseId ? { openingWarehouseId: device.warehouseId } : {}),
           }),
         });
         officeItemId = made?.id || made?.item?.id;
