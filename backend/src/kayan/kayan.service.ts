@@ -283,6 +283,8 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       lastError: (await this.get(K.lastError)) || null,
       companyCode: (await this.get(K.companyCode)) || '',
       needsCompanyCode: (await this.get(K.needCompanyCode)) === '1',
+      // the office sends its warehouses only to a device whose user may see them: nothing arrives, nothing is shown
+      canSeeWarehouses: (await this.warehouses()).length > 0,
       queue, returns, overwrites,
     };
   }
