@@ -145,8 +145,12 @@ describe('Lite paired with the office (1068 v3)', () => {
     online = false;
     expect((await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 })).status).toBe(201);
     online = true;
-    const before = await db.kayanSale.findMany({ select: { clientKey: true, status: true, tries: true } });
     price = '75.0000';
+    // The first read after pairing reconciles the whole shop, and a reconcile sends what waits: that is
+    // the design (a till that comes back with work waiting does not sit on it until a person notices).
+    // Do it once here, so what is measured below is the plain read that runs every thirty seconds.
+    await kayan.fullSync();
+    const before = await db.kayanSale.findMany({ select: { clientKey: true, status: true, tries: true } });
     pushes = 0;
     await kayan.refresh();
     // the read posts nothing and changes no queue row: sending is the queue's job
