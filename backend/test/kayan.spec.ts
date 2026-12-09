@@ -8,6 +8,10 @@ import { KayanService } from '../src/kayan/kayan.service';
 import { kayanBadgeHash, toKayanSale, normalizeServerUrl, businessDate } from '../src/kayan/kayan-map';
 
 /** The optional KAYAN connection: Lite is itself until paired, sells with the router down, and KAYAN wins what it owns. */
+// These specs watch the queue and the send paths one at a time, so the automatic send that a sale triggers is
+// off here; the send that happens the moment a sale is recorded is what test/live_sync.spec.ts covers.
+process.env.KAYAN_SYNC = 'off';
+
 describe('Lite connected to a KAYAN server (optional)', () => {
   let app: INestApplication, db: PrismaService, h: any, kayan: KayanService, tok = '', teaId = 0, localOnlyId = 0, sugarId = 0;
   const COMPANY = 'company-uuid-1';
@@ -253,7 +257,14 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     // The office's item carries a code and no barcode; the till's own item
     // carries the same code.
     // The copy the till pulled knows the office's item only if KAYAN sends it.
-    await db.companyItem.create({ data: { activityId: 1, kayanId: 'k-sugar', code: 'SUG-1', barcode: null, nameAr: 'سكر', pricePiasters: 500, stock: 10 } });
+    // Written as an upsert, not a create: a run that stopped before its own clean-up at the end of this test used to
+    // leave the row behind and make the next run fail on the unique key instead of on the thing it is testing.
+    const sugar = { code: 'SUG-1', barcode: null, nameAr: 'سكر', pricePiasters: 500, stock: 10, active: true };
+    await db.companyItem.upsert({
+      where: { activityId_kayanId: { activityId: 1, kayanId: 'k-sugar' } },
+      create: { activityId: 1, kayanId: 'k-sugar', ...sugar },
+      update: sugar,
+    });
     received = [];
     await post('/sales', { lines: [{ itemId: sugarId, qty: 1 }], cashPiasters: 500 }).expect(201);
     await kayan.sync();

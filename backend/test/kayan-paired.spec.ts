@@ -88,6 +88,19 @@ describe('Lite paired with the office (1068 v3)', () => {
   });
   afterAll(async () => { await app.close(); });
 
+  // The till sends a sale the moment it is recorded, so a test that measures a send path on its own first lets that
+  // automatic send finish. Nothing about the product changes here: this only makes the measurement quiet.
+  const settle = async () => {
+    for (let i = 0; i < 300; i++) {
+      const busy = (kayan as any).busy === true;
+      const waiting = (await db.kayanSale.count({ where: { status: 'PENDING' } })) + (await db.kayanReturn.count({ where: { status: 'PENDING' } }));
+      const lastSale = Number((await db.setting.findUnique({ where: { key: 'kayanLastSaleId' } }))?.value ?? 0);
+      const newest = (await db.sale.findFirst({ orderBy: { id: 'desc' }, select: { id: true } }))?.id ?? 0;
+      if (!busy && waiting === 0 && newest <= lastSale) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
   it('standalone: items are the shop\'s own, and the edit doors are open (6.1)', async () => {
     const made = await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 4500, costPiasters: 3000 });
     expect(made.status).toBe(201);
@@ -106,7 +119,10 @@ describe('Lite paired with the office (1068 v3)', () => {
     // it is not a display copy: a cashier sells it and the sale posts to the office
     const sale = await post('/sales', { lines: [{ itemId: item!.id, qty: 1 }], cashPiasters: 4500 });
     expect(sale.status).toBe(201);
-    pushes = 0; await kayan.sync();
+    // the sale goes by itself, exactly once; the read-then-send that follows finds nothing left to send
+    await settle();
+    expect(pushes).toBe(1);
+    await kayan.sync();
     expect(pushes).toBe(1);
   });
 
@@ -163,16 +179,17 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect(await db.kayanSale.count({ where: { status: 'PENDING' } })).toBe(0);
   });
 
-  it('a sale made after pairing leaves on the five-second tick, without anyone pressing send (5.2)', async () => {
+  it('a sale made after pairing leaves by itself, without anyone pressing send (5.2)', async () => {
     const item = (await db.item.findFirst({ where: { barcode: '7001' } }))!;
     const before = pushes;
     const made = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
     expect(made.status).toBe(201);
-    // nothing is queued yet: the queue is filled by the send itself
-    expect(await db.kayanSale.count({ where: { saleId: made.body.id } })).toBe(0);
-    await (kayan as any).pushIfDue();
+    // it leaves the moment it is recorded: nobody presses anything, and the tick that follows has nothing left to send
+    await settle();
     expect(pushes).toBe(before + 1);
     expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
+    await (kayan as any).pushIfDue();
+    expect(pushes).toBe(before + 1);
   });
 
   it('the five-second tick sends a sale with no request in flight (5.2)', async () => {
@@ -180,15 +197,21 @@ describe('Lite paired with the office (1068 v3)', () => {
     const before = pushes;
     const made = await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 7500 });
     expect(made.status).toBe(201);
-    // The timer is the one caller with no request behind it: the till's activity has to come from
-    // its own settings. Without that, the queue query is refused and the sale stays on the till.
+    await settle();
+    // The till sends a sale the moment it is recorded, so the receipt is put back in the queue exactly as a send that
+    // failed leaves it: the timer is then the one caller with no request behind it, and the till's activity has to
+    // come from its own settings. Without that, the queue query is refused and the sale stays on the till.
+    const queued = (await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!;
+    // a minute past its last try: the queue's own clock says it is due, which is the only thing the timer asks
+    await db.kayanSale.update({ where: { saleId: queued.saleId }, data: { status: 'PENDING', tries: 0, lastTryAt: new Date(Date.now() - 60_000) } });
+    const beforeTick = pushes;
     __testOnlySetDefaultActivity(null);
     try {
       await (kayan as any).pushIfDue();
     } finally {
       __testOnlySetDefaultActivity(1);
     }
-    expect(pushes).toBe(before + 1);
+    expect(pushes).toBe(beforeTick + 1);
     expect((await db.kayanSale.findFirst({ where: { saleId: made.body.id } }))!.status).toBe('SYNCED');
   });
 

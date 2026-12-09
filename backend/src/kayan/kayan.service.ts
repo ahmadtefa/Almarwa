@@ -87,6 +87,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
    * or a connection that has just come back. One run at a time, and it never throws.
    */
   nudge() {
+    // KAYAN_SYNC=off is the till's switch for «no automatic sending»: the timers already honour it, and a till with
+    // automatic sending off still sends when someone asks it to.
+    if (process.env.KAYAN_SYNC === 'off') return;
     // a sale recorded while a send is already running must not be lost: it goes as soon as that one ends
     if (this.busy) { this.nudgePending = true; return; }
     void this.pushIfDue(true)
