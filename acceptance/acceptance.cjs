@@ -358,10 +358,8 @@ async function ensureCashAccount(token) {
       await typeAny(office, ['الاسم (عربي)', 'Name (Arabic)'], 'كاشير الفرع');
       await typeAny(office, ['الاسم (إنجليزي)', 'Name (English)'], 'Branch till');
       await shot(office, '06-kayan-register-till-form');
-      // the two pickers: first warehouse and first cash account offered
-      for (const label of ['المخزن', 'Warehouse']) {
-        try { await office.getByText(label, { exact: false }).last().click({ timeout: 5000 }); await sleep(900); await office.keyboard.press('ArrowDown'); await office.keyboard.press('Enter'); await sleep(600); } catch { }
-      }
+      // Only the cash box is chosen: registering a till creates the till its own
+      // store, so the form asks for no warehouse at all.
       for (const label of ['الخزنة', 'Cash account', 'الخزينة']) {
         try { await office.getByText(label, { exact: false }).last().click({ timeout: 5000 }); await sleep(900); await office.keyboard.press('ArrowDown'); await office.keyboard.press('Enter'); await sleep(600); } catch { }
       }
@@ -369,20 +367,22 @@ async function ensureCashAccount(token) {
       await sleep(2500);
       await enableSemantics(office);
       const after = await bodyText(office);
-      registered = after.includes(deviceCode);
+      // The code is also what was typed into the form, so the form having closed
+      // is part of the proof that the office accepted the registration.
+      registered = after.includes(deviceCode) && !/تسجيل جهاز جديد|Register a till/.test(after);
     } catch (e) { log(`register via screen failed: ${e.message}`); }
 
     if (!registered && token) {
       // the form could not be driven: register through the same endpoint the form calls,
       // so the rest of the run still proves the pairing and the sale
       try {
-        const wh = await kayanApi(token, '/inventory/warehouses');
+        // No warehouse is named: the office makes the till its own store, and
+        // that is the shelf the rest of this run must see it sell from.
         const cash = await kayanApi(token, '/cash/accounts').catch(() => null);
-        const warehouseId = (Array.isArray(wh) ? wh : wh.items || wh.data || [])[0]?.id;
         const cashAccountId = (Array.isArray(cash) ? cash : (cash && (cash.items || cash.data)) || [])[0]?.id;
-        await kayanApi(token, '/pos/devices', { method: 'POST', body: JSON.stringify({ code: deviceCode, nameAr: 'كاشير الفرع', nameEn: 'Branch till', warehouseId, cashAccountId }) });
+        const made = await kayanApi(token, '/pos/devices', { method: 'POST', body: JSON.stringify({ code: deviceCode, nameAr: 'كاشير الفرع', nameEn: 'Branch till', cashAccountId }) });
         registered = true;
-        log(`registered through the API (warehouse ${warehouseId}, cash ${cashAccountId})`);
+        log(`registered through the API (its own store ${made?.device?.warehouseId ?? made?.warehouseId}, cash ${cashAccountId})`);
       } catch (e) { log(`api register failed: ${e.message}`); }
     }
     await shot(office, '07-kayan-till-registered');
