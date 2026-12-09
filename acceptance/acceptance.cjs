@@ -661,11 +661,14 @@ async function ensureCashAccount(token) {
       const receipt = await liteApi('GET', `/sales/${saleNumber}`, undefined, liteToken);
       const line = (receipt.lines || [])[0];
       if (!line) throw new Error('the receipt has no lines to return');
+      // Whatever the receipt holds: the run sells one piece, and a return may
+      // never ask for more than the line has left.
+      const qty = Math.max(1, Math.round(Number(line.qty) || 1));
       const recorded = await liteApi('POST', `/sales/${saleNumber}/return`, {
         clientKey: `ACC-RETURN-${saleNumber}-1`,
         reason: 'عميل رجّع صنف',
         method: 'CASH',
-        lines: [{ saleLineId: line.id, qty: 2 }],
+        lines: [{ saleLineId: line.id, qty }],
       }, liteToken);
       log(`the return recorded on the till: ${JSON.stringify(recorded).slice(0, 300)}`);
       // It leaves on the till's own five-second send; asking for one send now keeps the check off a race.
@@ -682,9 +685,9 @@ async function ensureCashAccount(token) {
       const tillAfter = after.get(String(devWarehouseId)) ?? null;
       const others = [...new Set([...before.keys(), ...after.keys()])].filter((w) => w !== String(devWarehouseId));
       const movedOthers = others.filter((w) => (before.get(w) ?? 0) !== (after.get(w) ?? 0));
-      const cameBack = tillBefore !== null && tillAfter !== null && tillAfter - tillBefore === 2;
+      const cameBack = tillBefore !== null && tillAfter !== null && tillAfter - tillBefore === qty;
       returnOk = !!sent && sent.status === 'SYNCED' && cameBack && movedOthers.length === 0;
-      returnNote = `the till's return ${sent ? sent.status : 'missing'}${sent && sent.number ? ` (#${sent.number})` : ''}; the till's shelf ${tillBefore} -> ${tillAfter} (want +2), ${others.length} other shelf(s) ${movedOthers.length ? `moved: ${movedOthers.join(', ')}` : 'unchanged'}`;
+      returnNote = `the till's return ${sent ? sent.status : 'missing'}${sent && sent.number ? ` (#${sent.number})` : ''} of ${qty}; the till's shelf ${tillBefore} -> ${tillAfter} (want +${qty}), ${others.length} other shelf(s) ${movedOthers.length ? `moved: ${movedOthers.join(', ')}` : 'unchanged'}`;
     } catch (e) { returnNote = `the return could not be proved: ${e.message}`; }
     await shot(office, '15b-kayan-after-return');
     step('5f. a return rung on the till comes back on its own shelf, and no other shelf moves', returnOk, returnNote);
