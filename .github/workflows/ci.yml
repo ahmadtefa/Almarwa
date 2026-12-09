@@ -87,6 +87,8 @@ jobs:
   windows-setup:
     runs-on: windows-latest
     needs: [flutter]
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -569,3 +571,20 @@ jobs:
           name: almarwa-lite-setup
           path: dist/Almarwa-Lite-Setup.exe
           retention-days: 7
+
+      - name: Publish the prerelease
+        # Only a deliberate dispatch publishes from this workflow: a push already publishes the
+        # fast build, and two different binaries must never sit under one tag.
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v0.1.0-lite-setup-${GITHUB_SHA::7}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
+              --title "Almarwa Lite v0.1.0 setup ${GITHUB_SHA::7}" \
+              --notes "Prerelease build of ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. CI run ${GITHUB_RUN_ID}, all jobs green."
+          fi
+          gh release upload "$tag" dist/Almarwa-Lite-Setup.exe --clobber

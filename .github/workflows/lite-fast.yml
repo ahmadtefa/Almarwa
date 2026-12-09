@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   fast-setup:
@@ -99,3 +99,20 @@ jobs:
           name: almarwa-lite-fast-setup
           path: dist/Almarwa-Lite-Setup.exe
           retention-days: 7
+
+      - name: Publish the prerelease
+        # A fast build publishes itself so a small change reaches the shop without a manual step.
+        # It is still a prerelease, and its notes say it is not the proven Setup.
+        if: github.ref == 'refs/heads/instinct/lite-final' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v0.1.0-lite-setup-${GITHUB_SHA::7}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
+              --title "Almarwa Lite v0.1.0 setup ${GITHUB_SHA::7}" \
+              --notes "Fast build of ${GITHUB_REF_NAME} at ${GITHUB_SHA::7}. Run ${GITHUB_RUN_ID}. Not the proven Setup: the full CI run is what proves install, upgrade and uninstall."
+          fi
+          gh release upload "$tag" dist/Almarwa-Lite-Setup.exe --clobber
