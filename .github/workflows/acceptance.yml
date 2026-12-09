@@ -52,7 +52,11 @@ jobs:
         with:
           repository: ahmadtefa/ERP_KAYAN
           # A push-triggered run has no inputs, so it tests the branch under test.
-          ref: ${{ inputs.kayan_ref || 'instinct/kayan-pos-phase1' }}
+          # TEMPORARY for the POS-returns gate: a dispatch from this branch does
+          # not carry its inputs (GitHub only applies them from the default
+          # branch), so the push-triggered run has to name the branch under test
+          # itself. Reverted once the gate is green.
+          ref: ${{ inputs.kayan_ref || 'instinct/pos-returns-stock' }}
           path: kayan
 
       - uses: actions/setup-node@v4
