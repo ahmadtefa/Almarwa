@@ -701,7 +701,10 @@ async function ensureCashAccount(token) {
       const movedOthers = others.filter((w) => (before.get(w) ?? 0) !== (after.get(w) ?? 0));
       const cameBack = tillBefore !== null && tillAfter !== null && tillAfter - tillBefore === qty;
       returnOk = !!sent && sent.status === 'SYNCED' && cameBack && movedOthers.length === 0;
-      returnNote = `the till's return ${sent ? sent.status : 'missing'}${sent && sent.number ? ` (#${sent.number})` : ''} of ${qty}; the till's shelf ${tillBefore} -> ${tillAfter} (want +${qty}), ${others.length} other shelf(s) ${movedOthers.length ? `moved: ${movedOthers.join(', ')}` : 'unchanged'}`;
+      // The office's own words when it does not take the return: a status alone
+      // says the goods came back but not why the document was held.
+      const why = sent && sent.reason ? ` (${sent.reason}${sent.message ? `: ${sent.message}` : ''})` : '';
+      returnNote = `the till's return ${sent ? sent.status : 'missing'}${sent && sent.number ? ` (#${sent.number})` : ''} of ${qty}${why}; the till's shelf ${tillBefore} -> ${tillAfter} (want +${qty}), ${others.length} other shelf(s) ${movedOthers.length ? `moved: ${movedOthers.join(', ')}` : 'unchanged'}`;
     } catch (e) { returnNote = `the return could not be proved: ${e.message}`; }
     await shot(office, '15b-kayan-after-return');
     step('5f. a return rung on the till comes back on its own shelf, and no other shelf moves', returnOk, returnNote);
