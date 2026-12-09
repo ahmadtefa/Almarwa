@@ -687,20 +687,29 @@ async function ensureCashAccount(token) {
       log(`the return recorded on the till: ${JSON.stringify(recorded).slice(0, 300)}`);
       // It leaves on the till's own five-second send; asking for one send now keeps the check off a race.
       try { await liteApi('POST', '/kayan/sync', {}, liteToken); } catch (e) { log(`kayan sync: ${e.message}`); }
+      // The till answers a return in one of two places: while the office still
+      // owes it an answer the row waits in `returns`, and once the office has
+      // taken it the row leaves that queue and is kept in the till's own log.
+      // A finished return is read from the log, never from the queue.
       let status = null;
+      let sent = null;
       for (let i = 0; i < 15; i++) {
         status = await liteApi('GET', '/kayan/status', undefined, liteToken);
-        const rows = (status && status.returns) || [];
-        if (rows.some((r) => r.status === 'SYNCED')) break;
+        const done = ((status && status.log) || []).filter((row) => row.kind === 'return' && row.status === 'ok');
+        if (done.length) { sent = { status: 'ok', number: done[done.length - 1].ref ?? null }; break; }
+        const stopped = ((status && status.returns) || []).find((r) => r.status !== 'PENDING' && r.status !== 'SYNCED');
+        if (stopped) {
+          sent = { status: stopped.status, number: stopped.number ?? null, reason: stopped.reason, message: stopped.message };
+          break;
+        }
         await sleep(2000);
       }
-      const sent = ((status && status.returns) || [])[0] || null;
       const after = await shelves();
       const tillAfter = after.get(String(devWarehouseId)) ?? null;
       const others = [...new Set([...before.keys(), ...after.keys()])].filter((w) => w !== String(devWarehouseId));
       const movedOthers = others.filter((w) => (before.get(w) ?? 0) !== (after.get(w) ?? 0));
       const cameBack = tillBefore !== null && tillAfter !== null && tillAfter - tillBefore === qty;
-      returnOk = !!sent && sent.status === 'SYNCED' && cameBack && movedOthers.length === 0;
+      returnOk = !!sent && sent.status === 'ok' && cameBack && movedOthers.length === 0;
       // The office's own words when it does not take the return: a status alone
       // says the goods came back but not why the document was held.
       const why = sent && sent.reason ? ` (${sent.reason}${sent.message ? `: ${sent.message}` : ''})` : '';
