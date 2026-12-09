@@ -412,6 +412,16 @@ async function ensureCashAccount(token) {
         });
         officeItemId = made?.id || made?.item?.id;
         log(`the office's item ${officeItemId} with 50 opening in warehouse ${targetWarehouseId}; the till sells from ${device?.warehouseId}${targetWarehouseId && device?.warehouseId && targetWarehouseId !== device.warehouseId ? ' (MISMATCH)' : ''}`);
+        // Where the office actually holds the 50, shelf by shelf: the till can
+        // only sell what the shelf it sells from really holds, and a reading of
+        // the till alone cannot tell "the office put it elsewhere" from "the
+        // till never heard about it".
+        try {
+          const stock = await kayanApi(token, `/inventory/stock/by-warehouse?warehouseId=${device?.warehouseId}`);
+          const rows = Array.isArray(stock) ? stock : stock.items || stock.rows || stock.data || [];
+          const row = rows.find((r) => String(r.itemId) === String(officeItemId));
+          log(`the office's shelves for the item: ${JSON.stringify(row || rows.slice(0, 3)).slice(0, 500)}`);
+        } catch (e) { log(`office stock read: ${e.message}`); }
       } catch (e) { log(`the office's item: ${e.message}`); }
     }
 
