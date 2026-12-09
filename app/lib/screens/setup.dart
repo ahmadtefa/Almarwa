@@ -64,7 +64,7 @@ class _SetupScreenState extends State<SetupScreen> {
       return;
     }
     try {
-      await widget.api.post('/auth/change-password', {'oldPassword': oldPw.text, 'newPassword': newPw.text});
+      await widget.api.changePassword(oldPw.text, newPw.text);
       if (!mounted) return;
       setState(() => pwdDone = true);
       toast(context, 'اتحفظت كلمة المرور. خد بالك منها، دي اللي هتدخل بيها.');

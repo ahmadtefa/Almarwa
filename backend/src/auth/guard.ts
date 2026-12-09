@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
 import { isLocalAddress } from '../common/net';
+import { isLive } from './sessions';
 import { Perm, PERM_LABEL, can, permsOf } from './permissions';
 
 export const OwnerOnly = () => SetMetadata('need', 'owner');
@@ -33,6 +34,7 @@ export class AuthGuard implements CanActivate {
     return (await this.db.user.count({ where: { role: 'OWNER', mustChangePassword: true } })) > 0;
   }
 
+
   async canActivate(ctx: ExecutionContext) {
     const h = [ctx.getHandler(), ctx.getClass()];
     const req = ctx.switchToHttp().getRequest();
@@ -47,6 +49,10 @@ export class AuthGuard implements CanActivate {
     if (!u || !u.active) fail('الحساب موقوف.', 'اطلب من صاحب المحل يفعّله.', 401);
     req.user.role = u.role;
     req.user.perms = permsOf(u);
+    // A password change, a reset or a sign-out ends the sessions that came before it, so a token copied off the
+    // machine stops working instead of staying good for its twelve hours.
+    if (!(await isLive(this.db, u.id, req.user.jti)))
+      fail('الجلسة دي انتهت.', 'سجّل الدخول من جديد.', 401);
     if (u.mustChangePassword && req.user.pin !== true && !this.ref.getAllAndOverride('allowMustChange', h)) // a PIN session: the PIN itself is the owner's credential
       fail('لازم تغيّر كلمة المرور قبل ما تكمل.', 'افتح «تغيير كلمة المرور» واكتب كلمة جديدة.', 403);
     // expired licence: read-only (viewing, reports, backup, activation still work)

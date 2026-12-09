@@ -19,6 +19,10 @@ export class DbErrorsFilter implements ExceptionFilter {
       const fix = 'اتأكد إنك فاتح النشاط الصح من القائمة فوق، وإن الصنف أو العميل أو التصنيف من نفس النشاط، وجرّب تاني.';
       return res.status(HttpStatus.BAD_REQUEST).json({ message: `${what} ${fix}`, what, fix });
     }
+    if (e?.type === 'entity.too.large' || e?.status === 413 || e?.statusCode === 413) {
+      const what = 'الطلب أكبر من المسموح.', fix = 'ملف نسخة احتياطية كبير بيترفع من شاشة النسخ الاحتياطي. أي حاجة تانية لازم تكون أصغر من 5 ميجا.';
+      return res.status(HttpStatus.PAYLOAD_TOO_LARGE).json({ message: `${what} ${fix}`, what, fix });
+    }
     if (e?.code === 'P2025') {
       const what = 'السجل ده مش موجود في النشاط المفتوح.', fix = 'اتأكد إنك فاتح النشاط الصح من القائمة فوق، وحدّث الصفحة وجرّب تاني.';
       return res.status(HttpStatus.NOT_FOUND).json({ message: `${what} ${fix}`, what, fix });

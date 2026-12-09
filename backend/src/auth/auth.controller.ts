@@ -11,7 +11,9 @@ export class AuthController {
   /** الكود اللي اتقرأ على القارئ كارت دخول كاشير ولا باركود صنف؟ من غير ما يسجّل دخول أو يغيّر حد. */
   @Get('badge-check') badgeCheck(@Query('code') code: string) { return this.s.badgeCheck(code); }
   @Public() @Post('switch') switchLogin(@Body() b: { userId: number; pin: string }, @Req() r: any) { return this.s.switchLogin(Number(b?.userId), b?.pin, r.ip); }
-  @AllowMustChange() @Post('change-password') change(@Body() b: any, @Req() r: any) { return this.s.changePassword(r.user.sub, b.oldPassword, b.newPassword); }
+  @AllowMustChange() @Post('change-password') change(@Body() b: any, @Req() r: any) { return this.s.changePassword(r.user.sub, b.oldPassword, b.newPassword, r.user.jti); }
+  /** الخروج: الجلسة بتتقفل على السيرفر كمان، مش في التطبيق بس. */
+  @Post('logout') logout(@Req() r: any) { return this.s.logout(r.user.sub); }
   @Need('users') @Post('users') create(@Body() b: any) { return this.s.createUser(b.username, b.password, b.fullName, b.role ?? 'CASHIER', b.job, b.perms, b.pin); }
 }
 

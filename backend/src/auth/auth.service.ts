@@ -8,6 +8,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { fail } from '../common/errors';
 import { Role, Job, JOB_PERMS, ROLE_PERMS, TICKABLE, permsOf } from './permissions';
 import { audit } from '../common/audit';
+import { addSession, endSessions, newSessionId } from './sessions';
 import { normalizeName, tidyName, latinDigits } from '../common/names';
 
 import { AttemptLimiter } from './attempt-limiter';
@@ -51,7 +52,7 @@ export class AuthService implements OnModuleInit {
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
     }
     this.loginByName.clear(pair);
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
+    return { token: await this.signIn(u), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
   /** Passwords are kept exactly as typed (spaces and Arabic included): no trim, no normalising. Only too short, or nothing but spaces, is refused. */
@@ -163,6 +164,7 @@ export class AuthService implements OnModuleInit {
       else data.pinHash = await bcrypt.hash(pin, 10);
     }
     await this.db.user.update({ where: { id }, data });
+    if (b.password !== undefined) await endSessions(this.db, id, null); // whoever knew the old password is out
     await audit(this.db, { userId: actorId, action: 'user_update', detail: `تعديل المستخدم «${u!.fullName}» (${u!.username})` });
     return (await this.listUsers()).find(x => x.id === id);
   }
@@ -187,7 +189,7 @@ export class AuthService implements OnModuleInit {
     }
     this.pinFails.delete(ip);
     // pin: true tells the guard this session came from the owner's PIN, so the forced password change does not apply
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role, pin: true }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
+    return { token: await this.signIn(u, { pin: true }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
   }
 
   /** Owner assigns a card: a code typed or scanned from a card he printed, or one generated here (shown once). */
@@ -241,7 +243,7 @@ export class AuthService implements OnModuleInit {
       fail(u && !u.active ? 'الحساب موقوف.' : 'الكارت ده مش معروف أو اتلغى.', 'كلّم صاحب المحل علشان يصدر كارت جديد، أو ادخل باسم المستخدم وكلمة المرور.', 401);
     }
     this.cardFails.delete(ip);
-    return { token: await this.jwt.signAsync({ sub: u.id, role: u.role }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
+    return { token: await this.signIn(u), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
   }
 
   /** Verifies an owner or manager login (used to approve a cashier's large return). */
@@ -258,7 +260,7 @@ export class AuthService implements OnModuleInit {
     return u!.id;
   }
 
-  async changePassword(userId: number, oldPassword: string, newPassword: string) {
+  async changePassword(userId: number, oldPassword: string, newPassword: string, currentSession?: string) {
     const u = await this.db.user.findUnique({ where: { id: userId } });
     if (!u || !(await bcrypt.compare(oldPassword ?? '', u.passwordHash)))
       fail('كلمة المرور الحالية غير صحيحة.', 'اكتب كلمة المرور الحالية كما هي.');
@@ -267,6 +269,23 @@ export class AuthService implements OnModuleInit {
     if (newPassword === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
     if (newPassword === oldPassword) fail('كلمة المرور الجديدة نفس القديمة.', 'اختار كلمة مرور مختلفة.');
     await this.db.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(newPassword, 10), mustChangePassword: false } });
+    // every other session ends here; the one that chose the new password keeps going. A session from before this
+    // build has no id of its own, so it gets a new token to continue with.
+    const keep = currentSession ?? newSessionId();
+    await endSessions(this.db, userId, keep);
+    return currentSession ? { ok: true } : { ok: true, token: await this.jwt.signAsync({ sub: userId, role: u.role, jti: keep }) };
+  }
+
+  /** A token for this user, with its own id on the user's list of open sessions so it can be ended later. */
+  private async signIn(u: { id: number; role: Role }, extra: Record<string, unknown> = {}) {
+    const jti = newSessionId();
+    await addSession(this.db, u.id, jti);
+    return this.jwt.signAsync({ sub: u.id, role: u.role, jti, ...extra });
+  }
+
+  /** Signing out: the till forgets the token, and the server refuses it from now on. */
+  async logout(userId: number) {
+    await endSessions(this.db, userId, null);
     return { ok: true };
   }
 }

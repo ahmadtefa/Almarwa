@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -184,6 +185,8 @@ class Api {
   Uint8List? photo; // own profile picture, in memory only
 
   void logout() {
+    // ends the session on the server too, so a token copied off this machine stops working at once
+    if (token != null) unawaited(post('/auth/logout', const {}).catchError((_) => null));
     photo = null;
     images.clear();
     activityId = null;
@@ -224,7 +227,9 @@ class Api {
   }
 
   Future<void> changePassword(String oldP, String newP) async {
-    await post('/auth/change-password', {'oldPassword': oldP, 'newPassword': newP});
+    final d = await post('/auth/change-password', {'oldPassword': oldP, 'newPassword': newP});
+    // the change ends the sessions the server knew about, and hands back the one to keep using
+    if (d is Map && d['token'] != null) token = '${d['token']}';
     mustChangePassword = false;
   }
 }

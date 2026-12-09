@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mountWeb } from './web';
+import { harden } from './hardening';
 import { PortError, resolvePort } from './common/ports';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -24,7 +25,7 @@ async function alreadyRunning(): Promise<boolean> {
 
 async function boot() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.useBodyParser('json', { limit: '200mb' }); // backup files picked from disk
+  harden(app); // security headers, and no body over 5 MB except a shop's backup
   // No CORS: the app is native, and the web build and the display page are served from this same origin.
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
