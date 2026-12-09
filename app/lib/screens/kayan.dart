@@ -237,7 +237,8 @@ class _KayanScreenState extends State<KayanScreen> {
   List<Widget> _pairing(ThemeData th) => [
     SettingsCard(Icons.link, 'اقتران الجهاز بالمروه', [
       Text('الجهاز مش مقترن بالمروه. كود الاقتران بيتجاب من شاشة أجهزة نقاط البيع في المروه، وبيتستخدم مرة واحدة وله صلاحية.', style: th.textTheme.bodySmall),
-      LabeledField('عنوان المروه', TextField(key: const Key('kayanServer'), controller: _server, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: '192.168.1.20:3000'))),
+      LabeledField('عنوان المروه', TextField(key: const Key('kayanServer'), controller: _server, textDirection: TextDirection.ltr, onChanged: (_) => setState(() {}), decoration: const InputDecoration(hintText: '192.168.1.20:3000'))),
+      if (kayanNoHttps(_server.text)) Padding(padding: const EdgeInsets.only(top: 6), child: Text('العنوان ده من غير https، يعني كلمة سر الجهاز والفواتير بتمشي على الشبكة من غير تشفير. لو المروه بيدعم https اكتب https:// قبل العنوان.', key: const Key('kayanNoHttps'), style: th.textTheme.bodySmall?.copyWith(color: Colors.orange.shade900))),
       Row(children: [
         OutlinedButton.icon(key: const Key('kayanScan'), onPressed: _scanning ? null : _scan, icon: _scanning ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.wifi_tethering), label: const Text('دوّر عليه في الشبكة')),
       ]),
@@ -430,6 +431,12 @@ class _KayanScreenState extends State<KayanScreen> {
               : null),
     );
   }
+}
+
+/// The typed office address has no https://, so the device password and every sale would travel in clear text.
+bool kayanNoHttps(String typed) {
+  final t = typed.trim().toLowerCase();
+  return t.isNotEmpty && !t.startsWith('https://');
 }
 
 /// A receipt as the customer sees it: eight digits, and a dash when the row has no receipt of its own.

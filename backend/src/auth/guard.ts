@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
+import { isLocalAddress } from '../common/net';
 import { Perm, PERM_LABEL, can, permsOf } from './permissions';
 
 export const OwnerOnly = () => SetMetadata('need', 'owner');
@@ -22,10 +23,23 @@ export const Public = () => SetMetadata('public', true);
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(private jwt: JwtService, private ref: Reflector, private db: PrismaService, private lic: LicenseService) {}
+  /**
+   * True while an owner still signs in with the password the Setup shipped: the till's first hour, before anyone
+   * has chosen a real password. Nothing off this PC is answered until then, so a shop that leaves the program on
+   * the default password cannot be reached from the network. One indexed count, and it is false for every shop
+   * that has set its password.
+   */
+  private async shippedPasswordOpen(): Promise<boolean> {
+    return (await this.db.user.count({ where: { role: 'OWNER', mustChangePassword: true } })) > 0;
+  }
+
   async canActivate(ctx: ExecutionContext) {
     const h = [ctx.getHandler(), ctx.getClass()];
-    if (this.ref.getAllAndOverride('public', h)) return true;
     const req = ctx.switchToHttp().getRequest();
+    if (!isLocalAddress(req.socket?.remoteAddress ?? req.ip) && (await this.shippedPasswordOpen()))
+      fail('المروه لسه بكلمة سر المالك الافتراضية، فمش بيرد على أي جهاز تاني على الشبكة.',
+        'افتح المروه على جهاز المحل وغيّر كلمة سر المالك من شاشة المستخدمين، وبعدها الشبكة هتشتغل عادي.', 403);
+    if (this.ref.getAllAndOverride('public', h)) return true;
     const t = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     try { req.user = await this.jwt.verifyAsync(t); }
     catch { fail('انتهت الجلسة أو لم تسجل الدخول.', 'سجّل الدخول من جديد.', 401); }

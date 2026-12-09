@@ -25,7 +25,7 @@ async function alreadyRunning(): Promise<boolean> {
 async function boot() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.useBodyParser('json', { limit: '200mb' }); // backup files picked from disk
-  app.enableCors();
+  // No CORS: the app is native, and the web build and the display page are served from this same origin.
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
   await app.listen(Number(process.env.PORT ?? 3100));
