@@ -70,8 +70,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: KayanScreen(api: api)));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('فاتورة رقم 41'), findsOneWidget);
-    expect(find.textContaining('مرتجع رقم 7'), findsOneWidget);
+    expect(find.textContaining('فاتورة رقم 00000041'), findsOneWidget);
+    expect(find.textContaining('مرتجع رقم 00000007'), findsOneWidget);
     expect(find.byKey(const ValueKey('kayanTries-kayanRow-41')), findsOneWidget);
     expect(find.byKey(const ValueKey('kayanTries-kayanReturnRow-7')), findsOneWidget);
 
