@@ -638,6 +638,57 @@ async function ensureCashAccount(token) {
     step('5c. the invoice carries the till\'s warehouse and cash account', carriedOk,
       invoice ? `invoice ${invoice.invoiceNumber || invoice.id}; total ${carried.total ? '10.00' : invoice.totalAmount}, stock in the till's warehouse ${carried.stock ? '50 -> 49' : 'not 49'}, cash ${carried.cash ? 'received on the till\'s own cash voucher' : 'not received on the till\'s cash account'}` : 'no invoice found');
 
+    // ---------- 5f) a return rung on the till puts the goods back, and moves no other shelf ----------
+    // The till's return screen picks the receipt from the day's list and posts the same lines; the
+    // proof is the shelf, not the answer: the till's own warehouse must come back by exactly what was
+    // returned, and every other warehouse in the office must hold exactly what it held before.
+    let returnOk = false;
+    let returnNote = 'not attempted';
+    try {
+      if (!saleNumber) throw new Error('the till has no receipt number to return against');
+      if (!liteToken) throw new Error('no till session');
+      if (!devWarehouseId) throw new Error("the till's warehouse is unknown");
+      const shelves = async () => {
+        const raw = await kayanApi(token, `/inventory/stock/by-warehouse?warehouseId=${devWarehouseId}`);
+        const rows = Array.isArray(raw) ? raw : raw.items || raw.rows || raw.data || [];
+        const row = rows.find((r) => String(r.itemId) === String(officeItemId));
+        const out = new Map();
+        for (const w of (row && row.warehouses) || []) out.set(String(w.warehouseId), Math.round(Number(w.quantity)));
+        return out;
+      };
+      const before = await shelves();
+      const tillBefore = before.get(String(devWarehouseId)) ?? null;
+      const receipt = await liteApi('GET', `/sales/${saleNumber}`, undefined, liteToken);
+      const line = (receipt.lines || [])[0];
+      if (!line) throw new Error('the receipt has no lines to return');
+      const recorded = await liteApi('POST', `/sales/${saleNumber}/return`, {
+        clientKey: `ACC-RETURN-${saleNumber}-1`,
+        reason: 'عميل رجّع صنف',
+        method: 'CASH',
+        lines: [{ saleLineId: line.id, qty: 2 }],
+      }, liteToken);
+      log(`the return recorded on the till: ${JSON.stringify(recorded).slice(0, 300)}`);
+      // It leaves on the till's own five-second send; asking for one send now keeps the check off a race.
+      try { await liteApi('POST', '/kayan/sync', {}, liteToken); } catch (e) { log(`kayan sync: ${e.message}`); }
+      let status = null;
+      for (let i = 0; i < 15; i++) {
+        status = await liteApi('GET', '/kayan/status', undefined, liteToken);
+        const rows = (status && status.returns) || [];
+        if (rows.some((r) => r.status === 'SYNCED')) break;
+        await sleep(2000);
+      }
+      const sent = ((status && status.returns) || [])[0] || null;
+      const after = await shelves();
+      const tillAfter = after.get(String(devWarehouseId)) ?? null;
+      const others = [...new Set([...before.keys(), ...after.keys()])].filter((w) => w !== String(devWarehouseId));
+      const movedOthers = others.filter((w) => (before.get(w) ?? 0) !== (after.get(w) ?? 0));
+      const cameBack = tillBefore !== null && tillAfter !== null && tillAfter - tillBefore === 2;
+      returnOk = !!sent && sent.status === 'SYNCED' && cameBack && movedOthers.length === 0;
+      returnNote = `the till's return ${sent ? sent.status : 'missing'}${sent && sent.number ? ` (#${sent.number})` : ''}; the till's shelf ${tillBefore} -> ${tillAfter} (want +2), ${others.length} other shelf(s) ${movedOthers.length ? `moved: ${movedOthers.join(', ')}` : 'unchanged'}`;
+    } catch (e) { returnNote = `the return could not be proved: ${e.message}`; }
+    await shot(office, '15b-kayan-after-return');
+    step('5f. a return rung on the till comes back on its own shelf, and no other shelf moves', returnOk, returnNote);
+
     // The till's own log: what its five-second send loop decided while the sale sat there.
     try {
       const all = fs.readFileSync('/tmp/lite.log', 'utf8').split('\n');
