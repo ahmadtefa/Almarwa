@@ -11,7 +11,8 @@ export class KayanController {
   constructor(private s: KayanService) {}
   @Get('state') state() { return this.s.state(); }
   @Need('settings') @Get('status') status() { return this.s.status(); }
-  @Need('settings') @Post('pair') pair(@Body() b: { server?: string; deviceCode?: string; pairingCode?: string }) { return this.s.pair(b?.server ?? '', b?.deviceCode ?? '', b?.pairingCode ?? ''); }
+  @Need('settings') @Post('pair') pair(@Body() b: { server?: string; deviceCode?: string; pairingCode?: string; companyCode?: string }) { return this.s.pair(b?.server ?? '', b?.deviceCode ?? '', b?.pairingCode ?? '', b?.companyCode ?? ''); }
+  @Need('settings') @Post('company-code') companyCode(@Body() b: { code?: string }) { return this.s.setCompanyCode(b?.code ?? ''); }
   @Need('settings') @Post('sync') sync() { void this.s.sync(); return this.s.state(); }
   /// The office's catalogue and customers as they stood at the last sync: read
   /// only, for the cashier who needs to look, never to change.

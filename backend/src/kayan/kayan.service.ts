@@ -16,7 +16,26 @@ const K = {
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
   warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
   lastTryAt: 'kayanLastTryAt',
+  companyCode: 'kayanCompanyCode', needCompanyCode: 'kayanNeedCompanyCode',
 } as const;
+
+/**
+ * The office answers a failed sign-in in English. The till says the same thing
+ * in Arabic, with what the manager can do about it, and only for the answers
+ * the till actually receives; anything else is passed through as it came.
+ */
+const ARABIC_OFFICE: [RegExp, string][] = [
+  [/more than one company/i, 'المروه فيه أكتر من شركة، فمحتاج كود الشركة مرة واحدة. هاته من إعدادات الشركات في المروه واكتبه في «كود الشركة».'],
+  [/invalid username or password/i, 'المروه رفض اسم المستخدم أو كلمة المرور بتاعة الجهاز. الغي الاقتران واقترن تاني بكود جديد من شاشة أجهزة نقاط البيع في المروه.'],
+  [/invalid or expired refresh token/i, 'جلسة الجهاز في المروه انتهت. اضغط «إرسال الآن»، ولو فضلت الرسالة الغي الاقتران واقترن تاني بكود جديد.'],
+  [/inactive or unavailable|account is inactive/i, 'حساب الجهاز في المروه موقوف. راجع حالة الجهاز في شاشة أجهزة نقاط البيع في المروه.'],
+  [/too many requests/i, 'محاولات كتير على المروه. استنى شوية وجرّب تاني.'],
+];
+
+export function arabicOfficeError(message: string): string {
+  for (const [re, ar] of ARABIC_OFFICE) if (re.test(message)) return ar;
+  return message;
+}
 
 /// The till reads the office every 30 seconds; it sends on the queue's own
 /// cadence (710 row 38), never on the read cycle. The two are separate so a
@@ -117,25 +136,40 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     else if (r.status < 400 && path === '/pos/bootstrap') await this.put('kayanDeviceRevoked', '');
     if (r.status >= 400) {
       const msg = (Array.isArray(r.json?.message) ? r.json.message.join(' ') : r.json?.message) ?? `HTTP ${r.status}`;
-      throw Object.assign(new Error(String(msg)), { status: r.status, code: r.json?.code });
+      throw Object.assign(new Error(arabicOfficeError(String(msg))), { status: r.status, code: r.json?.code });
     }
     return r.json;
   }
 
   private async login() {
-    const user = await this.get(K.user), pass = await this.get(K.pass);
-    const r = await this.call('POST', '/auth/login', { username: user, password: pass }, false);
+    const user = await this.get(K.user), pass = await this.get(K.pass), company = await this.get(K.companyCode);
+    const body: Record<string, string> = { username: user, password: pass };
+    // an office that holds one company needs nothing; one that holds several asks for the code once
+    if (company) body.companyCode = company;
+    let r: any;
+    try {
+      r = await this.call('POST', '/auth/login', body, false);
+    } catch (e: any) {
+      if (e?.code === 'LOGIN_COMPANY_CODE_REQUIRED') await this.put(K.needCompanyCode, '1');
+      throw e;
+    }
     if (typeof r?.accessToken !== 'string') throw new Error('السيرفر لم يعطِ جلسة دخول.');
+    await this.put(K.needCompanyCode, '');
     this.access = r.accessToken;
   }
 
   // ─────────────────────────────────────────────────────────────── pair ──
 
   /** One-time pairing with the code the administrator read off KAYAN's devices screen. Saves nothing if it fails. */
-  async pair(server: string, deviceCode: string, pairingCode: string) {
+  async pair(server: string, deviceCode: string, pairingCode: string, companyCode = '') {
     const url = normalizeServerUrl(server);
     if (!url) fail('عنوان السيرفر غير صحيح.', 'اكتب العنوان زي 192.168.1.20:3000.');
     if (!String(deviceCode ?? '').trim() || !String(pairingCode ?? '').trim()) fail('كود الجهاز وكود التهيئة مطلوبين.', 'خدهم من شاشة أجهزة نقاط البيع في المروه.');
+    // typed once on the pairing screen, kept with the connection settings: an office with several companies refuses a sign-in without it
+    const company = String(companyCode ?? '').trim().toUpperCase();
+    if (company && !/^[A-Z0-9._-]{2,20}$/.test(company)) fail('كود الشركة غلط.', 'الكود حروف وأرقام زي ما هو في إعدادات الشركات في المروه.');
+    await this.put(K.companyCode, company);
+    await this.put(K.needCompanyCode, '');
     const prev = await this.get(K.server);
     await this.put(K.server, url);
     this.access = '';
@@ -244,7 +278,26 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const returns = await this.db.kayanReturn.findMany({ where: { activityId: act, status: { not: 'SYNCED' } }, orderBy: { returnId: 'asc' }, take: 50 });
     let overwrites: string[] = [];
     try { overwrites = JSON.parse((await this.get(K.overwrites)) || '[]'); } catch { /* keep empty */ }
-    return { ...base, server: await this.get(K.server), device: await this.get(K.device), lastError: (await this.get(K.lastError)) || null, queue, returns, overwrites };
+    return {
+      ...base, server: await this.get(K.server), device: await this.get(K.device),
+      lastError: (await this.get(K.lastError)) || null,
+      companyCode: (await this.get(K.companyCode)) || '',
+      needsCompanyCode: (await this.get(K.needCompanyCode)) === '1',
+      queue, returns, overwrites,
+    };
+  }
+
+  /** The code the manager types after the office asked for one. Saved with the connection and tried at once. */
+  async setCompanyCode(code: string) {
+    const c = String(code ?? '').trim().toUpperCase();
+    if (!c) fail('اكتب كود الشركة.', 'الكود موجود في إعدادات الشركات في المروه.');
+    if (!/^[A-Z0-9._-]{2,20}$/.test(c)) fail('كود الشركة غلط.', 'الكود حروف وأرقام زي ما هو في إعدادات الشركات في المروه.');
+    await this.put(K.companyCode, c);
+    await this.put(K.needCompanyCode, '');
+    await this.put(K.lastError, '');
+    await audit(this.db, { action: 'kayan_company_code', detail: 'كود الشركة في المروه' });
+    await this.sync();
+    return this.status();
   }
 
   // ─────────────────────────────────────────────────────────────── sync ──

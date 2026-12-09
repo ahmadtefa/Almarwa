@@ -22,6 +22,7 @@ class _KayanScreenState extends State<KayanScreen> {
   bool _loading = true, _busy = false, _scanning = false;
   String? _serverMsg;
   final _server = TextEditingController(), _device = TextEditingController(), _code = TextEditingController();
+  final _company = TextEditingController();
   List<LanAddress>? _lan;
   Timer? _tick;
 
@@ -36,7 +37,7 @@ class _KayanScreenState extends State<KayanScreen> {
   }
 
   @override
-  void dispose() { _tick?.cancel(); _server.dispose(); _device.dispose(); _code.dispose(); super.dispose(); }
+  void dispose() { _tick?.cancel(); _server.dispose(); _device.dispose(); _code.dispose(); _company.dispose(); super.dispose(); }
 
   Future<void> _load({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
@@ -100,7 +101,7 @@ class _KayanScreenState extends State<KayanScreen> {
     if (_device.text.trim().isEmpty || _code.text.trim().isEmpty) { toast(context, 'كود الجهاز وكود الاقتران مطلوبين. هما الاتنين في شاشة أجهزة نقاط البيع في المروه.', error: true); return; }
     setState(() => _busy = true);
     try {
-      final r = await widget.api.post('/kayan/pair', {'server': server, 'deviceCode': _device.text.trim(), 'pairingCode': _code.text.trim()});
+      final r = await widget.api.post('/kayan/pair', {'server': server, 'deviceCode': _device.text.trim(), 'pairingCode': _code.text.trim(), 'companyCode': _company.text.trim()});
       if (!mounted) return;
       setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : _status; _busy = false; _code.clear(); });
       toast(context, 'تم الاقتران. الجهاز متصل بالمروه.');
@@ -108,6 +109,26 @@ class _KayanScreenState extends State<KayanScreen> {
       if (!mounted) return;
       setState(() => _busy = false);
       toast(context, pairErrorText(e), error: true);
+    }
+  }
+
+  /// Saves the company code the office asked for and tries the connection at once, so the manager sees whether it worked.
+  Future<void> _saveCompany() async {
+    final code = _company.text.trim();
+    if (code.isEmpty) { toast(context, 'اكتب كود الشركة. هاته من إعدادات الشركات في المروه.', error: true); return; }
+    setState(() => _busy = true);
+    try {
+      final r = await widget.api.post('/kayan/company-code', {'code': code});
+      if (!mounted) return;
+      setState(() { _status = r is Map ? Map<String, dynamic>.from(r) : _status; _busy = false; });
+      toast(context, _status?['needsCompanyCode'] == true
+          ? 'الكود اتحفظ بس المروه لسه رافضه. راجع الكود من إعدادات الشركات.'
+          : 'الكود اتحفظ، والاتصال اتجرب.', error: _status?['needsCompanyCode'] == true);
+      await _load(silent: true);
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      toast(context, e.message, error: true);
     }
   }
 
@@ -199,6 +220,8 @@ class _KayanScreenState extends State<KayanScreen> {
       if (_serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_serverMsg!, key: const Key('kayanScanMsg'), style: th.textTheme.bodySmall)),
       LabeledField('كود الجهاز', TextField(key: const Key('kayanDeviceCode'), controller: _device, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: 'POS-01'))),
       LabeledField('كود الاقتران', TextField(key: const Key('kayanPairingCode'), controller: _code, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: 'ABC12345'))),
+      LabeledField('كود الشركة (اختياري)', TextField(key: const Key('kayanCompanyCode'), controller: _company, textDirection: TextDirection.ltr, decoration: const InputDecoration(hintText: 'SHOP'))),
+      Padding(padding: const EdgeInsets.only(top: 4), child: Text('محتاجه بس لو المروه فيه أكتر من شركة. هاته من إعدادات الشركات في المروه، وبيتحفظ مع الاتصال فمش هتكتبه تاني.', key: const Key('kayanCompanyHint'), style: th.textTheme.bodySmall)),
       const SizedBox(height: 12),
       Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('kayanPair'), onPressed: _busy ? null : _pair, icon: const Icon(Icons.link), label: const Text('بدء الاقتران'))),
     ]),
@@ -216,7 +239,18 @@ class _KayanScreenState extends State<KayanScreen> {
     final lastError = (_status?['lastError'] as String?) ?? '';
     final lastTryAt = DateTime.tryParse('${_status?['lastTryAt']}')?.toLocal();
 
+    final needsCompany = _status?['needsCompanyCode'] == true;
+
     return [
+      if (needsCompany) ...[
+        SettingsCard(Icons.badge_outlined, 'كود الشركة مطلوب', [
+          Text('المروه فيه أكتر من شركة، فمحتاج كود الشركة مرة واحدة عشان يعرف الجهاز بيبيع لشركة إيه. الكود موجود في إعدادات الشركات في المروه.', key: const Key('kayanCompanyAsk')),
+          LabeledField('كود الشركة', TextField(key: const Key('kayanCompanyInput'), controller: _company, textDirection: TextDirection.ltr, decoration: InputDecoration(hintText: 'SHOP'))),
+          const SizedBox(height: 8),
+          Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('kayanCompanySave'), onPressed: _busy ? null : _saveCompany, icon: const Icon(Icons.check), label: const Text('حفظ وجرّب'))),
+        ]),
+        const SizedBox(height: 12),
+      ],
       SettingsCard(connected ? Icons.cloud_done : Icons.cloud_off, connected ? 'متصل بالمروه' : 'مفيش اتصال بالمروه', [
         Text(connected ? 'متصل بالمروه. الفواتير بتترحّل أول بأول.' : 'مفيش اتصال بالمروه. البيع شغال على الجهاز، والفواتير بتتحفظ وهتترحّل لما الاتصال يرجع.', key: const Key('kayanConnText')),
         const SizedBox(height: 6),
