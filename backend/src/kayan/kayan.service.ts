@@ -360,7 +360,13 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
    * reorder the queue or turn a failure into a retry.
    */
   async refresh(): Promise<unknown> {
-    if (this.busy || !(await this.configured())) return this.state();
+    if (!(await this.configured())) return this.state();
+    // The same one-at-a-time rule the send and the reconcile follow: a read
+    // asked for while a send is in flight waits for it instead of being
+    // dropped. Dropping it meant the five-second tick could swallow the
+    // thirty-second read, and a manager pressing «تحديث» saw nothing change.
+    for (let i = 0; this.busy && i < 250; i++) await new Promise((r) => setTimeout(r, 20));
+    if (this.busy) return this.state();
     if (await this.versionProblem()) {
       await this.refreshVersions();
       if (await this.versionProblem()) return this.state();
