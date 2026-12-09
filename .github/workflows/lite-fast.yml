@@ -1,0 +1,101 @@
+name: Lite fast Setup
+
+# The quick loop for a small change to the Lite app: one Windows job, no smoke test, no
+# install/uninstall proof, and the server bundle is reused from the cache unless the backend
+# changed. It is not the release build — `CI` (windows-setup) stays the one that proves a Setup
+# installs, upgrades and uninstalls, and the one a release is published from.
+
+on:
+  push:
+    paths:
+      - 'app/**'
+      - 'installer/**'
+      - 'backend/**'
+      - '.github/workflows/lite-fast.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fast-setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '3.50.2', channel: stable, cache: true }
+
+      - name: Reuse the staged server when the backend has not changed
+        id: server-cache
+        uses: actions/cache@v4
+        with:
+          path: installer/stage/server
+          key: lite-server-${{ hashFiles('backend/**', 'installer/server/**') }}
+
+      - run: choco install innosetup -y --no-progress
+
+      - name: Build Windows app
+        working-directory: app
+        run: |
+          flutter pub get
+          # «عن البرنامج» shows this commit, so a Setup on a shop's PC can be traced back to a build
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          flutter build windows --release --dart-define=GIT_COMMIT=$sha
+
+      - name: Build the web app the server serves
+        working-directory: app
+        run: flutter build web --release --no-web-resources-cdn --dart-define=GIT_COMMIT=$("${{ github.sha }}".Substring(0, 7))
+
+      - name: Build server bundle (node + backend + private PostgreSQL)
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          Push-Location backend
+          npm ci
+          npm run build
+          npm prune --omit=dev
+          if (-not (Test-Path node_modules/.prisma/client)) { throw "prisma client missing after prune" }
+          if (-not (Test-Path node_modules/@embedded-postgres/windows-x64)) { throw "windows PostgreSQL binaries missing" }
+          Pop-Location
+          $s = "installer/stage/server"
+          New-Item -ItemType Directory -Force "$s/backend" | Out-Null
+          Copy-Item (Get-Command node).Source "$s/almarwa-node.exe"
+          Copy-Item installer/server/* $s
+          # VC++ runtime bundled with the app: a clean Windows without the redistributable must still start node and PostgreSQL
+          $crt = @('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')
+          foreach ($d in $crt) {
+            if (-not (Test-Path "$env:SystemRoot\System32\$d")) { throw "VC runtime $d missing on the build machine" }
+            Copy-Item "$env:SystemRoot\System32\$d" "$s/$d"
+          }
+          Copy-Item -Recurse backend/dist, backend/prisma, backend/node_modules, backend/package.json "$s/backend"
+          # every staged postgres.exe needs the VC runtime beside it, and the tree only exists after node_modules is copied
+          Get-ChildItem "$s/backend/node_modules/@embedded-postgres/windows-x64" -Recurse -Filter postgres.exe | ForEach-Object {
+            foreach ($d in $crt) { Copy-Item "$s/$d" (Join-Path $_.DirectoryName $d) -Force }
+          }
+          # the vendor's PUBLIC key (Ed25519 SPKI PEM) is installed as public-key.pem; the product has no secret
+          if (Test-Path distribution/public-key.pem) {
+            if ((Get-Content distribution/public-key.pem -Raw) -match 'PRIVATE KEY') { throw "distribution/public-key.pem holds a PRIVATE key: remove it from the repo and rotate the key" }
+            Copy-Item distribution/public-key.pem "$s/backend/public-key.pem"
+          } else { Write-Warning "distribution/public-key.pem missing: this Setup runs the trial only and cannot be activated" }
+
+      - name: Put the current web app into the server stage
+        shell: pwsh
+        run: |
+          $s = "installer/stage/server"
+          if (-not (Test-Path "$s/backend/dist/main.js")) { throw "the server stage is incomplete: no backend/dist/main.js" }
+          New-Item -ItemType Directory -Force "$s/web" | Out-Null
+          Remove-Item -Recurse -Force "$s/web/*" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse app/build/web/* "$s/web"
+
+      - name: Build Setup (single file)
+        shell: pwsh
+        env: { APP_VERSION: '0.1.${{ github.run_number }}' }
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\almarwa.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: almarwa-lite-fast-setup
+          path: dist/Almarwa-Lite-Setup.exe
+          retention-days: 7
