@@ -439,9 +439,36 @@ export class SalesService {
       where: { activityId: act(), at: { gte: start, lt: new Date(start.getTime() + 86400000) }, status: { not: 'VOID' }, ...(number ? { number } : {}) },
       orderBy: { number: 'desc' },
       take: 200,
-      select: { number: true, at: true, totalPiasters: true, creditPiasters: true, _count: { select: { lines: true, returns: true } } },
+      select: {
+        number: true, at: true, totalPiasters: true, creditPiasters: true,
+        _count: { select: { lines: true, returns: true } },
+        lines: { select: { id: true, qty: true, item: { select: { unitType: true } } } },
+      },
     });
-    return rows.map((r) => ({ number: r.number, at: r.at, totalPiasters: r.totalPiasters, creditPiasters: r.creditPiasters, lineCount: r._count.lines, returned: r._count.returns > 0 }));
+    // What is still returnable on each receipt, so a receipt the customer already brought back in full never looks
+    // like one waiting for a return. Only returns that were saved count: a line the cashier picked and did not save
+    // changes nothing here.
+    const ids = rows.flatMap((r) => r.lines.map((l) => l.id));
+    const back = new Map<number, number>();
+    if (ids.length) {
+      const sums = await this.db.saleReturnLine.groupBy({ by: ['saleLineId'], where: { activityId: act(), saleLineId: { in: ids } }, _sum: { qty: true } });
+      for (const s of sums) back.set(s.saleLineId, s._sum.qty ?? 0);
+    }
+    return rows.map((r) => {
+      let remainingQty = 0;
+      for (const l of r.lines) {
+        const left = l.qty - (back.get(l.id) ?? 0);
+        // A scale cannot weigh the last gram: a remainder the customer cannot hand back counts as nothing, so
+        // 2.5000 - 1.0000 - 1.4999 is a receipt that is fully returned, not one with 0.001 left on it.
+        const slack = l.item?.unitType === 'WEIGHT' ? 1 : 0;
+        if (left > slack) remainingQty += left;
+      }
+      return {
+        number: r.number, at: r.at, totalPiasters: r.totalPiasters, creditPiasters: r.creditPiasters,
+        lineCount: r._count.lines, returned: r._count.returns > 0,
+        remainingQty, fullyReturned: remainingQty === 0,
+      };
+    });
   }
 
   /** Newest receipts (for reprint by owner or manager), or the cashier's own last receipt. */

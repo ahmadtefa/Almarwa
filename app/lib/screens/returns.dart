@@ -61,7 +61,9 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
     if (!mounted) return;
     final rows = r is List ? r.map((e) => Map<String, dynamic>.from(e as Map)).toList() : <Map<String, dynamic>>[];
     setState(() { daySales = rows; dayBusy = false; });
-    if (!_autoPicked && rows.length == 1 && sale == null && done == null) {
+    // One receipt on the day picks itself, unless the customer already brought all of it back: then there is
+    // nothing to return and the screen would open on an empty receipt.
+    if (!_autoPicked && rows.length == 1 && sale == null && done == null && rows.first['fullyReturned'] != true) {
       _autoPicked = true;
       box.text = '${rows.first['number']}';
       await _find();
@@ -94,7 +96,13 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   }
 
   List<Map<String, dynamic>> get lines => (sale!['lines'] as List).cast<Map<String, dynamic>>();
-  int _remaining(Map<String, dynamic> l) => (l['qty'] as int) - (l['returnedQty'] as int);
+  /// What is still returnable on one line. A scale cannot weigh the last gram: a remainder the customer cannot hand
+  /// back counts as nothing, so a line sold 2.500 and returned 1.000 then 1.499 is finished, not left with 0.001.
+  int _remaining(Map<String, dynamic> l) {
+    final left = (l['qty'] as int) - (l['returnedQty'] as int);
+    final slack = _isW(l) ? 1 : 0;
+    return left > slack ? left : 0;
+  }
   bool _isW(Map<String, dynamic> l) => l['item']['unitType'] == 'WEIGHT';
   int _net(Map<String, dynamic> l) => lineAmount(_isW(l), l['unitPricePiasters'], l['qty']) - (l['lineDiscountPiasters'] as int);
 
@@ -235,9 +243,16 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
               key: Key('retSale-${s['number']}'),
               leading: CircleAvatar(backgroundColor: cs.primaryContainer, child: Text('${s['number']}', style: const TextStyle(fontSize: 11))),
               title: Text('فاتورة ${fmtInvNo(s['number'])} - ${fmtMoney(s['totalPiasters'])}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              subtitle: Text('${_clock(DateTime.parse('${s['at']}').toLocal())} · ${s['lineCount']} صنف${s['returned'] == true ? ' · اترجع جزء منها' : ''}'),
-              trailing: const Icon(Icons.chevron_left),
-              onTap: () => _open(s['number'] as int),
+              subtitle: Text('${_clock(DateTime.parse('${s['at']}').toLocal())} · ${s['lineCount']} صنف'
+                  '${s['fullyReturned'] == true ? ' · اترجعت بالكامل' : (s['returned'] == true ? ' · اترجع جزء منها' : '')}'),
+              trailing: s['fullyReturned'] == true ? const Icon(Icons.block, size: 18) : const Icon(Icons.chevron_left),
+              onTap: () {
+                if (s['fullyReturned'] == true) {
+                  toast(context, 'الفاتورة دي اترجعت بالكامل. مفيش حاجة تترجع منها.', error: true);
+                  return;
+                }
+                _open(s['number'] as int);
+              },
             ),
       ])),
     ];

@@ -47,7 +47,7 @@ describe('the day of receipts the returns screen lists', () => {
 
   it('a row carries what the cashier picks by: number, time, total and how many items', async () => {
     const row = (await get('/sales/for-return')).body[0];
-    expect(Object.keys(row).sort()).toEqual(['at', 'creditPiasters', 'lineCount', 'number', 'returned', 'totalPiasters']);
+    expect(Object.keys(row).sort()).toEqual(['at', 'creditPiasters', 'fullyReturned', 'lineCount', 'number', 'remainingQty', 'returned', 'totalPiasters']);
     expect(row.lineCount).toBe(1);
     expect(row.returned).toBe(false);
     expect(new Date(row.at).getTime()).toBeGreaterThan(0);
