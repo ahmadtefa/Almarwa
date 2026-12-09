@@ -15,7 +15,7 @@ const K = {
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
   warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
-  lastTryAt: 'kayanLastTryAt',
+  lastTryAt: 'kayanLastTryAt', lastFullSync: 'kayanLastFullSync', failStreak: 'kayanFailStreak',
   companyCode: 'kayanCompanyCode', needCompanyCode: 'kayanNeedCompanyCode',
 } as const;
 
@@ -40,8 +40,8 @@ export function arabicOfficeError(message: string): string {
 /// The till reads the office every 30 seconds; it sends on the queue's own
 /// cadence (710 row 38), never on the read cycle. The two are separate so a
 /// read can never start a posting, and a posting can never be delayed by one.
-const REFRESH_MS = 30_000;
-const PUSH_TICK_MS = 5_000;
+const REFRESH_MS = 10_000;
+const PUSH_TICK_MS = 2_000;
 const PUSH_BACKOFF_SECONDS = [5, 15, 45, 120];
 const PUSH_SLOW_SECONDS = 30 * 60;
 const PUSH_MAX_TRIES = 8;
@@ -77,6 +77,23 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /** For tests: replace the network. */
   fetcher: typeof fetch = (...a) => fetch(...a);
 
+  /** The last call to the office did not get through. Cleared by the next one that does. */
+  private offline = false;
+  /** A sale or a return arrived while a send was already running. */
+  private nudgePending = false;
+
+  /**
+   * Sends whatever waits, now, without the queue's own backoff: a sale just made, a return just recorded,
+   * or a connection that has just come back. One run at a time, and it never throws.
+   */
+  nudge() {
+    // a sale recorded while a send is already running must not be lost: it goes as soon as that one ends
+    if (this.busy) { this.nudgePending = true; return; }
+    void this.pushIfDue(true)
+      .catch((e: any) => this.trace(`nudge failed: ${e?.message ?? e}`))
+      .finally(() => { if (this.nudgePending) { this.nudgePending = false; this.nudge(); } });
+  }
+
   onModuleInit() {
     if (process.env.NODE_ENV === 'test' || process.env.KAYAN_SYNC === 'off') return;
     // Read every 30 seconds: prices, items and the shop store's balance.
@@ -93,6 +110,20 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
 
   private async get(key: string): Promise<string> { return (await this.db.setting.findUnique({ where: { key } }))?.value ?? ''; }
   private async put(key: string, value: string) { await this.db.setting.upsert({ where: { key }, update: { value }, create: { key, value } }); }
+
+  /**
+   * One line in the operation log: what was sent, what became of it, and the office's own reason. The log is a
+   * window on the last few days of work, not a file that grows for ever, so it keeps the newest 500 lines.
+   */
+  private async logOp(act: number, kind: 'sale' | 'return' | 'count' | 'conn' | 'full', ref: number | string | null, status: 'ok' | 'sent' | 'failed', reason?: string | null, message?: string | null) {
+    if (!act) return;
+    try {
+      const row = await this.db.kayanOp.create({ data: { activityId: act, kind, ref: ref == null ? null : String(ref), status, reason: reason ?? null, message: message ? message.slice(0, 300) : null } });
+      if (row.id % 25 === 0) await this.db.kayanOp.deleteMany({ where: { activityId: act, id: { lt: row.id - 500 } } });
+    } catch (e: any) {
+      this.trace(`log write failed: ${e?.message ?? e}`);
+    }
+  }
 
   async configured(): Promise<boolean> { return (await this.get(K.server)) !== ''; }
 
@@ -115,12 +146,20 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   private async call(method: string, path: string, body?: unknown, auth = true): Promise<any> {
     const base = await this.get(K.server);
     const run = async () => {
-      const res = await this.fetcher(`${base}${path}`, {
-        method,
-        headers: { 'content-type': 'application/json', ...(auth && this.access ? { authorization: `Bearer ${this.access}` } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
-      });
+      let res: any;
+      try {
+        res = await this.fetcher(`${base}${path}`, {
+          method,
+          headers: { 'content-type': 'application/json', ...(auth && this.access ? { authorization: `Bearer ${this.access}` } : {}) },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: AbortSignal.timeout(15_000),
+        });
+      } catch (e) {
+        // the office is unreachable: remember it, so the moment it answers again the queue goes at once
+        this.offline = true;
+        throw e;
+      }
+      this.offline = false;
       const text = await res.text();
       let json: any = null;
       try { json = text ? JSON.parse(text) : null; } catch { /* not json */ }
@@ -276,6 +315,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const queue = await this.db.kayanSale.findMany({ where: { activityId: act, status: { not: 'SYNCED' } }, orderBy: { saleId: 'asc' }, take: 50 });
     // The returns wait in their own list, with the same answers a sale gets.
     const returns = await this.db.kayanReturn.findMany({ where: { activityId: act, status: { not: 'SYNCED' } }, orderBy: { returnId: 'asc' }, take: 50 });
+    // A row is named by the receipt the customer holds and dated by when it happened, never by its database id.
+    const saleRows = await this.db.sale.findMany({ where: { id: { in: queue.map((q) => q.saleId) } }, select: { id: true, number: true, at: true } });
+    const saleInfo = new Map(saleRows.map((s) => [s.id, s]));
+    const returnRows = await this.db.saleReturn.findMany({ where: { id: { in: returns.map((r) => r.returnId) } }, select: { id: true, number: true, at: true } });
+    const returnInfo = new Map(returnRows.map((r) => [r.id, r]));
     let overwrites: string[] = [];
     try { overwrites = JSON.parse((await this.get(K.overwrites)) || '[]'); } catch { /* keep empty */ }
     return {
@@ -285,7 +329,12 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       needsCompanyCode: (await this.get(K.needCompanyCode)) === '1',
       // the office sends its warehouses only to a device whose user may see them: nothing arrives, nothing is shown
       canSeeWarehouses: (await this.warehouses()).length > 0,
-      queue, returns, overwrites,
+      queue: queue.map((q) => ({ ...q, number: saleInfo.get(q.saleId)?.number ?? null, at: saleInfo.get(q.saleId)?.at ?? null })),
+      returns: returns.map((r) => ({ ...r, number: returnInfo.get(r.returnId)?.number ?? null, at: returnInfo.get(r.returnId)?.at ?? null })),
+      // The last operations the till sent, newest first: «اتبعتت / نجحت / فشلت» and the office's own reason.
+      log: await this.db.kayanOp.findMany({ where: { activityId: act }, orderBy: { id: 'desc' }, take: 50 }),
+      lastFullSync: (await this.get(K.lastFullSync)) || null,
+      overwrites,
     };
   }
 
@@ -316,8 +365,10 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       await this.refreshVersions();
       if (await this.versionProblem()) return this.state();
     }
+    const wasOffline = this.offline;
     this.busy = true;
     const act = Number(await this.get(K.activity)) || 0;
+    let backOnline = false, wentOffline = false, failed = false, error = '';
     try {
       await runInActivity(act, async () => {
         try {
@@ -325,19 +376,33 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
           await this.put(K.connected, '1');
           await this.put(K.lastError, '');
           await this.put(K.lastRefresh, new Date().toISOString());
+          backOnline = wasOffline;
         } catch (e: any) {
+          failed = true;
+          error = `${e?.message ?? e}`;
+          wentOffline = !wasOffline;
           await this.put(K.connected, '0');
-          await this.put(K.lastError, `${e?.message ?? e}`.slice(0, 300));
+          await this.put(K.lastError, error.slice(0, 300));
+          await this.put(K.failStreak, String((Number(await this.get(K.failStreak)) || 0) + 1));
         }
       });
     } finally { this.busy = false; }
+    // The log keeps the two moments that matter to a manager: the office went away, and the office came back.
+    if (failed && wentOffline) await this.logOp(act, 'conn', null, 'failed', null, `مفيش اتصال بالمروه: ${error}`);
+    if (backOnline) await this.logOp(act, 'conn', null, 'ok', null, 'الاتصال بالمروه رجع، واللي كان مستني اتبعت.');
+    // A till that keeps failing, or that comes back after a long absence with work waiting, reconciles the whole
+    // shop by itself: nobody should have to notice that the queue has gone quiet. It goes before the send below,
+    // so a send that is already running cannot make the reconcile be skipped.
+    if (!failed) await this.maybeFullSync(act);
+    // the office is back: everything that waited goes now, not on the queue's next turn
+    if (backOnline) this.nudge();
     return this.state();
   }
 
   /// Sends only when the queue's own clock says it is due: 5s, 15s, 45s,
   /// 2 minutes, then every 30 minutes, eight tries in all (710 row 38).
-  private async pushIfDue(): Promise<void> {
-    this.trace('tick');
+  private async pushIfDue(force = false): Promise<void> {
+    this.trace(force ? 'nudge' : 'tick');
     if (this.busy) { this.trace('busy'); return; }
     if (!(await this.configured())) { this.trace('not configured'); return; }
     const problem = await this.versionProblem();
@@ -351,6 +416,8 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // in hand, the query below is refused and the sale is never sent. The till's own activity is the
     // one in its settings, so the whole decision runs as that activity.
     const decision = await runInActivity(act, async () => {
+      // a sale or a return that was just recorded, or a connection that just came back: no waiting for the clock
+      if (force) return 'sending (forced)';
       const lastSaleId = await this.get(K.lastSaleId);
       const unsent = await this.hasUnsentSales(act);
       if (unsent) return `sending (unsent=true, lastSaleId=${lastSaleId || '0'}, activity=${act})`;
@@ -394,7 +461,12 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
 
   /** Pull the catalogue and cashiers, then push the sales. Safe to call at any time: one run at a time, never throws. */
   async sync() {
-    if (this.busy || !(await this.configured())) return this.state();
+    if (!(await this.configured())) return this.state();
+    // One send at a time, and a send that is asked for while another is running waits for it instead of being
+    // dropped: a company code just saved, a manager pressing «إرسال الآن», or a sale just recorded must reach the
+    // office rather than disappear behind a send that happened to be in flight.
+    for (let i = 0; this.busy && i < 250; i++) await new Promise((r) => setTimeout(r, 20));
+    if (this.busy) return this.state();
     // The machine's own version decides before anything is sent: an old till
     // records data in an old shape, and a queue full of refusals is worse than
     // a till that waits for its update.
@@ -436,6 +508,74 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       });
     } finally { this.busy = false; }
     return this.state();
+  }
+
+  /**
+   * A complete reconcile: read the whole office again, then send every row that can still go, now, instead of
+   * waiting for the queue's own backoff. A row the office refused waits for a person and a row it asked about
+   * waits for the office, so neither is thrown at it again by this; everything else gets one clean run.
+   */
+  async fullSync() {
+    if (!(await this.configured())) return this.state();
+    // the same one-at-a-time rule as a send: the reconcile waits for the send in flight, it is never dropped
+    for (let i = 0; this.busy && i < 250; i++) await new Promise((r) => setTimeout(r, 20));
+    if (this.busy) return this.state();
+    this.busy = true;
+    const act = Number(await this.get(K.activity)) || 0;
+    try {
+      await runInActivity(act, async () => {
+        let error = '';
+        try {
+          // the read is the whole catalogue, the prices and the shop store's balance, so a complete reconcile
+          // starts by reading all of it again
+          await this.pull(act);
+        } catch (e: any) {
+          error = `${e?.message ?? e}`;
+        }
+        // a row the office merely held (it was busy, or the sale had not arrived yet) is sent again; a refusal
+        // and a question stay where a person can see them
+        await this.db.kayanSale.updateMany({ where: { activityId: act, status: 'HELD' }, data: { status: 'PENDING', tries: 0, lastTryAt: null } });
+        await this.db.kayanReturn.updateMany({ where: { activityId: act, status: 'HELD' }, data: { status: 'PENDING', tries: 0, lastTryAt: null } });
+        try {
+          await this.push(act);
+        } catch (e: any) {
+          error = error || `${e?.message ?? e}`;
+        }
+        await this.put(K.lastTryAt, new Date().toISOString());
+        await this.put(K.lastFullSync, new Date().toISOString());
+        await this.put(K.failStreak, '0');
+        if (error) {
+          await this.put(K.connected, '0');
+          await this.put(K.lastError, error.slice(0, 300));
+          await this.logOp(act, 'full', null, 'failed', null, `المزامنة الكاملة ما كملتش: ${error}`);
+        } else {
+          await this.put(K.connected, '1');
+          await this.put(K.lastError, '');
+          await this.put(K.lastSync, new Date().toISOString());
+          await this.logOp(act, 'full', null, 'ok', null, 'مزامنة كاملة: المكتب اتقرأ من الأول، وكل اللي كان مستني اتبعت.');
+        }
+      });
+    } finally { this.busy = false; }
+    return this.state();
+  }
+
+  /// Does this till need a complete reconcile now? Five failures in a row, or half an hour away with sales still
+  /// waiting, and it does one by itself, at most once every ten minutes.
+  private async maybeFullSync(act: number) {
+    if (!act) return;
+    const streak = Number(await this.get(K.failStreak)) || 0;
+    const lastSync = (await this.get(K.lastSync)) || '';
+    const away = lastSync !== '' && Date.now() - new Date(lastSync).getTime() > 30 * 60 * 1000;
+    const waiting = (await this.db.kayanSale.count({ where: { activityId: act, status: 'PENDING' } })) +
+      (await this.db.kayanReturn.count({ where: { activityId: act, status: 'PENDING' } }));
+    // The count is read once and then cleared: a till that failed five times does one complete reconcile, not one
+    // on every read that follows.
+    await this.put(K.failStreak, '0');
+    if (!(streak >= 5 || (away && waiting > 0))) return;
+    const lastFull = (await this.get(K.lastFullSync)) || '';
+    if (lastFull && Date.now() - new Date(lastFull).getTime() < 10 * 60 * 1000) return;
+    this.trace('full sync by itself');
+    await this.fullSync();
   }
 
   /// The approved sentence when this till and the office disagree about the
@@ -987,11 +1127,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const mirror = await this.db.companyItem.findMany({ where: { activityId: act } });
     const kayanByBarcode = new Map(mirror.filter(m => m.barcode).map(m => [String(m.barcode), m.kayanId]));
     const kayanByCode = new Map(mirror.filter(m => m.code).map(m => [String(m.code), m.kayanId]));
-    const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
+    const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown>; number: number }> = [];
     for (const row of waiting) {
       const sale = await this.db.sale.findUnique({ where: { id: row.saleId }, include: { lines: true, party: true, user: true } });
-      if (!sale) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'البيعة مش موجودة في لايت.' } }); continue; }
-      if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); continue; }
+      if (!sale) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'البيعة مش موجودة في لايت.' } }); await this.logOp(act, 'sale', row.saleId, 'failed', 'LITE_SALE_MISSING', 'البيعة مش موجودة على الجهاز.'); continue; }
+      if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); await this.logOp(act, 'sale', sale.number, 'failed', 'LITE_SALE_NOT_POSTED', 'البيعة اتلغت قبل ما تتبعت.'); continue; }
       const itemIds = [...new Set(sale.lines.map(l => l.itemId))];
       const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
       const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
@@ -1010,19 +1150,22 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, kayanFor);
       if (!m.body) {
         await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. الفاتورة محفوظة ومستنية قرار من المكتب: الصنف يرجع ولا الفاتورة تتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
+        await this.logOp(act, 'sale', sale.number, 'failed', 'KAYAN_ITEM_MISSING', 'الصنف ده مش موجود في المروه. الفاتورة مستنية قرار من المكتب.');
         continue;
       }
-      bodies.push({ row, body: m.body });
+      bodies.push({ row, body: m.body, number: sale.number });
     }
     if (!bodies.length) return;
     const answer = await this.call('POST', '/pos/sales', { batchKey: `${device}-B${Date.now()}-${randomBytes(3).toString('hex')}`, sales: bodies.map(b => b.body) });
     const results = new Map<string, AnswerRow>((answer?.sales ?? []).map((r: AnswerRow) => [r.clientKey, r]));
-    for (const { row } of bodies) {
+    for (const { row, number } of bodies) {
       const r = results.get(row.clientKey);
       const base = { tries: { increment: 1 }, lastTryAt: new Date() };
-      if (!r) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: base }); continue; }
+      if (!r) { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: base }); await this.logOp(act, 'sale', number, 'sent', null, 'الفاتورة اتبعتت للمروه، ولسه مفيش رد عليها.'); continue; }
       const status = r.status === 'SETTLING' ? 'PENDING' : String(r.status);
       await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { ...base, status, invoiceNumber: r.invoiceNumber ?? null, reason: r.reason ?? null, message: r.message ?? null } });
+      // «نجحت» is the office taking the invoice. Everything else keeps its own word, and the office's reason with it.
+      await this.logOp(act, 'sale', number, status === 'SYNCED' ? 'ok' : status === 'PENDING' ? 'sent' : 'failed', r.reason ?? null, r.message ?? null);
     }
     // A return waits for its sale: sending it in the same run, after the
     // sales, is what lets a return rung offline in the same shift land.
@@ -1035,23 +1178,22 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
    * answers PENDING and the next run tries it again.
    */
   private async pushReturns(act: number, device: string) {
-    const from = Number(await this.get(K.lastReturnId)) || 0;
-    const fresh = await this.db.sale.findMany({ where: { id: { gt: from }, returnOfId: { not: null } }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
-    let recorded = 0;
-    for (const s of fresh) {
+    // Every return the till rung goes to the office: a return with no queue row is queued here, so a return
+    // recorded while the till was unpaired, or before this ran, is never left behind on the machine.
+    const rung = await this.db.saleReturn.findMany({ where: { activityId: act }, orderBy: { id: 'asc' }, take: 500, select: { id: true, number: true } });
+    const queued = new Set((await this.db.kayanReturn.findMany({ where: { activityId: act }, select: { returnId: true } })).map((r) => r.returnId));
+    for (const r of rung) {
+      if (queued.has(r.id)) continue;
       try {
-        await this.db.kayanReturn.create({ data: { returnId: s.id, activityId: act, clientKey: returnKey(device, act, s.number) } });
+        await this.db.kayanReturn.create({ data: { returnId: r.id, activityId: act, clientKey: returnKey(device, act, r.number) } });
       } catch {
-        // A row that is already there (the same return, recorded by an earlier
-        // run) is not a failure. Anything else stops the walk here, so the
+        // A row that is already there is not a failure. Anything else stops the walk here, so the
         // return is tried again next run instead of being skipped for ever.
-        const there = await this.db.kayanReturn.findUnique({ where: { returnId: s.id } }).catch(() => null);
+        const there = await this.db.kayanReturn.findUnique({ where: { returnId: r.id } }).catch(() => null);
         if (!there) break;
       }
-      recorded += 1;
     }
-    // The watermark moves only over returns that are really recorded.
-    if (recorded) await this.put(K.lastReturnId, String(fresh[recorded - 1].id));
+    await this.put(K.lastReturnId, String(rung.length ? rung[rung.length - 1].id : 0));
 
     const waiting = await this.db.kayanReturn.findMany({ where: { activityId: act, status: 'PENDING' }, orderBy: { returnId: 'asc' }, take: BATCH });
     if (!waiting.length) return;
@@ -1061,13 +1203,15 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     const mirror = await this.db.companyItem.findMany({ where: { activityId: act } });
     const kayanByBarcode = new Map(mirror.filter(m => m.barcode).map(m => [String(m.barcode), m.kayanId]));
     const kayanByCode = new Map(mirror.filter(m => m.code).map(m => [String(m.code), m.kayanId]));
-    const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown> }> = [];
+    const bodies: Array<{ row: (typeof waiting)[number]; body: Record<string, unknown>; number: number }> = [];
     for (const row of waiting) {
-      const ret = await this.db.sale.findUnique({ where: { id: row.returnId }, include: { lines: true } });
-      if (!ret) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_MISSING', message: 'المرتجع مش موجود على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
-      if (ret.status !== 'POSTED' || !ret.returnOfId) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_NOT_POSTED', message: 'المرتجع اتلغى قبل ما يتبعت.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
-      const original = await this.db.sale.findUnique({ where: { id: ret.returnOfId }, select: { id: true, number: true } });
-      if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); continue; }
+      const ret = await this.db.saleReturn.findUnique({
+        where: { id: row.returnId },
+        include: { lines: { include: { saleLine: { select: { unitFactor: true } } } }, sale: { select: { id: true, number: true } } },
+      });
+      if (!ret) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_RETURN_MISSING', message: 'المرتجع مش موجود على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); await this.logOp(act, 'return', row.returnId, 'failed', 'LITE_RETURN_MISSING', 'المرتجع مش موجود على الجهاز.'); continue; }
+      const original = ret.sale;
+      if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); await this.logOp(act, 'return', ret.number, 'failed', 'LITE_SALE_MISSING', 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.'); continue; }
       const itemIds = [...new Set(ret.lines.map(l => l.itemId))];
       const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
       const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
@@ -1081,23 +1225,34 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
         const code = codeOf.get(liteItemId);
         return code ? kayanByCode.get(code) : undefined;
       };
-      const m = toKayanReturn({ ...ret, activityId: act, originalNumber: original.number }, device, kayanFor);
+      const m = toKayanReturn({
+        number: ret.number,
+        activityId: act,
+        returnedAt: ret.at,
+        at: ret.at,
+        originalNumber: original.number,
+        refundCashPiasters: ret.refundCashPiasters,
+        refundCardPiasters: ret.refundCardPiasters,
+        lines: ret.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, unitFactor: l.saleLine?.unitFactor ?? 1 })),
+      }, device, kayanFor);
       if (!m.body) {
         await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. المرتجع محفوظ ومستني قرار من المكتب: الصنف يرجع ولا المرتجع يتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
+        await this.logOp(act, 'return', ret.number, 'failed', 'KAYAN_ITEM_MISSING', 'الصنف ده مش موجود في المروه. المرتجع مستني قرار من المكتب.');
         continue;
       }
-      bodies.push({ row, body: m.body });
+      bodies.push({ row, body: m.body, number: ret.number });
     }
     if (!bodies.length) return;
 
     const answer = await this.call('POST', '/pos/returns', { batchKey: `${device}-RB${Date.now()}-${randomBytes(3).toString('hex')}`, returns: bodies.map(b => b.body) });
     const results = new Map<string, AnswerRow>((answer?.returns ?? []).map((r: AnswerRow) => [r.clientKey, r]));
-    for (const { row } of bodies) {
+    for (const { row, number } of bodies) {
       const r = results.get(row.clientKey);
       const base = { tries: { increment: 1 }, lastTryAt: new Date() };
-      if (!r) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: base }); continue; }
+      if (!r) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: base }); await this.logOp(act, 'return', number, 'sent', null, 'المرتجع اتبعت للمروه، ولسه مفيش رد عليه.'); continue; }
       const status = r.status === 'SETTLING' ? 'PENDING' : String(r.status);
       await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { ...base, status, returnNumber: r.returnNumber ?? null, reason: r.reason ?? null, message: r.message ?? null } });
+      await this.logOp(act, 'return', number, status === 'SYNCED' ? 'ok' : status === 'PENDING' ? 'sent' : 'failed', r.reason ?? null, r.message ?? null);
     }
   }
 

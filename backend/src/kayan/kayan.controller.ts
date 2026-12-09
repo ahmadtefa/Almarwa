@@ -14,6 +14,8 @@ export class KayanController {
   @Need('settings') @Post('pair') pair(@Body() b: { server?: string; deviceCode?: string; pairingCode?: string; companyCode?: string }) { return this.s.pair(b?.server ?? '', b?.deviceCode ?? '', b?.pairingCode ?? '', b?.companyCode ?? ''); }
   @Need('settings') @Post('company-code') companyCode(@Body() b: { code?: string }) { return this.s.setCompanyCode(b?.code ?? ''); }
   @Need('settings') @Post('sync') sync() { void this.s.sync(); return this.s.state(); }
+  /// A complete reconcile, for the manager: read the whole office again, then send everything that can still go.
+  @Need('settings') @Post('full-sync') fullSync() { return this.s.fullSync(); }
   /// The office's catalogue and customers as they stood at the last sync: read
   /// only, for the cashier who needs to look, never to change.
   @Need('sell') @Get('items') items(@Query('q') q?: string) { return this.s.mirrorItems(q ?? ''); }

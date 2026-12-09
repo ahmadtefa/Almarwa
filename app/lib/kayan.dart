@@ -148,6 +148,64 @@ String pairErrorText(Object error) {
   return 'مش قادر أوصل لالمروه. اتأكد من العنوان ومن الشبكة وجرّب تاني.';
 }
 
+/// The day and the time an operation happened. A refused invoice is dated, not only timed: «امتى ده حصل؟»
+/// is the first question a manager asks about a row that is still waiting.
+String dateTimeText(DateTime? d) {
+  if (d == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+}
+
+/// One line of the operation log: what the till sent, what became of it, and the office's own reason.
+class KayanOp {
+  const KayanOp({required this.kind, required this.ref, required this.status, required this.reason, required this.message, required this.at});
+  final String kind;
+  final String? ref;
+  final String status;
+  final String? reason, message;
+  final DateTime? at;
+
+  static KayanOp? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final j = Map<String, dynamic>.from(json);
+    return KayanOp(
+      kind: '${j['kind'] ?? ''}',
+      ref: j['ref'] == null ? null : '${j['ref']}',
+      status: '${j['status'] ?? ''}',
+      reason: j['reason'] as String?,
+      message: j['message'] as String?,
+      at: DateTime.tryParse('${j['at']}')?.toLocal(),
+    );
+  }
+}
+
+/// The log as the screen shows it, newest first.
+List<KayanOp> kayanOps(Object? json) {
+  final out = <KayanOp>[];
+  for (final row in (json as List?) ?? const []) {
+    final op = KayanOp.fromJson(row);
+    if (op != null) out.add(op);
+  }
+  return out;
+}
+
+/// What the operation was, in the till's words.
+String opKindText(String kind) => switch (kind) {
+      'sale' => 'فاتورة',
+      'return' => 'مرتجع',
+      'count' => 'جرد',
+      'conn' => 'الاتصال',
+      'full' => 'مزامنة كاملة',
+      _ => 'عملية',
+    };
+
+/// What became of it: sent, taken by the office, or refused.
+String opStatusText(String status) => switch (status) {
+      'ok' => 'نجحت',
+      'sent' => 'اتبعتت ولسه مستنية رد',
+      _ => 'فشلت',
+    };
+
 String clockText(DateTime? d) {
   if (d == null) return 'لسه ماحصلش';
   String two(int n) => n.toString().padLeft(2, '0');
@@ -156,7 +214,7 @@ String clockText(DateTime? d) {
 
 /// Reads the short state on a timer, so the till's header always tells the truth without anyone pressing anything.
 class KayanPoller extends ChangeNotifier {
-  KayanPoller(this.api, {this.every = const Duration(seconds: 30)});
+  KayanPoller(this.api, {this.every = const Duration(seconds: 10)});
   final Api api;
   final Duration every;
   KayanState state = KayanState.off;
@@ -167,19 +225,35 @@ class KayanPoller extends ChangeNotifier {
     try {
       final r = await api.get('/kayan/state', timeout: const Duration(seconds: 8));
       final next = KayanState.fromJson(r);
+      final cameBack = next.configured && next.connected && !state.connected;
       if (next.configured != state.configured || next.connected != state.connected || next.pending != state.pending || next.failed != state.failed || next.decisions != state.decisions) {
         state = next;
         notifyListeners();
       }
+      // the office is reachable again: send what waited and take the newest prices and balances at once
+      if (cameBack) unawaited(_catchUp());
     } on Object {
       // a server that is off is not an error at the till: the next tick tries again
     }
+    // and the till's own screens follow the shop's data, whatever changed it
+    await api.pollVersion();
+  }
+
+  /// Sends what waited and reads the office now, without waiting for the next tick.
+  Future<void> catchUp() => _catchUp();
+
+  Future<void> _catchUp() async {
+    try { await api.post('/kayan/sync', const <String, dynamic>{}, const Duration(seconds: 25)); } catch (_) { /* the tick tries again */ }
+    await refresh();
+    await api.pollVersion();
   }
 
   void start() {
     if (_timer != null) return;
     _timer = Stream.periodic(every).listen((_) => refresh());
     refresh();
+    // the app has just opened: flush anything that waited while it was closed
+    unawaited(_catchUp());
   }
 
   void stop() {

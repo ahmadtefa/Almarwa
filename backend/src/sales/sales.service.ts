@@ -10,6 +10,7 @@ import { can } from '../auth/permissions';
 import { normalisePhone } from '../common/phone';
 import { audit } from '../common/audit';
 import { businessDate } from '../kayan/kayan-map';
+import { KayanService } from '../kayan/kayan.service';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -33,7 +34,7 @@ export interface SaleInput {
 
 @Injectable()
 export class SalesService {
-  constructor(private db: PrismaService, private stock: StockService, private auth: AuthService) {}
+  constructor(private db: PrismaService, private stock: StockService, private auth: AuthService, private kayan: KayanService) {}
 
   async create(userId: number, input: SaleInput) {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
@@ -62,7 +63,7 @@ export class SalesService {
     const refused = await saleRefusal(this.db);
     if (refused) fail(refused.problem, refused.fix, 409);
 
-    return this.db.$transaction(async tx => {
+    const saved = await this.db.$transaction(async tx => {
       const ids = [...new Set(input.lines.map(l => l.itemId))].sort((a, b) => a - b); // fixed order: no deadlocks
       const items = await tx.item.findMany({ where: { id: { in: ids }, active: true } });
       const byId = new Map(items.map(i => [i.id, i]));
@@ -203,6 +204,9 @@ export class SalesService {
         await audit(tx, { userId, action: 'discount_over', ref: String(sale.number), detail: `خصم ${cappedDisc / 100} على إجمالي ${grossAll / 100} (أكبر من ${capMode === 'AMOUNT' ? `${maxAmount / 100} جنيه` : `${maxPct}%`})`, amountPiasters: cappedDisc });
       return sale;
     });
+    // the office hears about the sale at once, not on the queue's next turn
+    this.kayan.nudge();
+    return saved;
   }
 
   /**
@@ -259,7 +263,7 @@ export class SalesService {
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
     if (!shift) fail('مفيش وردية مفتوحة.', 'افتح وردية الأول علشان المرتجع يتسجل على الدرج.');
     try {
-      return await this.db.$transaction(async tx => {
+      const out = await this.db.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM "Sale" WHERE number = ${number} AND "activityId" = ${act()} FOR UPDATE`;
         const s = await tx.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true }, orderBy: { id: 'asc' } }, returns: { include: { lines: true } } } });
         if (!s) fail('رقم الفاتورة مش موجود.', 'راجع الرقم المكتوب على الإيصال.', 404);
@@ -348,6 +352,9 @@ export class SalesService {
         await audit(tx, { userId, action: 'return', ref: String(number), detail: `مرتجع رقم ${doc.number}: ${reason}`, amountPiasters: total });
         return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name + (r.line.unitName ? ` (${r.line.unitName})` : ''), qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
       });
+      // the office hears about the return at once, not on the queue's next turn
+      this.kayan.nudge();
+      return out;
     } catch (e: any) {
       if (key && e?.code === 'P2002') {
         const prev = await this.db.saleReturn.findUnique({ where: { activityId_clientKey: { activityId: act(), clientKey: key } }, include: { lines: true, sale: true } });

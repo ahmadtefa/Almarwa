@@ -4,6 +4,7 @@ import '../api.dart';
 import '../kayan.dart';
 import '../kayan_alerts.dart';
 import '../lan.dart';
+import '../money.dart';
 import 'ui.dart';
 
 /// Manager only: the connection between this till and a KAYAN server. A cashier never sees this screen (the server
@@ -173,6 +174,24 @@ class _KayanScreenState extends State<KayanScreen> {
     }
   }
 
+  /// A complete reconcile, by hand: read the whole office again and send everything that can still go, now. The
+  /// till does this by itself after a run of failures or a long absence; the button is there for a manager who
+  /// would rather not wait for it.
+  Future<void> _fullSync() async {
+    setState(() => _busy = true);
+    try {
+      await widget.api.post('/kayan/full-sync', {});
+      if (!mounted) return;
+      await _load(silent: true);
+      if (mounted) toast(context, 'مزامنة كاملة: المكتب اتقرأ من الأول، وكل اللي كان مستني اتبعت.');
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      toast(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   /// The office restored an older backup: show what would go, then send it from the till's own record.
   Future<void> _resend() async {
     final p = await guard(context, () => widget.api.get('/kayan/resend/preview'));
@@ -241,6 +260,7 @@ class _KayanScreenState extends State<KayanScreen> {
     final queue = (_status?['queue'] as List?) ?? const [];
     final returns = (_status?['returns'] as List?) ?? const [];
     final overwrites = ((_status?['overwrites'] as List?) ?? const []).map((e) => '$e').toList();
+    final ops = kayanOps(_status?['log']);
     final lastError = (_status?['lastError'] as String?) ?? '';
     final lastTryAt = DateTime.tryParse('${_status?['lastTryAt']}')?.toLocal();
 
@@ -296,18 +316,19 @@ class _KayanScreenState extends State<KayanScreen> {
         if (failed > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text(decisionPhrase(failed), style: th.textTheme.bodySmall)),
         if (decisions > 0) Padding(padding: const EdgeInsets.only(top: 4), child: Text(decisionPhrase(decisions), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
         const SizedBox(height: 10),
-        Row(children: [
+        Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton.icon(key: const Key('kayanSyncNow'), onPressed: _busy ? null : _syncNow, icon: const Icon(Icons.send), label: const Text('إرسال الآن')),
-          const SizedBox(width: 8),
           OutlinedButton.icon(key: const Key('kayanRetry'), onPressed: _busy ? null : _syncNow, icon: const Icon(Icons.refresh), label: const Text('إعادة المحاولة')),
+          OutlinedButton.icon(key: const Key('kayanFullSync'), onPressed: _busy ? null : _fullSync, icon: const Icon(Icons.sync), label: const Text('مزامنة كاملة')),
         ]),
         const SizedBox(height: 8),
         for (final row in queue.take(50)) _queueRow(
           th,
           key: 'kayanRow-${row['saleId']}',
           status: '${row['status']}',
-          title: 'فاتورة رقم ${row['saleId']}  ·  ${queueStatusLabel('${row['status']}')}',
+          title: 'فاتورة رقم ${receiptOf(row['number'])}  ·  ${queueStatusLabel('${row['status']}')}',
           reason: reasonText(row['reason'] as String?, row['message'] as String?),
+          when: DateTime.tryParse('${row['at']}')?.toLocal(),
           tries: (row['tries'] as num?)?.toInt() ?? 0,
           lastTryAt: DateTime.tryParse('${row['lastTryAt']}')?.toLocal(),
           number: row['invoiceNumber'] as String?,
@@ -318,14 +339,34 @@ class _KayanScreenState extends State<KayanScreen> {
           th,
           key: 'kayanReturnRow-${row['returnId']}',
           status: '${row['status']}',
-          title: 'مرتجع رقم ${row['returnId']}  ·  ${queueStatusLabel('${row['status']}')}',
+          title: 'مرتجع رقم ${receiptOf(row['number'])}  ·  ${queueStatusLabel('${row['status']}')}',
           reason: reasonText(row['reason'] as String?, row['message'] as String?),
+          when: DateTime.tryParse('${row['at']}')?.toLocal(),
           tries: (row['tries'] as num?)?.toInt() ?? 0,
           lastTryAt: DateTime.tryParse('${row['lastTryAt']}')?.toLocal(),
           number: row['returnNumber'] as String?,
           retryKey: 'kayanRetryReturn-${row['returnId']}',
           onRetry: () => _retryReturn(row['returnId'] as int),
         ),
+      ]),
+      const SizedBox(height: 12),
+      SettingsCard(Icons.receipt_long_outlined, 'سجل العمليات', [
+        Text('كل عملية اتبعتت للمروه ونتيجتها: اتبعتت، نجحت، ولا فشلت — وسبب المروه جنبها. الأحدث فوق.', style: th.textTheme.bodySmall),
+        if (ops.isEmpty)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('لسه مفيش عمليات متسجلة.', key: Key('kayanLogEmpty')))
+        else
+          for (final op in ops.take(30))
+            ListTile(
+              key: Key('kayanLog-${op.kind}-${op.ref ?? ''}-${op.at?.millisecondsSinceEpoch ?? 0}'),
+              dense: true, contentPadding: EdgeInsets.zero,
+              leading: Icon(op.status == 'ok' ? Icons.check_circle_outline : op.status == 'sent' ? Icons.schedule : Icons.error_outline,
+                  size: 20, color: op.status == 'failed' ? th.colorScheme.error : null),
+              title: Text('${opKindText(op.kind)}${op.ref == null ? '' : ' رقم ${receiptOf(op.ref)}'} · ${opStatusText(op.status)}'),
+              subtitle: Text([
+                dateTimeText(op.at),
+                if (op.reason != null || (op.message ?? '').isNotEmpty) reasonText(op.reason, op.message),
+              ].where((e) => e.isNotEmpty).join(' · '), style: th.textTheme.bodySmall),
+            ),
       ]),
       if (overwrites.isNotEmpty) ...[
         const SizedBox(height: 12),
@@ -358,6 +399,7 @@ class _KayanScreenState extends State<KayanScreen> {
     required String status,
     required String title,
     required String reason,
+    required DateTime? when,
     required int tries,
     required DateTime? lastTryAt,
     required String? number,
@@ -371,6 +413,7 @@ class _KayanScreenState extends State<KayanScreen> {
       leading: Icon(switch (status) { 'SYNCED' => Icons.check_circle, 'DECISION' => Icons.help, 'REFUSED' => Icons.cancel, 'HELD' => Icons.pause_circle, _ => Icons.schedule }, size: 20),
       title: Text(title),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (when != null) Text(dateTimeText(when), key: ValueKey('kayanWhen-$key'), style: th.textTheme.bodySmall),
         Text(reason),
         if (queueRowFailed(status) && tries > 0)
           Text(attemptsLine(tries, lastTryAt), key: ValueKey('kayanTries-$key'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.outline)),
@@ -387,6 +430,13 @@ class _KayanScreenState extends State<KayanScreen> {
               : null),
     );
   }
+}
+
+/// A receipt as the customer sees it: eight digits, and a dash when the row has no receipt of its own.
+String receiptOf(Object? number) {
+  if (number == null) return '—';
+  final n = number is num ? number.toInt() : int.tryParse('$number');
+  return n == null ? '$number' : fmtInvNo(n);
 }
 
 /// The short state beside the till's header: one chip, nothing to press. Hidden until the manager pairs the till.

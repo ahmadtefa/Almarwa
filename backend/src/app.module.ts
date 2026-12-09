@@ -37,6 +37,7 @@ import { LoyaltyService } from './loyalty/loyalty.service';
 import { DisplayController } from './display/display.controller';
 import { KayanController } from './kayan/kayan.controller';
 import { KayanService } from './kayan/kayan.service';
+import { DataVersionController } from './common/data-version.controller';
 
 /** Read when the module starts, not when this file loads: the installer writes the per-install secret before the server starts, after the imports ran. Outside dev and test a missing secret stops the server instead of signing with a known one. */
 export function jwtSecret(env: NodeJS.ProcessEnv = process.env): string {
@@ -47,7 +48,7 @@ export function jwtSecret(env: NodeJS.ProcessEnv = process.env): string {
 
 @Module({
   imports: [JwtModule.registerAsync({ global: true, useFactory: () => ({ secret: jwtSecret(), signOptions: { expiresIn: '12h' } }) })],
-  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController, LoyaltyController, ActivitiesController, AuditController, KayanController, DisplayController],
+  controllers: [PingController, AuthController, UsersController, ProfileController, ItemsController, CategoriesController, StockController, SalesController, ReportsController, ExpensesController, PartiesController, SettingsController, LicenseController, BackupController, PurchasesController, AlertsController, SetupController, LoyaltyController, ActivitiesController, AuditController, KayanController, DisplayController, DataVersionController],
   providers: [KayanService, LoyaltyService, PrismaService, LicenseService, BackupService, AuthService, StockService, SalesService, PurchasesService, ShiftsService, DrawerService, { provide: APP_FILTER, useClass: DbErrorsFilter }, { provide: APP_GUARD, useClass: AuthGuard }, { provide: APP_INTERCEPTOR, useClass: ActivityInterceptor }, { provide: APP_INTERCEPTOR, useClass: HideCostInterceptor }],
 })
 export class AppModule {}

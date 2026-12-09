@@ -38,7 +38,7 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// The short KAYAN state beside the header: read on a timer, silent until the till is paired.
   late final KayanPoller _kayan = KayanPoller(widget.api);
   int i = 0;
@@ -61,6 +61,7 @@ class _ShellState extends State<Shell> {
     super.initState();
     // the day count must not freeze while the app stays open all night
     _licTimer = Timer.periodic(const Duration(minutes: 30), (_) => _lic());
+    WidgetsBinding.instance.addObserver(this);
     _kayan.start();
     _loadActivities();
     widget.api.activityEpoch.addListener(_activityChanged);
@@ -112,7 +113,16 @@ class _ShellState extends State<Shell> {
   }
 
   @override
-  void dispose() { _licTimer?.cancel(); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+  /// The app comes back to the front: read the line and send what waited while it was away.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState st) {
+    if (st == AppLifecycleState.resumed) { _kayan.refresh(); _kayan.catchUp(); }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _licTimer?.cancel(); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
     if (!widget.api.can('purchase')) return;

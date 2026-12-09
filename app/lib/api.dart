@@ -26,6 +26,22 @@ class Api {
   final ItemImages images = ItemImages();
   /// Bumped after every successful change (add/edit/receive/sell...) so open screens reload their lists.
   final ValueNotifier<int> dataVersion = ValueNotifier(0);
+  String? _dataStamp;
+
+  /// The shop's data stamp, read from the server: when it changes, the screens that listen to
+  /// [dataVersion] reload themselves, so a price or a balance that changed in the office shows up
+  /// on the till without the cashier doing anything.
+  Future<void> pollVersion() async {
+    try {
+      final r = await get('/data-version', timeout: const Duration(seconds: 8));
+      final v = r is Map ? '${r['v']}' : '';
+      if (v.isEmpty) return;
+      if (_dataStamp != null && _dataStamp != v) dataVersion.value++;
+      _dataStamp = v;
+    } catch (_) {
+      // a server that is off is not an error at the till: the next tick tries again
+    }
+  }
   String? token;
   bool mustChangePassword = false;
   String role = 'CASHIER';

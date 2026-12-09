@@ -598,6 +598,24 @@ model AuditLog {
 /// A stock count made at the till, on its way to the office (1068 v5, 2.4).
 /// The office records it as a count document and a manager posts it, so the
 /// till never moves the office's stock: it only reports what it counted.
+/// What the till sent to the office and what became of it: one line per operation, kept as a window on
+/// the last few days of work so a manager can see «اتبعتت / نجحت / فشلت» and the office's own reason.
+model KayanOp {
+  id         Int      @id @default(autoincrement())
+  activityId Int
+  at         DateTime @default(now())
+  /// sale | return | count | conn | full
+  kind       String
+  /// The receipt number the till shows, when the operation has one.
+  ref        String?
+  /// ok | sent | failed
+  status     String
+  /// The office's own code, when it gave one.
+  reason     String?
+  message    String?
+  @@index([activityId, id])
+}
+
 model KayanCount {
   id            Int      @id @default(autoincrement())
   activityId    Int
