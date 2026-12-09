@@ -23,6 +23,9 @@ class _FakeApi extends Api {
         'queue': [
           {
             'saleId': 41,
+            // The row is named by the receipt the customer holds, so the
+            // status carries the sale's own number, not only its id.
+            'number': 41,
             'status': 'HELD',
             'reason': 'STOCK_SHORT',
             'message': null,
@@ -34,6 +37,7 @@ class _FakeApi extends Api {
         'returns': [
           {
             'returnId': 7,
+            'number': 7,
             'status': 'REFUSED',
             'reason': 'POS_RETURN_OVER_RETURNABLE',
             'message': null,
