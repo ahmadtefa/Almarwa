@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { NoActivityError, activityIdOrNull } from './common/activity-context';
 
@@ -57,7 +57,7 @@ function scopedClient(client: any): any {
 }
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
     super();
     // Every shop query goes through the activity of the current request. There is no fallback activity:
@@ -66,4 +66,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
   }
 
   async onModuleInit() { await this.$connect(); }
+
+  /**
+   * Closes the pool when the app stops. Without this every start of the server -
+   * and every spec file, since they run one after another in a single process -
+   * leaves its connections open until PostgreSQL refuses the next one with
+   * "too many clients already".
+   */
+  async onModuleDestroy() { await this.$disconnect(); }
 }
