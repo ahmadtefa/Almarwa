@@ -3,7 +3,7 @@ import '../brand_mark.dart';
 import '../shop_brand.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File, Platform;
+import 'dart:io' show File, Platform, Process, ProcessStartMode;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -37,6 +37,29 @@ String serverLogHint({String? logPath}) {
   }
 }
 
+/// Shown when the machine has no server at all: a reinstall is the only fix, and the words say so.
+const String serverNotInstalledText =
+    'السيرفر مش متثبت على الجهاز ده، فمفيش حاجة تتشغّل من البرنامج. سطّب «المروه لايت» تاني وخلي علامة «تثبيت السيرفر على هذا الجهاز» مفعّلة.';
+
+/// Where the shop's own server launcher sits, next to the running program. Null when the server was not installed.
+String? serverLauncherPath(String exePath, {bool Function(String)? exists}) {
+  final dir = File(exePath).parent.path;
+  final path = [dir, 'server', 'start-server.vbs'].join(Platform.pathSeparator);
+  return (exists ?? (x) => File(x).existsSync())(path) ? path : null;
+}
+
+/// Starts the shop's own server from the program itself: null when it was started, otherwise the reason it was not.
+Future<String?> startLocalServer({String? exePath, bool Function(String)? exists, Future<Object> Function(String, List<String>)? run}) async {
+  final path = serverLauncherPath(exePath ?? Platform.resolvedExecutable, exists: exists);
+  if (path == null) return serverNotInstalledText;
+  try {
+    await (run ?? (a, b) => Process.start(a, b, mode: ProcessStartMode.detached))('wscript.exe', [path]);
+    return null;
+  } catch (_) {
+    return 'مش قادر أشغّل السيرفر من البرنامج. جرّب من قائمة Start: «Almarwa Server».';
+  }
+}
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.api, required this.onDone, this.prefs});
   final Api api;
@@ -50,6 +73,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final u = TextEditingController(), p = TextEditingController(), oldP = TextEditingController(), newP = TextEditingController(), newP2 = TextEditingController(), url = TextEditingController();
   String? error;
   bool busy = false, changing = false, starting = false;
+  /// The screen could not reach the shop's own server on this PC: offer to start it instead of only explaining.
+  bool localProblem = false, launching = false;
   int _tries = 0;
   Timer? _retry;
   final scanner = BadgeScanner();
@@ -227,16 +252,39 @@ class _LoginScreenState extends State<LoginScreen> {
       // first start after install takes a minute or two: wait and retry by itself instead of showing an error
       if (e.status == 0 && local && _tries < 36 && mounted) {
         _tries++;
-        setState(() => starting = true);
+        setState(() { starting = true; localProblem = true; });
         _retry = Timer(const Duration(seconds: 5), () { if (mounted) _login(auto: true); });
         return;
       }
-      setState(() => error = e.status == 0 && local
-          ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اعمل خروج ودخول لويندوز أو شغّل «Almarwa Server» من قائمة Start.${serverLogHint()}'
-          : e.message);
+      setState(() {
+        localProblem = e.status == 0 && local;
+        error = localProblem
+            ? 'السيرفر لسه بيشتغل. أول تشغيل بعد التثبيت بياخد حوالي دقيقة. استنى وجرّب تاني، ولو فضلت الرسالة اضغط «تشغيل السيرفر».${serverLogHint()}'
+            : e.message;
+      });
     } finally {
       if (mounted) setState(() => busy = _retry?.isActive == true);
     }
+  }
+
+  /// Starts the local server from the program, waits for it to answer, then goes straight into the login.
+  Future<void> _startServer() async {
+    setState(() { launching = true; error = null; });
+    final problem = await startLocalServer();
+    if (problem != null) { setState(() { launching = false; error = problem; }); return; }
+    // the first start after an install or a wipe builds the database: give it the same three minutes the retry loop gives
+    for (var i = 0; i < 36; i++) {
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted) return;
+      final found = await widget.api.findLocalServer();
+      if (found == null) continue;
+      setState(() { launching = false; starting = false; localProblem = false; error = null; url.text = found; });
+      widget.api.baseUrl = found;
+      if (u.text.trim().isNotEmpty && p.text.isNotEmpty) _login(auto: true);
+      return;
+    }
+    if (!mounted) return;
+    setState(() { launching = false; error = 'السيرفر اتشغّل بس لسه ماردّش. استنى دقيقة وجرّب تاني، أو شوف آخر سطور السجل.${serverLogHint()}'; });
   }
 
   Future<void> _change() async {
@@ -298,6 +346,11 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 20),
               const Center(child: AlmarwaMark(full: true, height: 110)),
               if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: SelectableText(error!, key: const Key('err'), style: const TextStyle(color: Colors.red))),
+              // the obvious thing by itself: one button that starts the shop's own server and waits for it
+              if (localProblem) Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton.icon(
+                key: const Key('startServer'), onPressed: launching ? null : _startServer,
+                icon: launching ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+                label: Text(launching ? 'بيشتغل…' : 'تشغيل السيرفر'))),
             ]),
           ),
         )),
