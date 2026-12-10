@@ -207,7 +207,9 @@ class _CashierScreenState extends State<CashierScreen> {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString('pendingSales', jsonEncode([for (final s in _queue) s.toJson()]));
-    } catch (_) {/* مش قادرين نكتب: الفاتورة لسه في الذاكرة والطابور شغال */}
+    } catch (error) {/* مش قادرين نكتب: الفاتورة لسه في الذاكرة والطابور شغال، بس الفشل يتسجل ما يضيعش */
+      debugPrint('pendingSales save failed: $error');
+    }
   }
 
   /// الفاتورة ما وصلتش للسيرفر: بتتحفظ في الطابور وتخرج من الشاشة، والكاشير بيكمل بيع عادي.
@@ -238,7 +240,7 @@ class _CashierScreenState extends State<CashierScreen> {
   Future<void> _markSynced() async {
     final now = DateTime.now();
     if (mounted) setState(() => _lastSync = now);
-    try { (await SharedPreferences.getInstance()).setString('lastSyncAt', now.toIso8601String()); } catch (_) {}
+    try { (await SharedPreferences.getInstance()).setString('lastSyncAt', now.toIso8601String()); } catch (error) { debugPrint('lastSyncAt save failed: $error'); }
   }
 
   void _startRetry() {

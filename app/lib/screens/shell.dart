@@ -25,6 +25,7 @@ import 'invoices.dart';
 import 'alerts.dart';
 import '../theme.dart';
 import '../kayan.dart';
+import '../send_attempt.dart';
 import '../license_banner.dart';
 import 'kayan.dart' show KayanScreen, KayanStatusChip;
 import 'ui.dart';
@@ -290,7 +291,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
               AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
                 ? Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), alignment: AlignmentDirectional.centerStart,
-                    child: KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null))
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null),
+                      // آخر محاولة إرسال: سطر ثابت، بيفضل ظاهر حتى لو المكتب مش بيرد،
+                      // عشان الفشل مايضيعش في صمت.
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(lastSendLine(_kayan.lastAttempt),
+                            key: const Key('lastSendAttempt'),
+                            style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                      ),
+                    ]))
                 : const SizedBox.shrink()),
               Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
                 for (var n = 0; n < pages.length; n++)

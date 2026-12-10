@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'api.dart';
+import 'send_attempt.dart';
 import 'version.dart';
 
 /// The optional link to KAYAN. Nothing here runs until the manager pairs the till: with no connection the till is
@@ -214,9 +215,14 @@ String clockText(DateTime? d) {
 
 /// Reads the short state on a timer, so the till's header always tells the truth without anyone pressing anything.
 class KayanPoller extends ChangeNotifier {
-  KayanPoller(this.api, {this.every = const Duration(seconds: 10)});
+  KayanPoller(this.api, {this.every = const Duration(seconds: 10), SendAttemptStore? store})
+      : store = store ?? const PrefsSendAttemptStore();
   final Api api;
   final Duration every;
+  /// مكان آخر محاولة إرسال. الاختبار بيدّي واحد في الذاكرة.
+  final SendAttemptStore store;
+  /// آخر محاولة إرسال، معروضة على الشاشة زي ما هي.
+  SendAttempt? lastAttempt;
   KayanState state = KayanState.off;
   bool get running => _timer != null;
   StreamSubscription<void>? _timer;
@@ -232,8 +238,10 @@ class KayanPoller extends ChangeNotifier {
       }
       // the office is reachable again: send what waited and take the newest prices and balances at once
       if (cameBack) unawaited(_catchUp());
-    } on Object {
-      // a server that is off is not an error at the till: the next tick tries again
+    } on Object catch (error) {
+      // a server that is off is not an error at the till: the next tick tries
+      // again, but the reason is written down instead of disappearing.
+      debugPrint('KAYAN state read failed: $error');
     }
     // and the till's own screens follow the shop's data, whatever changed it
     await api.pollVersion();
@@ -243,14 +251,38 @@ class KayanPoller extends ChangeNotifier {
   Future<void> catchUp() => _catchUp();
 
   Future<void> _catchUp() async {
-    try { await api.post('/kayan/sync', const <String, dynamic>{}, const Duration(seconds: 25)); } catch (_) { /* the tick tries again */ }
+    try {
+      await api.post('/kayan/sync', const <String, dynamic>{}, const Duration(seconds: 25));
+      await _record(SendAttempt(at: DateTime.now(), ok: true));
+    } catch (error) {
+      // The attempt is written down before anything else: a send that never
+      // arrived is the one the office cannot report, so the till keeps it.
+      await _record(SendAttempt(at: DateTime.now(), ok: false, reason: sendFailureReason(error)));
+      debugPrint('LAST SEND: محاولة الإرسال فشلت: $error');
+    }
     await refresh();
     await api.pollVersion();
+  }
+
+  /// يسجّل المحاولة في الذاكرة وعلى القرص، ويبلّغ الشاشة.
+  Future<void> _record(SendAttempt attempt) async {
+    lastAttempt = attempt;
+    await store.write(attempt);
+    notifyListeners();
+  }
+
+  /// يقرأ آخر محاولة محفوظة عند فتح البرنامج، قبل أي محاولة جديدة.
+  Future<void> loadLastAttempt() async {
+    final saved = await store.read();
+    if (saved == null) return;
+    lastAttempt = saved;
+    notifyListeners();
   }
 
   void start() {
     if (_timer != null) return;
     _timer = Stream.periodic(every).listen((_) => refresh());
+    unawaited(loadLastAttempt());
     refresh();
     // the app has just opened: flush anything that waited while it was closed
     unawaited(_catchUp());
