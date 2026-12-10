@@ -593,6 +593,19 @@ async function ensureCashAccount(token) {
       ? `the till recorded it (${salesBefore} -> ${saleCount} sale(s))`
       : `no sale reached the till's books (screen ${screenSale ? 'said it was sold' : 'showed no receipt'})`);
 
+    // How long the office took to have the sale. The till sends on its own tick, so this is
+    // measured from the moment the sale was finished on the till to the moment the office's
+    // own invoice list carries a row that was not there before - polled tightly, because a
+    // five-second poll cannot prove a ten-second promise.
+    const saleDoneAt = Date.now();
+    let arrivalMs = null;
+    let officeAfter = officeBefore;
+    for (let i = 0; i < 40; i++) {
+      officeAfter = (await officeInvoices()) || officeAfter;
+      if (officeAfter.some((r) => !officeBefore.some((b) => b.id === r.id))) { arrivalMs = Date.now() - saleDoneAt; break; }
+      await sleep(500);
+    }
+
     // the office side: the invoice the till posted
     await office.bringToFront();
     // The key the till builds when it queues a sale (device - activity - receipt number).
@@ -600,7 +613,6 @@ async function ensureCashAccount(token) {
     const tillStatus = await liteApi('GET', '/kayan/status', undefined, liteToken).catch((e) => ({ error: e.message }));
     log(`till kayan status after the sale: ${JSON.stringify(tillStatus).slice(0, 700)}`);
     let kayanState = null;
-    let officeAfter = officeBefore;
     for (let i = 0; i < 18; i++) {
       kayanState = await liteApi('GET', '/kayan/status', undefined, liteToken).catch(() => null);
       officeAfter = (await officeInvoices()) || officeAfter;
@@ -621,6 +633,10 @@ async function ensureCashAccount(token) {
     step('5b. the office received the till\'s sale', arrived,
       invoiceRow ? `a new invoice appeared in the office: ${invoiceRow.invoiceNumber || invoiceRow.id} for ${invoiceRow.customer ? invoiceRow.customer.nameAr || invoiceRow.customer.nameEn : 'a customer'}, ${invoiceRow.totalAmount}; the office had ${officeBefore.length} invoice(s) before the sale`
         : `no new invoice in the office (before ${officeBefore.length}, after ${officeAfter.length}); the till says pending ${kayanState ? kayanState.pending : '?'}, lastError ${kayanState ? kayanState.lastError : '?'}`);
+
+    step('5g. the office has the till\'s sale within ten seconds', arrivalMs !== null && arrivalMs <= 10000,
+      arrivalMs !== null ? `the office named the new invoice ${arrivalMs} ms after the sale was finished on the till`
+        : 'no new invoice appeared in the office within twenty seconds of the sale');
 
     // What the office stored for that sale: the total, the stock it took out of the till's own
     // warehouse, and the cash account on the entry it posted.
