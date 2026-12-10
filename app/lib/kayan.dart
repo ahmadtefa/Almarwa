@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'send_attempt.dart';
+// clockText انتقل مع سطر آخر محاولة إرسال، وبيتستخدم هنا وفي شاشة كيان.
+export 'send_attempt.dart' show clockText;
 import 'version.dart';
 
 /// The optional link to KAYAN. Nothing here runs until the manager pairs the till: with no connection the till is
@@ -206,12 +208,6 @@ String opStatusText(String status) => switch (status) {
       'sent' => 'اتبعتت ولسه مستنية رد',
       _ => 'فشلت',
     };
-
-String clockText(DateTime? d) {
-  if (d == null) return 'لسه ماحصلش';
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.hour)}:${two(d.minute)}';
-}
 
 /// Reads the short state on a timer, so the till's header always tells the truth without anyone pressing anything.
 class KayanPoller extends ChangeNotifier {

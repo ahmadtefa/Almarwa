@@ -69,7 +69,14 @@ class PrefsSendAttemptStore implements SendAttemptStore {
   }
 }
 
-/// السطر اللي بيتعرض على الشاشة: «آخر محاولة إرسال: 10:52 م / نجحت»
+/// الوقت اللي بيتكتب في السطر: ساعة:دقيقة، 24 ساعة.
+String clockText(DateTime? d) {
+  if (d == null) return 'لسه ماحصلش';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.hour)}:${two(d.minute)}';
+}
+
+/// السطر اللي بيتعرض على الشاشة: «آخر محاولة إرسال: 10:52 / نجحت»
 /// أو «... / فشلت — السبب».
 String lastSendLine(SendAttempt? attempt, {DateTime? now}) {
   if (attempt == null) return 'آخر محاولة إرسال: لسه ماحصلتش';
