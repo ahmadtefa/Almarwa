@@ -22,6 +22,8 @@ describe('Lite connected to a KAYAN server (optional)', () => {
   // the fake KAYAN server
   let online = true, received: any[] = [], salePrice = '12.5000', cashierBadge: string | null = null, answer: 'SYNCED' | 'SETTLING' | 'HELD' = 'SYNCED';
   let catalogue = true; // false = the item was deleted in KAYAN
+  let bootReads = 0; // how many times the till asked for the whole catalogue
+  let quiet = false; // true = the office answers "nothing changed since that revision"
   const invoices = new Map<string, string>(); let invoiceSeq = 100;
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
   const fakeKayan = async (url: any, init: any) => {
@@ -30,12 +32,15 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const body = init?.body ? JSON.parse(init.body) : null;
     if (path === '/pos/pair') return body.pairingCode === 'GOOD-CODE' ? reply(201, { username: 'pos-pos-01', password: 'device-secret', deviceCode: 'POS-01' }) : reply(400, { code: 'POS_PAIRING_INVALID', message: 'bad' });
     if (path === '/auth/login') return reply(201, { accessToken: 'kayan-access' });
-    if (path === '/pos/bootstrap') return reply(200, {
+    if (path.startsWith('/pos/changes')) return quiet
+      ? reply(200, { full: false, rev: '7', unchanged: true })
+      : reply(200, { full: true, rev: '7' });
+    if (path === '/pos/bootstrap') { bootReads += 1; return reply(200, {
       company: { id: COMPANY, nameAr: 'شركة' },
       stock: [{ itemId: 'k-tea', quantity: '40.0000' }],
       items: catalogue ? [{ id: 'k-tea', code: 'T1', barcode: '7001', nameAr: 'شاي كيان', salePrice, isActive: true }] : [],
       cashiers: [{ userId: 'k-user-1', username: 'mahmoud', nameAr: 'محمود', badgeHash: cashierBadge ? kayanBadgeHash(COMPANY, cashierBadge) : null }],
-    });
+    }); }
     if (path === '/pos/sales') {
       received.push(...body.sales);
       return reply(201, { sales: body.sales.map((s: any) => {
@@ -86,6 +91,22 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const bad = await post('/kayan/pair', { server: '192.168.1.20:3000', deviceCode: 'POS-01', pairingCode: 'WRONG' });
     expect(bad.status).toBe(400);
     expect((await get('/kayan/state')).body.configured).toBe(false);
+  });
+
+  it('asks what changed first, and leaves the catalogue alone when nothing did', async () => {
+    // The pairing above read the catalogue once and learned the office's revision.
+    quiet = true;
+    const before = bootReads;
+    await kayan.refresh();
+    await kayan.refresh();
+    expect(bootReads).toBe(before);
+
+    // A minute on, the parts the change feed does not carry (cashiers, the
+    // warehouse list, the office's version) are due a look even in a quiet shop.
+    await db.setting.update({ where: { key: 'kayanFullAt' }, data: { value: String(Date.now() - 61_000) } });
+    await kayan.refresh();
+    expect(bootReads).toBe(before + 1);
+    quiet = false;
   });
 
   it('pairing pulls the catalogue and the cashiers', async () => {

@@ -14,6 +14,7 @@ const K = {
   company: 'kayanCompanyId', lastSync: 'kayanLastSync', lastError: 'kayanLastError', lastSaleId: 'kayanLastSaleId',
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
+  rev: 'kayanRev', fullAt: 'kayanFullAt',
   warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
   lastTryAt: 'kayanLastTryAt', lastFullSync: 'kayanLastFullSync', failStreak: 'kayanFailStreak',
   companyCode: 'kayanCompanyCode', needCompanyCode: 'kayanNeedCompanyCode',
@@ -44,6 +45,12 @@ const REFRESH_MS = 10_000;
 const PUSH_TICK_MS = 2_000;
 const PUSH_BACKOFF_SECONDS = [5, 15, 45, 120];
 const PUSH_SLOW_SECONDS = 30 * 60;
+/// How often the whole catalogue is read even when the office says nothing
+/// changed. The change feed covers items, stock, customers, accounts and
+/// grants; it does not carry the cashiers, the warehouse list or the office's
+/// version, so those are refreshed on this slower clock instead of being left
+/// to a feed that never mentions them.
+const FULL_EVERY_MS = 60_000;
 const PUSH_MAX_TRIES = 8;
 
 /** One line of the office's answer to a batch: what became of one client key. */
@@ -626,7 +633,30 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async pull(act: number) {
+    // Ask what changed before asking for the catalogue. Most ten-second reads
+    // land on an office where nothing has, and "nothing since revision N" is
+    // the whole read: the catalogue is only fetched when the office says there
+    // is something new, or when a minute has passed and the parts the feed
+    // does not carry (cashiers, warehouses, version) are due a look.
+    const since = (await this.get(K.rev)).trim();
+    let changed: any = null;
+    try {
+      // Without a revision the call is still worth making once: it is how the
+      // till learns the office's revision, and every read after it is a delta.
+      changed = await this.call('GET', since ? `/pos/changes?since=${encodeURIComponent(since)}` : '/pos/changes');
+    } catch {
+      // An office that does not know this route, or that answers badly, is
+      // read the old way: the full catalogue is always a correct answer.
+      changed = null;
+    }
+    if (since && changed && changed.full !== true && changed.unchanged === true) {
+      const fullAt = Number(await this.get(K.fullAt)) || 0;
+      if (Date.now() - fullAt < FULL_EVERY_MS) return;
+    }
     const boot = await this.call('GET', '/pos/bootstrap');
+    await this.put(K.fullAt, String(Date.now()));
+    const rev = String(changed?.rev ?? '').trim();
+    if (rev) await this.put(K.rev, rev);
     // The office says which program it is and the oldest till it accepts: a
     // till that is older stops selling and syncing instead of sending data the
     // office would record in an old shape.
