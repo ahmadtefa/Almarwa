@@ -25,6 +25,7 @@ import 'invoices.dart';
 import 'alerts.dart';
 import '../theme.dart';
 import '../kayan.dart';
+import '../send_attempt.dart';
 import '../license_banner.dart';
 import 'kayan.dart' show KayanScreen, KayanStatusChip;
 import 'ui.dart';
@@ -260,6 +261,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             const AlmarwaMark(light: true, compact: true, height: 40),
           ],
         ),
+        // على الموبايل/الشريط العلوي: نفس سطر آخر محاولة إرسال تحت الشريط،
+        // بعرض الشاشة، بدل ما يزحم أزرار الشريط.
+        if (topMode) AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
+            ? Container(color: Brand.navyDeep, width: double.infinity, padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(lastSendLine(_kayan.lastAttempt), key: const Key('lastSendAttempt'),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 11)))
+            : const SizedBox.shrink()),
         Expanded(child: Row(children: [
           if (!topMode && !menuPrefs.hidden) Container(
             key: const Key('sideRail'),
@@ -290,7 +299,17 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
               AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
                 ? Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), alignment: AlignmentDirectional.centerStart,
-                    child: KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null))
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null),
+                      // آخر محاولة إرسال: سطر ثابت، بيفضل ظاهر حتى لو المكتب مش بيرد،
+                      // عشان الفشل مايضيعش في صمت.
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(lastSendLine(_kayan.lastAttempt),
+                            key: const Key('lastSendAttempt'),
+                            style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                      ),
+                    ]))
                 : const SizedBox.shrink()),
               Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
                 for (var n = 0; n < pages.length; n++)
