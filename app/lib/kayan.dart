@@ -257,7 +257,6 @@ class KayanPoller extends ChangeNotifier {
       debugPrint('LAST SEND: محاولة الإرسال فشلت: $error');
     }
     await refresh();
-    await api.pollVersion();
   }
 
   /// يسجّل المحاولة في الذاكرة وعلى القرص، ويبلّغ الشاشة.

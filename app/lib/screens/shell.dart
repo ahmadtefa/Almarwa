@@ -261,6 +261,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             const AlmarwaMark(light: true, compact: true, height: 40),
           ],
         ),
+        // على الموبايل/الشريط العلوي: نفس سطر آخر محاولة إرسال تحت الشريط،
+        // بعرض الشاشة، بدل ما يزحم أزرار الشريط.
+        if (topMode) AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
+            ? Container(color: Brand.navyDeep, width: double.infinity, padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(lastSendLine(_kayan.lastAttempt), key: const Key('lastSendAttempt'),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 11)))
+            : const SizedBox.shrink()),
         Expanded(child: Row(children: [
           if (!topMode && !menuPrefs.hidden) Container(
             key: const Key('sideRail'),
