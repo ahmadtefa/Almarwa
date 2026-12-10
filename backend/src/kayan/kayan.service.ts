@@ -15,7 +15,7 @@ const K = {
   overwrites: 'kayanOverwrites', connected: 'kayanConnected', lastReturnId: 'kayanLastReturnId',
   serverVersion: 'kayanServerVersion', minClientVersion: 'kayanMinClientVersion', lastRefresh: 'kayanLastRefresh',
   rev: 'kayanRev', fullAt: 'kayanFullAt',
-  warehouses: 'kayanWarehouses', mergePending: 'kayanMergePending', notices: 'kayanNotices',
+  warehouses: 'kayanWarehouses', companyStores: 'kayanCompanyStores', mergePending: 'kayanMergePending', notices: 'kayanNotices',
   lastTryAt: 'kayanLastTryAt', lastFullSync: 'kayanLastFullSync', failStreak: 'kayanFailStreak',
   companyCode: 'kayanCompanyCode', needCompanyCode: 'kayanNeedCompanyCode',
 } as const;
@@ -77,6 +77,27 @@ const BATCH = 50;
  *  - Nothing here may fail a sale or stop Lite opening: every network problem is recorded and retried.
  *  - Unlinking forgets the connection and keeps every local item, user and sale.
  */
+/**
+ * The office's other stores and the balance of each item on their shelves, in the shape the till shows. Empty and
+ * `can: false` unless the office said this user may look.
+ */
+export function companyStoresOf(boot: any): { can: boolean; stores: any[] } {
+  if (boot?.canSeeCompanyWarehouses !== true) return { can: false, stores: [] };
+  const items = new Map<string, any>((boot.items ?? []).map((k: any) => [String(k.id), k]));
+  const lines = new Map<string, any[]>();
+  for (const row of boot.companyWarehouseStock ?? []) {
+    const k = items.get(String(row.itemId));
+    const list = lines.get(String(row.warehouseId)) ?? [];
+    list.push({ code: String(k?.code ?? ''), name: String(k?.nameAr ?? ''), quantity: Number(row.quantity) || 0 });
+    lines.set(String(row.warehouseId), list);
+  }
+  const stores = (boot.companyWarehouses ?? []).map((w: any) => ({
+    id: String(w.id), code: String(w.code ?? ''), name: String(w.nameAr || w.code || w.id), isActive: w.isActive !== false,
+    lines: (lines.get(String(w.id)) ?? []).sort((a, b) => a.code.localeCompare(b.code)),
+  }));
+  return { can: true, stores };
+}
+
 @Injectable()
 export class KayanService implements OnModuleInit, OnModuleDestroy {
   constructor(private db: PrismaService) {}
@@ -341,7 +362,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       companyCode: (await this.get(K.companyCode)) || '',
       needsCompanyCode: (await this.get(K.needCompanyCode)) === '1',
       // the office sends its warehouses only to a device whose user may see them: nothing arrives, nothing is shown
-      canSeeWarehouses: (await this.warehouses()).length > 0,
+      canSeeWarehouses: (await this.companyStores()).can,
       queue: queue.map((q) => ({ ...q, number: saleInfo.get(q.saleId)?.number ?? null, at: saleInfo.get(q.saleId)?.at ?? null })),
       returns: returns.map((r) => ({ ...r, number: returnInfo.get(r.returnId)?.number ?? null, at: returnInfo.get(r.returnId)?.at ?? null })),
       // The last operations the till sent, newest first: «اتبعتت / نجحت / فشلت» and the office's own reason.
@@ -672,6 +693,10 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // Every warehouse in the office, with the shop store marked: the till shows
     // them all and sells from the shop store only (scenario 4.3).
     if (Array.isArray(boot?.warehouses)) await this.put(K.warehouses, JSON.stringify(boot.warehouses));
+    // The other stores of the company, with what each holds, only when the office allowed this user to look.
+    // Written on every pull: an office that stops allowing it has withdrawn it, and a copy left behind would keep
+    // showing stores the user may no longer see.
+    await this.put(K.companyStores, JSON.stringify(companyStoresOf(boot)));
     const notes: string[] = [];
     // The company's catalogue is copied, never merged: the till's own items,
     // prices and stock stay exactly as they are. The copy is what a cashier
@@ -950,6 +975,23 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       for (const line of lines) out.set(line.kayanId, (out.get(line.kayanId) ?? 0) + (Number(line.delta) || 0));
     }
     return out;
+  }
+
+  /**
+   * The company's other stores and their balances, as the last read saw them. Read only: nothing here is sold from.
+   * `can` is the office's answer for this till's user, not a guess from the list being non-empty.
+   */
+  async companyStores(): Promise<{ can: boolean; stores: any[] }> {
+    try {
+      const j = JSON.parse((await this.get(K.companyStores)) || '{}');
+      return { can: j.can === true, stores: Array.isArray(j.stores) ? j.stores : [] };
+    } catch { return { can: false, stores: [] }; }
+  }
+
+  /** This till's own store, named as the office names it. */
+  async ownStore(): Promise<{ id: string; code: string; name: string } | null> {
+    const own = (await this.warehouses()).find((w: any) => w?.isShop) ?? null;
+    return own ? { id: String(own.id), code: String(own.code ?? ''), name: String(own.nameAr || own.code || own.id) } : null;
   }
 
   /** The office's warehouses, as the last read saw them. Read only. */

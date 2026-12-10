@@ -15,6 +15,7 @@ const permLabel = {
   'stock_receive': 'استلام بدون فاتورة', 'stock_count': 'جرد المخزون', 'stock_writeoff': 'إعدام بدون فاتورة',
   'price_edit': 'تغيير السعر أثناء البيع', 'purchase': 'فواتير الشراء والموردين', 'void_inv': 'إلغاء فاتورة',
   'reports': 'التقارير والمصروفات والحسابات', 'shifts_all': 'قفل ورديات الكل',
+  'company_stores': 'يشوف مخازن المروه (عرض فقط)',
 };
 const jobPresets = <String, List<String>>{
   'CASHIER': ['sell', 'return'],

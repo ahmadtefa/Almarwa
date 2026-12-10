@@ -22,7 +22,7 @@ describe('Lite paired with the office (1068 v3)', () => {
   const get = (url: string, t = tok) => request(h).get(url).set(auth(t));
   const del = (url: string, t = tok) => request(h).delete(url).set(auth(t));
 
-  let online = true, revoked = false, pushes = 0, price = '45.0000', active = true;
+  let online = true, revoked = false, pushes = 0, price = '45.0000', active = true, companyOk = false;
   const transfers: any[] = [];
   const counts: any[] = [];
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
@@ -43,6 +43,12 @@ describe('Lite paired with the office (1068 v3)', () => {
         stock: [{ itemId: 'k-tea', quantity: '12.0000' }],
         items: [{ id: 'k-tea', code: 'T1', barcode: '7001', nameAr: 'شاي', salePrice: price, unit: 'قطعة', isActive: active }],
         cashiers: [],
+        // The company's other stores, only for a user the office allowed to look.
+        ...(companyOk ? {
+          canSeeCompanyWarehouses: true,
+          companyWarehouses: [{ id: 'w-main', code: 'MAIN', nameAr: 'مخزن المروه', isActive: true }],
+          companyWarehouseStock: [{ warehouseId: 'w-main', itemId: 'k-tea', quantity: '40.0000' }],
+        } : { canSeeCompanyWarehouses: false, companyWarehouses: [], companyWarehouseStock: [] }),
       });
     }
     if (path === '/pos/notices') {
@@ -269,6 +275,48 @@ describe('Lite paired with the office (1068 v3)', () => {
   it('every warehouse of the office is listed for the till (4.3)', async () => {
     const list = await kayan.warehouses();
     expect(list.map((w: any) => w.nameAr)).toEqual(['مخزن المحل', 'مخزن الفرع']);
+  });
+
+  it('the company\'s other stores are a separate permission, read only, and only when the office allowed it', async () => {
+    // The office has not allowed it: nothing arrives and the till says so.
+    await kayan.refresh();
+    expect((await get('/kayan/company-stores')).body).toEqual({ can: false, stores: [] });
+    expect((await get('/kayan/status')).body.canSeeWarehouses).toBe(false);
+    // The till's own store is always known.
+    expect((await get('/kayan/own-store')).body).toMatchObject({ id: 'w-shop', name: 'مخزن المحل' });
+
+    // The office allows it: the store and what it holds come with the next read.
+    companyOk = true; await kayan.refresh();
+    const seen = (await get('/kayan/company-stores')).body;
+    expect(seen.can).toBe(true);
+    expect(seen.stores).toHaveLength(1);
+    expect(seen.stores[0]).toMatchObject({ id: 'w-main', name: 'مخزن المروه', lines: [{ code: 'T1', name: 'شاي', quantity: 40 }] });
+    expect((await get('/kayan/status')).body.canSeeWarehouses).toBe(true);
+
+    // A cashier who sells but was not given the permission cannot read the other store; one who was can.
+    await post('/users', { username: 'sell', password: 'sell12345', fullName: 'بياع', role: 'CASHIER', perms: ['sell'] }).expect(201);
+    await post('/users', { username: 'look', password: 'look12345', fullName: 'مشرف', role: 'CASHIER', perms: ['sell', 'company_stores'] }).expect(201);
+    // A new user must pick their own password before anything else works.
+    const signIn = async (username: string, password: string) => {
+      const first = (await request(h).post('/auth/login').send({ username, password })).body.token;
+      await post('/auth/change-password', { oldPassword: password, newPassword: `${password}x` }, first).expect(201);
+      const token = (await request(h).post('/auth/login').send({ username, password: `${password}x` })).body.token;
+      expect(typeof token).toBe('string');
+      return token as string;
+    };
+    const sell = await signIn('sell', 'sell12345');
+    const look = await signIn('look', 'look12345');
+    expect((await get('/kayan/own-store', sell)).status).toBe(200);
+    const refused = await get('/kayan/company-stores', sell);
+    expect(refused.status).toBe(403);
+    expect(String(refused.body.message)).toContain('يشوف مخازن المروه');
+    expect((await get('/kayan/company-stores', look)).status).toBe(200);
+    // Nothing here sells from, or moves stock between, those stores: the only write is a transfer, and it keeps its own permission.
+    expect((await post('/kayan/transfers', { fromWarehouseId: 'w-main', toWarehouseId: 'w-shop', lines: [{ kayanId: 'k-tea', quantity: '1' }] }, look)).status).toBe(403);
+
+    // The office withdraws the permission: the copy goes at the next read, it is not left behind.
+    companyOk = false; await kayan.refresh();
+    expect((await get('/kayan/company-stores')).body).toEqual({ can: false, stores: [] });
   });
 
   it('the alert centre reads the transfers coming to this warehouse, and shows the last copy when the office is away (3.1, 3.8)', async () => {

@@ -2,10 +2,10 @@ export type Role = 'OWNER' | 'MANAGER' | 'CASHIER';
 export type Perm =
   | 'sell' | 'return' | 'return_unlimited' | 'discount_unlimited' | 'price_edit' | 'credit_sale' | 'cost'
   | 'items_edit' | 'items_delete' | 'stock_manage' | 'stock_receive' | 'stock_count' | 'stock_writeoff' | 'purchase' | 'void_inv'
-  | 'reports' | 'shifts_all' | 'users' | 'settings' | 'backup' | 'license' | 'owner';
+  | 'reports' | 'shifts_all' | 'company_stores' | 'users' | 'settings' | 'backup' | 'license' | 'owner';
 
 /** Permissions the owner may tick per user. The rest (users, settings, backup, licence, deleting items) stay with the owner. */
-export const TICKABLE: readonly Perm[] = ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'price_edit', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'purchase', 'void_inv', 'reports', 'shifts_all'];
+export const TICKABLE: readonly Perm[] = ['sell', 'return', 'return_unlimited', 'discount_unlimited', 'price_edit', 'credit_sale', 'cost', 'items_edit', 'stock_manage', 'stock_receive', 'stock_count', 'stock_writeoff', 'purchase', 'void_inv', 'reports', 'shifts_all', 'company_stores'];
 
 export const OWNER_ALL: readonly Perm[] = [...TICKABLE, 'items_delete', 'users', 'settings', 'backup', 'license', 'owner'];
 
@@ -31,6 +31,7 @@ export const PERM_LABEL: Record<string, string> = {
   stock_receive: 'استلام بدون فاتورة', stock_count: 'جرد المخزون', stock_writeoff: 'إعدام بدون فاتورة',
   purchase: 'فواتير الشراء والموردين', void_inv: 'إلغاء فاتورة',
   reports: 'التقارير والمصروفات والحسابات', shifts_all: 'قفل ورديات الكل',
+  company_stores: 'يشوف مخازن المروه (عرض فقط)',
 };
 
 /** What a user may do: owner = everything; else the owner's ticks if saved; else the type's ready-made set. */

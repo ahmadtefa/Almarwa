@@ -25,6 +25,11 @@ export class KayanController {
   @Need('sell') @Get('notices') notices() { return this.s.notices(); }
   /// The office's warehouses, for the list and the transfer form.
   @Need('sell') @Get('warehouses') warehouses() { return this.s.warehouses(); }
+  /// This till's own store: the one it sells from. Every cashier may see it.
+  @Need('sell') @Get('own-store') ownStore() { return this.s.ownStore(); }
+  /// The company's other stores with their balances. Read only, and only for a user who has the separate
+  /// «رؤية مخزن المروه» permission; the office must also have allowed it (`can`), or the list is empty.
+  @Need('company_stores') @Get('company-stores') companyStores() { return this.s.companyStores(); }
   /// A transfer the shop asks the office to make, between any two warehouses.
   @Need('stock_manage') @Post('transfers') transfer(@Body() b: any) { return this.s.transfer(b ?? {}); }
   @Need('settings') @Delete('pair') unpair() { return this.s.unpair(); }

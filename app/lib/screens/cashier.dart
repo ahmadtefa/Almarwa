@@ -1035,7 +1035,7 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
         if (!_narrow) ...[
           const SizedBox(width: 8),
-          Tooltip(message: 'السيرفر اللي الجهاز ده بيشتغل عليه', child: Text('السيرفر: ${serverLabel(widget.api.baseUrl)}', key: const Key('serverLabel'), style: TextStyle(fontSize: 12, color: cs.outline))),
+          Tooltip(message: 'السيرفر اللي الجهاز ده بيشتغل عليه', child: Text('السيرفر: ${serverLabel(widget.api.baseUrl)}', key: const Key('serverLabel'), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
         ],
       ]);
 
@@ -1076,7 +1076,7 @@ class _CashierScreenState extends State<CashierScreen> {
             const SizedBox(height: 6),
             Align(alignment: AlignmentDirectional.centerStart, child: _lastScan == null
               ? Text('Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
-                  key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.outline))
+                  key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))
               : Row(children: [
                   Icon(Icons.check_circle, size: 16, color: Brand.ok),
                   const SizedBox(width: 6),
@@ -1233,8 +1233,8 @@ class _CashierScreenState extends State<CashierScreen> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.shopping_cart_outlined, size: 64, color: cs.outline),
               const SizedBox(height: 8),
-              Text('الفاتورة فاضية', style: TextStyle(fontSize: 20, color: cs.outline)),
-              Text('امسح باركود صنف للبدء', style: TextStyle(color: cs.outline)),
+              Text('الفاتورة فاضية', style: TextStyle(fontSize: 20, color: cs.onSurfaceVariant)),
+              Text('امسح باركود صنف للبدء', style: TextStyle(color: cs.onSurfaceVariant)),
             ]),
           ),
         ),

@@ -81,7 +81,7 @@ class _PendingSalesScreenState extends State<PendingSalesScreen> {
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.cloud_done_outlined, size: 56, color: cs.outline),
                 const SizedBox(height: 8),
-                Text('مفيش فواتير مستنية. كله متسجل.', style: TextStyle(fontSize: 18, color: cs.outline)),
+                Text('مفيش فواتير مستنية. كله متسجل.', style: TextStyle(fontSize: 18, color: cs.onSurfaceVariant)),
               ])))
             : AlTable(
                 rowKeys: [for (var i = 0; i < q.length; i++) Key('pending$i')],

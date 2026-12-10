@@ -20,7 +20,6 @@ class KayanScreen extends StatefulWidget {
 class _KayanScreenState extends State<KayanScreen> {
   Map<String, dynamic>? _status;
   bool _loading = true, _busy = false, _scanning = false;
-  List<KayanWarehouse> _warehouses = const [];
   String? _serverMsg;
   final _server = TextEditingController(), _device = TextEditingController(), _code = TextEditingController();
   final _company = TextEditingController();
@@ -47,10 +46,6 @@ class _KayanScreenState extends State<KayanScreen> {
       if (!mounted) return;
       final st = r is Map ? Map<String, dynamic>.from(r) : null;
       setState(() { _status = st; _loading = false; });
-      if (st?['canSeeWarehouses'] == true) {
-        final list = await fetchKayanWarehouses(widget.api);
-        if (mounted) setState(() => _warehouses = list);
-      }
     } on ApiError catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -285,25 +280,6 @@ class _KayanScreenState extends State<KayanScreen> {
         if (lastError.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('آخر محاولة إرسال (${clockText(lastTryAt)}) فشلت: $lastError', key: const Key('kayanLastError'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
       ]),
       const SizedBox(height: 12),
-      // Read only, and only when the office says this device's user may see the company's warehouses: the till sells
-      // from its own warehouse, so nothing here picks a warehouse, transfers between them or sells on one.
-      if (_status?['canSeeWarehouses'] == true) ...[
-        SettingsCard(Icons.warehouse_outlined, 'مخازن الشركة', [
-          Text('للعرض بس. البيع من مخزن الجهاز، والتحويل والتعديل بيتعملوا في المروه.', style: th.textTheme.bodySmall),
-          if (_warehouses.isEmpty)
-            const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('لسه مفيش مخازن جاية من المروه.', key: Key('kayanWarehousesEmpty')))
-          else
-            for (final w in _warehouses)
-              ListTile(
-                dense: true, key: Key('kayanWh-${w.id}'),
-                leading: Icon(w.isShop ? Icons.storefront : Icons.warehouse_outlined, size: 20),
-                title: Text(w.name),
-                subtitle: w.code == null || w.code!.isEmpty ? null : Text(w.code!, textDirection: TextDirection.ltr),
-                trailing: w.isShop ? const Text('مخزن المحل') : null,
-              ),
-        ]),
-        const SizedBox(height: 12),
-      ],
       SettingsCard(Icons.notifications_active_outlined, 'مركز التنبيهات', [
         Text('تنبيهات المروه اللي بتخص الجهاز ده: فرق مخزون، أسعار اتغيرت، أو حاجة محتاجة قرار.', style: th.textTheme.bodySmall),
         const SizedBox(height: 8),
@@ -417,7 +393,7 @@ class _KayanScreenState extends State<KayanScreen> {
         if (when != null) Text(dateTimeText(when), key: ValueKey('kayanWhen-$key'), style: th.textTheme.bodySmall),
         Text(reason),
         if (queueRowFailed(status) && tries > 0)
-          Text(attemptsLine(tries, lastTryAt), key: ValueKey('kayanTries-$key'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.outline)),
+          Text(attemptsLine(tries, lastTryAt), key: ValueKey('kayanTries-$key'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.onSurfaceVariant)),
       ]),
       trailing: number != null
           ? Text(number, textDirection: TextDirection.ltr, style: th.textTheme.bodySmall)

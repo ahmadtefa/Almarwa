@@ -28,6 +28,7 @@ import '../kayan.dart';
 import '../send_attempt.dart';
 import '../license_banner.dart';
 import 'kayan.dart' show KayanScreen, KayanStatusChip;
+import 'stores.dart';
 import 'ui.dart';
 
 class Shell extends StatefulWidget {
@@ -50,6 +51,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// عناوين الصفحات في آخر بناء: بتخلي زرار «بيع جديد» في الصفحة الرئيسية يودّي على صفحة البيع
   List<String> pageTitles = [];
 
+  bool _wasPaired = false;
+  /// The stores tab appears the moment the till is paired, and goes when it is unpaired.
+  void _kayanChanged() {
+    final now = _kayan.state.configured;
+    if (now != _wasPaired) { _wasPaired = now; if (mounted) setState(() {}); }
+  }
+
   void goTo(String title) {
     final k = pageTitles.indexWhere((t) => t.startsWith(title));
     if (k >= 0 && mounted) setState(() => i = k);
@@ -64,6 +72,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _licTimer = Timer.periodic(const Duration(minutes: 30), (_) => _lic());
     WidgetsBinding.instance.addObserver(this);
     _kayan.start();
+    _kayan.addListener(_kayanChanged);
     _loadActivities();
     widget.api.activityEpoch.addListener(_activityChanged);
     _lic(first: true);
@@ -123,7 +132,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _licTimer?.cancel(); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
+    _licTimer?.cancel(); _kayan.removeListener(_kayanChanged); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
     if (!widget.api.can('purchase')) return;
@@ -211,6 +220,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         onOpenShift: () => goTo('الوردية'))),
       if (api.can('sell')) ('البيع', Icons.point_of_sale, CashierScreen(api: api, kayan: _kayan)),
       if (api.can('items_edit')) ('الأصناف', Icons.inventory_2, ItemsScreen(api: api)),
+      // A tab for each store; only once the till is paired with the office, since before that there is one shop store.
+      if (api.can('sell') && _kayan.state.configured) ('المخازن', Icons.warehouse_outlined, StoresScreen(api: api)),
       if (api.can('stock_manage')) ('المخزون', Icons.warehouse, StockScreen(api: api,
         onOpenAlerts: () { if (alertsIdx >= 0 && mounted) setState(() => i = alertsIdx); })),
       if (api.can('sell') || api.can('shifts_all')) ('الوردية', Icons.access_time, ShiftScreen(api: api)),
