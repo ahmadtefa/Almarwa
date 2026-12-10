@@ -145,7 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final b = await guard(context, () => widget.api.get('/backup'));
     final bi = await guard(context, () => widget.api.get('/backup/status'));
     final lg = await guard(context, () => widget.api.get('/settings/logo'));
-    String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (_) {}
+    String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (error) { debugPrint('serverUrl read failed: $error'); }
     if (!mounted) return;
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; logoBytes = decodeLogo(logo);
@@ -382,7 +382,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(width: 8),
         if (!kIsWeb) OutlinedButton(key: const Key('findServer'), onPressed: scanning ? null : _scan, child: const Text('دوّر على السيرفر')),
         const SizedBox(width: 8),
-        FilledButton(key: const Key('saveServer'), onPressed: () async { widget.api.baseUrl = server.text.trim(); try { await (await SharedPreferences.getInstance()).setString('serverUrl', widget.api.baseUrl); } catch (_) {} if (mounted) toast(context, 'اتحفظ عنوان السيرفر.'); }, child: const Text('حفظ العنوان')),
+        FilledButton(key: const Key('saveServer'), onPressed: () async { widget.api.baseUrl = server.text.trim(); try { await (await SharedPreferences.getInstance()).setString('serverUrl', widget.api.baseUrl); } catch (error) { debugPrint('serverUrl save failed: $error'); } if (mounted) toast(context, 'اتحفظ عنوان السيرفر.'); }, child: const Text('حفظ العنوان')),
       ]),
       if (serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(serverMsg!)),
       ]),

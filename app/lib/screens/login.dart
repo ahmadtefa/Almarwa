@@ -151,7 +151,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (found != null) { url.text = found; lanNote = 'لقينا السيرفر على $found واتحفظ العنوان.'; }
       else { lanNote = 'مش لاقي السيرفر في الشبكة. اتأكد إن جهاز السيرفر شغّال والبرنامج مفتوح عليه، وإن الجهازين على نفس الشبكة (واي فاي أو كابل)، وإن الفايروول مسمح بالبورت 3100. بعدها اضغط الترس فوق واكتب عنوان جهاز السيرفر بإيدك مثل http://192.168.1.10:3100.'; }
     });
-    if (found != null) { try { (await SharedPreferences.getInstance()).setString('serverUrl', found); } catch (_) {} }
+    if (found != null) { try { (await SharedPreferences.getInstance()).setString('serverUrl', found); } catch (error) { debugPrint('serverUrl save failed: $error'); } }
     return found;
   }
 
@@ -182,7 +182,7 @@ class _LoginScreenState extends State<LoginScreen> {
     )));
     if (ok == true && mounted) {
       setState(() => url.text = t.text.trim());
-      try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text); } catch (_) {}
+      try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text); } catch (error) { debugPrint('serverUrl save failed: $error'); }
     }
   }
 
@@ -226,14 +226,14 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       widget.api.baseUrl = url.text.trim();
       await widget.api.login(u.text.trim(), p.text);
-      if (!kIsWeb) { try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (_) {} }
+      if (!kIsWeb) { try { (await SharedPreferences.getInstance()).setString('serverUrl', url.text.trim()); } catch (error) { debugPrint('serverUrl save failed: $error'); } }
       if (widget.api.mustChangePassword) {
         // a brand-new shop: the setup wizard takes the new password as its first step, so it is not asked twice here
         var fresh = false;
         try {
           final s = await widget.api.get('/setup/status') as Map<String, dynamic>;
           fresh = (s['setupDone'] as bool? ?? true) == false;
-        } catch (_) {}
+        } catch (error) { debugPrint('setup/status read failed: $error'); }
         if (fresh) { widget.onDone(); return; }
         oldP.text = p.text;
         setState(() => changing = true);

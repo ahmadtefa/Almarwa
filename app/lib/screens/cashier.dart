@@ -193,7 +193,7 @@ class _CashierScreenState extends State<CashierScreen> {
           final j = jsonDecode(oldOne) as Map<String, dynamic>;
           final p = PendingSale.fromJson({'sale': j['sale'], 'cart': j['cart'], 'at': DateTime.now().toIso8601String()});
           if (p != null) list.add(p);
-        } catch (_) {}
+        } catch (error) { debugPrint('legacy pendingSale could not be read: $error'); }
         await prefs.remove('pendingSale');
       }
       final lastSync = DateTime.tryParse(prefs.getString('lastSyncAt') ?? '');
@@ -645,7 +645,7 @@ class _CashierScreenState extends State<CashierScreen> {
   /// Owner/manager only: the unpaid rest is paid by card (0) or goes on a customer's account (party id). Null = cancel.
   Future<int?> _remainderChoice(int rest) async {
     List<dynamic> customers = [];
-    try { customers = (await widget.api.get('/parties?kind=CUSTOMER')) as List; } catch (_) {}
+    try { customers = (await widget.api.get('/parties?kind=CUSTOMER')) as List; } catch (error) { debugPrint('customers load failed: $error'); }
     if (customers.isEmpty || !mounted) return 0;
     int? pick;
     return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
@@ -932,7 +932,7 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   Future<void> _saveHeld() async {
-    try { await (await SharedPreferences.getInstance()).setString('heldCarts', jsonEncode([for (final c in held) c.toJson()])); } catch (_) {}
+    try { await (await SharedPreferences.getInstance()).setString('heldCarts', jsonEncode([for (final c in held) c.toJson()])); } catch (error) { debugPrint('heldCarts save failed: $error'); }
   }
 
   void _hold() {
