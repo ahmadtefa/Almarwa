@@ -23,6 +23,9 @@ describe('Lite connected to a KAYAN server (optional)', () => {
   let online = true, received: any[] = [], salePrice = '12.5000', cashierBadge: string | null = null, answer: 'SYNCED' | 'SETTLING' | 'HELD' = 'SYNCED';
   let catalogue = true; // false = the item was deleted in KAYAN
   let bootReads = 0; // how many times the till asked for the whole catalogue
+  // The shelf balance the office answers a booked sale with: the till's own
+  // warehouse, as the office counts it.
+  let shelf: Array<{ itemId: string; quantity: string }> | null = null;
   let quiet = false; // true = the office answers "nothing changed since that revision"
   const invoices = new Map<string, string>(); let invoiceSeq = 100;
   const reply = (status: number, json: any) => ({ status, text: async () => JSON.stringify(json) }) as any;
@@ -55,7 +58,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
         if (answer !== 'SYNCED') return { clientKey: s.clientKey, status: answer, invoiceId: null, invoiceNumber: null, reason: answer === 'HELD' ? 'STOCK' : null, message: null };
         const number = `SI-${++invoiceSeq}`;
         invoices.set(s.clientKey, number);
-        return { clientKey: s.clientKey, status: 'SYNCED', invoiceId: `inv-${invoiceSeq}`, invoiceNumber: number, reason: null, message: null };
+        return { clientKey: s.clientKey, status: 'SYNCED', invoiceId: `inv-${invoiceSeq}`, invoiceNumber: number, reason: null, message: null, ...(shelf ? { stock: shelf } : {}) };
       }) });
     }
     return reply(404, { message: 'no such route' });
@@ -160,6 +163,25 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     const row = await db.kayanSale.findFirst({ where: { clientKey: sent.clientKey } });
     expect(row).toMatchObject({ status: 'SYNCED' });
     expect(row!.invoiceNumber).toMatch(/^SI-\d+$/);
+  });
+
+  it('the balance the office answers with is the one under the item, at once', async () => {
+    const t = (await request(h).post('/auth/badge-login').send({ code: 'EMP-0042' })).body.token;
+    const before = await db.item.findUnique({ where: { id: teaId } });
+    expect(before!.stock).toBe(40);
+    // The office booked the sale and counts 37 left on the till's shelf.
+    shelf = [{ itemId: 'k-tea', quantity: '37.0000' }];
+    try {
+      await post('/sales', { lines: [{ itemId: teaId, qty: 2 }], cashPiasters: 2500 }, t).expect(201);
+      await kayan.sync();
+    } finally { shelf = null; }
+    const after = await db.item.findUnique({ where: { id: teaId } });
+    // Not 38: the office's count is the shelf, and the till shows that number.
+    expect(after!.stock).toBe(37);
+    // The screen reloads on this stamp, so the new balance appears without the cashier asking.
+    const stamp = await get('/data-version');
+    expect(stamp.status).toBe(200);
+    expect(String(stamp.body.v)).toContain('37');
   });
 
   it('with the network down a sale still posts, waits in a visible queue, and goes once when the network is back', async () => {

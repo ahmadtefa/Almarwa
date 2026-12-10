@@ -61,6 +61,9 @@ type AnswerRow = {
   returnNumber?: string | null;
   reason?: string | null;
   message?: string | null;
+  /// The balance of the till's warehouse for every item the sale touched,
+  /// once the office booked it.
+  stock?: Array<{ itemId: string; quantity: string }>;
 };
 
 const BATCH = 50;
@@ -1197,6 +1200,8 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     if (!bodies.length) return;
     const answer = await this.call('POST', '/pos/sales', { batchKey: `${device}-B${Date.now()}-${randomBytes(3).toString('hex')}`, sales: bodies.map(b => b.body) });
     const results = new Map<string, AnswerRow>((answer?.sales ?? []).map((r: AnswerRow) => [r.clientKey, r]));
+    // The balance the office answers with, kept for the shelf write below.
+    const shelf: Array<{ itemId: string; quantity: string }> = [];
     for (const { row, number } of bodies) {
       const r = results.get(row.clientKey);
       const base = { tries: { increment: 1 }, lastTryAt: new Date() };
@@ -1205,10 +1210,55 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { ...base, status, invoiceNumber: r.invoiceNumber ?? null, reason: r.reason ?? null, message: r.message ?? null } });
       // «نجحت» is the office taking the invoice. Everything else keeps its own word, and the office's reason with it.
       await this.logOp(act, 'sale', number, status === 'SYNCED' ? 'ok' : status === 'PENDING' ? 'sent' : 'failed', r.reason ?? null, r.message ?? null);
+      if (status === 'SYNCED' && Array.isArray(r.stock)) shelf.push(...r.stock);
     }
+    if (shelf.length) await this.applyShelf(act, shelf);
     // A return waits for its sale: sending it in the same run, after the
     // sales, is what lets a return rung offline in the same shift land.
     await this.pushReturns(act, device);
+  }
+
+  /**
+   * The shelf balance the office answered a sale with, written onto the till's
+   * own items.
+   *
+   * KAYAN books the sale and answers with the balance of the till's warehouse
+   * for every item the sale touched. Without this the till kept showing what it
+   * believed it had until its next catalogue read, so a cashier who sold the
+   * last carton still saw it on the shelf and promised it to the next customer.
+   * The office owns stock, so its number is the one written here. Nothing is
+   * written when the office says nothing, and a till that cannot reach the
+   * office keeps selling on its own count.
+   */
+  private async applyShelf(act: number, stock: Array<{ itemId: string; quantity: string }>) {
+    const mine = await this.db.item.findMany({ where: { activityId: act }, select: { id: true, barcode: true, code: true } });
+    const byBarcode = new Map(mine.filter(i => i.barcode).map(i => [String(i.barcode), i.id]));
+    const byCode = new Map(mine.filter(i => i.code).map(i => [String(i.code), i.id]));
+    // The office's item an item of ours was sold as: the pairing keeps that
+    // pair, and a sale matched by barcode or code only has the mirror row.
+    const liteOf = new Map<number, string>();
+    for (const m of await this.db.kayanItem.findMany({ where: { activityId: act } })) liteOf.set(m.itemId, m.kayanId);
+    const kayanToLite = new Map<string, number>();
+    for (const [itemId, kayanId] of liteOf) kayanToLite.set(kayanId, itemId);
+    const mirror = await this.db.companyItem.findMany({ where: { activityId: act } });
+    for (const m of mirror) {
+      if (kayanToLite.has(m.kayanId)) continue;
+      const byBar = m.barcode ? byBarcode.get(String(m.barcode)) : undefined;
+      const byOwnCode = m.code ? byCode.get(String(m.code)) : undefined;
+      const hit = byBar ?? byOwnCode;
+      if (hit !== undefined) kayanToLite.set(m.kayanId, hit);
+    }
+    let written = 0;
+    for (const row of stock) {
+      const itemId = kayanToLite.get(row.itemId);
+      if (itemId === undefined) continue;
+      const qty = Math.round(Number(row.quantity));
+      if (!Number.isFinite(qty)) continue;
+      const before = mine.find(i => i.id === itemId);
+      await this.db.item.update({ where: { id: itemId }, data: { stock: qty } });
+      if (before) written += 1;
+    }
+    if (written) this.trace(`shelf: ${written} balance(s) taken from the office's answer`);
   }
 
   /**

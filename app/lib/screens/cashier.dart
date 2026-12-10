@@ -92,6 +92,7 @@ class _CashierScreenState extends State<CashierScreen> {
     _loadQuick();
     widget.api.dataVersion.addListener(_loadCats);
     widget.api.dataVersion.addListener(_loadQuick);
+    widget.api.dataVersion.addListener(_reloadResults);
     widget.api.get('/settings').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => shop = s); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map<String, dynamic>) setState(() => logoB64 = s['data'] as String?); }).catchError((_) {});
     PrintPrefs.load().then((v) { if (mounted) pp = v; });
@@ -272,6 +273,7 @@ class _CashierScreenState extends State<CashierScreen> {
         done++;
         await _saveQueue();
         await _markSynced();
+        await _reloadResults();
         if (mounted) toast(context, 'اتسجلت الفاتورة رقم ${fmtInvNo(sale['number'])} — تقدر تطبعها من شاشة الفواتير.');
       }
     } finally {
@@ -497,6 +499,16 @@ class _CashierScreenState extends State<CashierScreen> {
       if (!mounted) return;
       setState(() => quick = (q as List?) ?? []);
     } catch (_) {/* الشريط مش أساسي: لو مش جاي، الكاشير بيكمل بالباركود */}
+  }
+
+  /// الرصيد اللي تحت الصنف هو رصيد المكتب نفسه: أول ما يتغير (بيعة اتسجلت،
+  /// استلام، تسوية) القايمة المفتوحة بتتقرا تاني، فالكاشير ما يوعدش عميل بحاجة
+  /// مش على الرف.
+  Future<void> _reloadResults() async {
+    if (catId == null || results.isEmpty) return;
+    final r = await guard(context, () => widget.api.get('/items?limit=500&categoryId=$catId'));
+    if (!mounted || r == null) return;
+    setState(() => results = r as List);
   }
 
   /// Shows every item of the chosen category so the cashier taps the one she wants (null = back to the cart).
@@ -847,6 +859,7 @@ class _CashierScreenState extends State<CashierScreen> {
     _tvTimer?.cancel();
     widget.api.dataVersion.removeListener(_loadCats);
     widget.api.dataVersion.removeListener(_loadQuick);
+    widget.api.dataVersion.removeListener(_reloadResults);
     _retryTimer?.cancel();
     scan.dispose();
     focus.dispose();
