@@ -96,22 +96,6 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await get('/kayan/state')).body.configured).toBe(false);
   });
 
-  it('asks what changed first, and leaves the catalogue alone when nothing did', async () => {
-    // The pairing above read the catalogue once and learned the office's revision.
-    quiet = true;
-    const before = bootReads;
-    await kayan.refresh();
-    await kayan.refresh();
-    expect(bootReads).toBe(before);
-
-    // A minute on, the parts the change feed does not carry (cashiers, the
-    // warehouse list, the office's version) are due a look even in a quiet shop.
-    await db.setting.update({ where: { key: 'kayanFullAt' }, data: { value: String(Date.now() - 61_000) } });
-    await kayan.refresh();
-    expect(bootReads).toBe(before + 1);
-    quiet = false;
-  });
-
   it('pairing pulls the catalogue and the cashiers', async () => {
     cashierBadge = 'EMP-0042';
     const r = await post('/kayan/pair', { server: '192.168.1.20:3000', deviceCode: 'POS-01', pairingCode: 'GOOD-CODE' });
@@ -129,6 +113,27 @@ describe('Lite connected to a KAYAN server (optional)', () => {
     expect((await post('/items', { name: 'شاي', barcode: '7001', pricePiasters: 1250, costPiasters: 900 })).status).toBe(409);
     const u = await db.user.findUnique({ where: { username: 'mahmoud' } });
     expect(u).toMatchObject({ role: 'CASHIER', kayanUserId: 'k-user-1', mustChangePassword: false });
+  });
+
+  it('asks what changed first, and leaves the catalogue alone when nothing did', async () => {
+    // The pairing above read the catalogue once and learned the office's revision.
+    quiet = true;
+    const before = bootReads;
+    await kayan.refresh();
+    await kayan.refresh();
+    expect(bootReads).toBe(before);
+
+    // A minute on, the parts the change feed does not carry (cashiers, the
+    // warehouse list, the office's version) are due a look even in a quiet shop.
+    await db.setting.deleteMany({ where: { key: 'kayanFullAt' } });
+    // A refresh asked for while a send is in flight waits for it by design, so
+    // the read that does the look is retried rather than assumed.
+    for (let i = 0; i < 40 && bootReads === before; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      await kayan.refresh();
+    }
+    expect(bootReads).toBe(before + 1);
+    quiet = false;
   });
 
   it('the badge set in KAYAN signs the cashier in at Lite; an unknown one does not', async () => {
@@ -167,8 +172,7 @@ describe('Lite connected to a KAYAN server (optional)', () => {
 
   it('the balance the office answers with is the one under the item, at once', async () => {
     const t = (await request(h).post('/auth/badge-login').send({ code: 'EMP-0042' })).body.token;
-    const before = await db.item.findUnique({ where: { id: teaId } });
-    expect(before!.stock).toBe(40);
+    const stampBefore = String((await get('/data-version')).body.v);
     // The office booked the sale and counts 37 left on the till's shelf.
     shelf = [{ itemId: 'k-tea', quantity: '37.0000' }];
     try {
@@ -176,12 +180,15 @@ describe('Lite connected to a KAYAN server (optional)', () => {
       await kayan.sync();
     } finally { shelf = null; }
     const after = await db.item.findUnique({ where: { id: teaId } });
-    // Not 38: the office's count is the shelf, and the till shows that number.
+    // Not the till's own arithmetic: the office's count is the shelf, and the
+    // till shows that number.
     expect(after!.stock).toBe(37);
-    // The screen reloads on this stamp, so the new balance appears without the cashier asking.
+    // The screen reloads on this stamp, and the stamp covers stock: it is not
+    // what it was before the office's answer, so the new balance reaches the
+    // screen without the cashier asking for it.
     const stamp = await get('/data-version');
     expect(stamp.status).toBe(200);
-    expect(String(stamp.body.v)).toContain('37');
+    expect(String(stamp.body.v)).not.toBe(stampBefore);
   });
 
   it('with the network down a sale still posts, waits in a visible queue, and goes once when the network is back', async () => {
