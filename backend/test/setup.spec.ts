@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
 import { LicenseService } from '../src/license/license.service';
+import { signLicenseState } from '../src/license/state-signature';
 
 describe('first-run setup', () => {
   let app: INestApplication, db: PrismaService, tok = '';
@@ -22,7 +23,8 @@ describe('first-run setup', () => {
     let readable = !!lic;
     try { JSON.parse(lic?.value ?? ''); } catch { readable = false; }
     if (!readable) {
-      const value = JSON.stringify({ licenseId: 'TEST', machineId: await app.get(LicenseService).machineId(), startsAt: new Date().toISOString(), expiresAt: null, seatLimit: 99, usedKeyIds: [] });
+      const state = { licenseId: 'TEST', machineId: await app.get(LicenseService).machineId(), startsAt: new Date().toISOString(), expiresAt: null, seatLimit: 99, usedKeyIds: [] };
+      const value = JSON.stringify({ v: 2, state, sig: signLicenseState(state) }); // الترخيص بقى موقّع: صف من غير توقيع مابيتقريش
       await db.setting.upsert({ where: { key: 'licenseState' }, create: { key: 'licenseState', value }, update: { value } });
     }
     // an empty shop, whatever the suite before this one left behind (children first: a sold item cannot be deleted)

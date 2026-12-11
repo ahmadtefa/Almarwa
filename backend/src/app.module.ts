@@ -39,12 +39,10 @@ import { KayanController } from './kayan/kayan.controller';
 import { KayanService } from './kayan/kayan.service';
 import { DataVersionController } from './common/data-version.controller';
 
-/** Read when the module starts, not when this file loads: the installer writes the per-install secret before the server starts, after the imports ran. Outside dev and test a missing secret stops the server instead of signing with a known one. */
-export function jwtSecret(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.JWT_SECRET) return env.JWT_SECRET;
-  if (env.NODE_ENV === 'development' || env.NODE_ENV === 'test') return 'dev-only-change-me';
-  throw new Error('JWT_SECRET غير موجود: لا يمكن تشغيل السيرفر بمفتاح توقيع افتراضي. (JWT_SECRET is not set; refusing to sign sessions with a default key.)');
-}
+// The install's own secret (sessions and the licence row are signed with it). Kept in its own module so the
+// licence can sign with it without importing this one.
+import { jwtSecret } from './common/install-secret';
+export { jwtSecret };
 
 @Module({
   imports: [JwtModule.registerAsync({ global: true, useFactory: () => ({ secret: jwtSecret(), signOptions: { expiresIn: '12h' } }) })],

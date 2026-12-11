@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma.service';
 import { AuthService } from '../src/auth/auth.service';
+import { signLicenseState } from '../src/license/state-signature';
 
 // Keys here are generated per test run; never a real key. Only the public half reaches the product.
 const kp = generateKeyPairSync('ed25519');
@@ -87,8 +88,10 @@ describe('ALM1 licence', () => {
   });
 
   it('expired licence blocks writes with a fix-it message, reads still work, renewal brings it back', async () => {
+    // ترخيص انتهى فعلاً: الحالة موقّعة بنفس مفتاح التنصيب، مش تعديل بإيد في الصف
     const st = JSON.parse((await db.setting.findUnique({ where: { key: 'licenseState' } }))!.value);
-    st.expiresAt = '2020-01-01T00:00:00.000Z';
+    st.state.expiresAt = '2020-01-01T00:00:00.000Z';
+    st.sig = signLicenseState(st.state);
     await db.setting.update({ where: { key: 'licenseState' }, data: { value: JSON.stringify(st) } });
     await new Promise(r => setTimeout(r, 50));
     // status cache is 30 s; force a refresh through the controller (force=true)

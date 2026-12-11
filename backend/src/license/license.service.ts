@@ -6,8 +6,11 @@ import { join } from 'node:path';
 import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 import { buildRequestCode, KeyError, loadPublicKey, Payload, Term, verifyKey } from './key';
+import { licenseStateSignatureOk, signLicenseState } from './state-signature';
 
 export const TRIAL_DAYS = 15;
+/** Set once, when an install from before signing had its licence row signed in place. */
+const SIGNED_MARK = 'licenseStateSigned';
 const APP_VERSION = '0.1';
 
 export interface LicenseStatus {
@@ -70,14 +73,46 @@ export class LicenseService {
     return `KM-${h.match(/.{4}/g)!.join('-')}`;
   }
 
+  /**
+   * The saved licence, and only when its signature still matches. A row edited by hand (a perpetual licence, or an
+   * expiry pushed forward) does not count: the program reads it as no licence at all, so the shop falls back to its
+   * trial and then to read-only. An install that activated before this build has a row with no signature: it is
+   * signed once, in place, and from then on it must match. The one-time mark stops that door being reused.
+   */
   private async state(): Promise<State | null> {
-    const s = await this.setting('licenseState');
-    return s ? (JSON.parse(s) as State) : null;
+    const raw = await this.setting('licenseState');
+    if (!raw) return null;
+    let parsed: any;
+    try { parsed = JSON.parse(raw); } catch { return null; }
+    if (parsed && parsed.v === 2 && parsed.state) {
+      return licenseStateSignatureOk(parsed.state, parsed.sig) ? (parsed.state as State) : null;
+    }
+    if (parsed && typeof parsed === 'object' && parsed.licenseId && !(await this.setting(SIGNED_MARK))) {
+      const s = parsed as State;
+      await this.saveState(s);
+      return s;
+    }
+    return null;
   }
   private async saveState(s: State) {
-    const v = JSON.stringify(s);
+    const v = JSON.stringify({ v: 2, state: s, sig: signLicenseState(s) });
     await this.db.setting.upsert({ where: { key: 'licenseState' }, create: { key: 'licenseState', value: v }, update: { value: v } });
+    // the door for a row with no signature is open once, for the install that was activated before this build
+    await this.db.setting.upsert({ where: { key: SIGNED_MARK }, create: { key: SIGNED_MARK, value: '1' }, update: {} });
     this.cache = undefined;
+  }
+
+  /** At startup: an install from before signing gets its licence row signed now, and the door closes behind it. */
+  async onModuleInit() {
+    try {
+      if (await this.setting(SIGNED_MARK)) return;
+      const raw = await this.setting('licenseState');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.licenseId && parsed.v !== 2) await this.saveState(parsed as State);
+      }
+      await this.db.setting.upsert({ where: { key: SIGNED_MARK }, create: { key: SIGNED_MARK, value: '1' }, update: {} });
+    } catch { /* a damaged row must not stop the program from starting: the licence simply reads as absent */ }
   }
 
   async status(force = false): Promise<LicenseStatus> {
