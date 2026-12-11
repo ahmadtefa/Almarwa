@@ -6,6 +6,9 @@
 //
 // Every step writes a screenshot to ./shots and a line to ./report.md. A step that fails is
 // recorded and the run continues, so one run answers every question it can.
+//
+// Since 70b0b97 the licence row is signed with the install's own secret, so editing it in the
+// database does not activate the program; this run proves pairing and the sale still work with it.
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
