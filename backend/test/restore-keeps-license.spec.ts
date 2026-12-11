@@ -16,14 +16,20 @@ describe('restore never replaces this PC\'s activation / trial start', () => {
     await db.$executeRawUnsafe('TRUNCATE "SaleReturnLine","SaleReturn","StockMove","SaleLine","Sale","PartyEntry","Expense","Shift","ItemUnit","ItemImage","Item","Category","Counter","Setting","User","Party","ExpenseCategory" RESTART IDENTITY CASCADE');
     await app.get(AuthService).onModuleInit();
     await db.category.create({ data: { name: 'من النسخة', activityId: 1 } });
+    // النسخة جاية من جهاز محدّث، ففيها علامة إنه وقّع صف ترخيصه
+    await db.setting.createMany({ data: [{ key: 'licenseStateSigned', value: '1' }] });
     const made = await bk.create();
     await db.category.deleteMany();
     await db.setting.createMany({ data: [{ key: 'licenseState', value: 'ACTIVATED-HERE' }, { key: 'trialStart', value: '2026-01-01T00:00:00.000Z' }, { key: 'machineUuid', value: 'THIS-PC-UUID' }] });
+    // والجهاز ده لسه على صف قديم من غير علامة، فلو العلامة رجعت مع النسخة صفه عمره ما هيتوقّع
+    await db.setting.deleteMany({ where: { key: 'licenseStateSigned' } });
     await bk.restore(made.file);
     expect((await db.category.findMany()).map(c => c.name)).toEqual(['من النسخة']);
     expect((await db.setting.findUnique({ where: { key: 'licenseState' } }))!.value).toBe('ACTIVATED-HERE');
     expect((await db.setting.findUnique({ where: { key: 'trialStart' } }))!.value).toBe('2026-01-01T00:00:00.000Z');
     expect((await db.setting.findUnique({ where: { key: 'machineUuid' } }))!.value).toBe('THIS-PC-UUID');
+    // علامة التوقيع محلية: مابتجيلش من نسخة جهاز تاني
+    expect(await db.setting.findUnique({ where: { key: 'licenseStateSigned' } })).toBeNull();
     await app.close();
   });
 });

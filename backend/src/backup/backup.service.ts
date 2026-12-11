@@ -23,7 +23,10 @@ const fileActivity = (f: string) => Number(/^almarwa-a(\d+)-/.exec(f)?.[1] ?? 1)
 const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt', 'lastTryAt', 'resolvedAt', 'dueDate'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
-const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid'];
+// kept on this PC and never replaced by a restore: the activation, the trial's start, the machine's own id, and the
+// mark that says this PC has already signed its licence row. A copy from another PC must not carry that mark here,
+// or a machine still holding an older licence row could never have it signed.
+const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid', 'licenseStateSigned'];
 const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / before-restore copies
 
 @Injectable()
