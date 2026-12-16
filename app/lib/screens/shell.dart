@@ -135,7 +135,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _licTimer?.cancel(); _kayan.removeListener(_kayanChanged); _kayan.dispose(); widget.api.activityEpoch.removeListener(_activityChanged); menuPrefs.removeListener(_menuChanged); widget.api.dataVersion.removeListener(_alertCount); super.dispose(); }
 
   Future<void> _alertCount() async {
-    if (!widget.api.can('purchase')) return;
+    if (!widget.api.can('purchase')) { if (mounted && alertCount != 0) setState(() => alertCount = 0); return; }
     try {
       final r = await widget.api.get('/alerts');
       if (mounted && r is Map) setState(() => alertCount = (r['count'] as num?)?.toInt() ?? 0);
@@ -245,6 +245,31 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     const rail = Brand.navy;
     Widget railBtn(IconData ic, String tip, VoidCallback? f, {Key? key}) =>
         IconButton(key: key, tooltip: tip, color: Colors.white, disabledColor: Colors.white24, icon: Icon(ic, size: 20), onPressed: f);
+    /// زرار التنبيهات: جرس ظاهر في كل الشاشات، وعليه شارة بعدد التنبيهات المفتوحة (نواقص وحد إعادة الطلب).
+    /// بيظهر بس للي مسموح له يشوف التنبيهات، وبيعمل نفس اللي بيحصل من القايمة: بيفتح صفحة التنبيهات.
+    Widget bell() => IconButton(
+      key: const Key('alertsBell'),
+      tooltip: alertCount > 0 ? 'التنبيهات ($alertCount)' : 'التنبيهات',
+      color: Colors.white,
+      onPressed: () { if (alertsIdx >= 0) setState(() => i = alertsIdx); },
+      icon: SizedBox(
+        width: 30, height: 26,
+        child: Stack(clipBehavior: Clip.none, children: [
+          const Positioned(bottom: 0, right: 2, child: Icon(Icons.notifications_none, size: 24, color: Colors.white)),
+          if (alertCount > 0) Positioned(
+            key: const Key('alertsBadge'),
+            top: 0, left: 0,
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 17),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(color: Brand.amber, borderRadius: BorderRadius.circular(9)),
+              child: Text(alertCount > 99 ? '99+' : '$alertCount', textAlign: TextAlign.center, textDirection: TextDirection.ltr,
+                  style: const TextStyle(color: Brand.navyDeep, fontSize: 11, fontWeight: FontWeight.w800, height: 1.3)),
+            ),
+          ),
+        ]),
+      ),
+    );
     final topMode = menuPrefs.top || MediaQuery.sizeOf(context).width < 700; // phone: always the top bar
     return Scaffold(
       body: Column(children: [
@@ -257,6 +282,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             AnimatedBuilder(animation: _kayan, builder: (_, __) => Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),
               child: KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null))),
+            // the bell sits with the always-there buttons: the alerts page itself can scroll out of the strip
+            if (alertsIdx >= 0) bell(),
             // settings is always one obvious click for the owner, even when the menu strip scrolls it out of view
             if (owner) railBtn(Icons.settings, 'الإعدادات', () => setState(() => i = pages.length - 1), key: const Key('settingsBtn')),
             if (api.multipleActivities) _switcher(light: true),
@@ -298,6 +325,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
                     ]),
                   )),
+                  if (alertsIdx >= 0) bell(),
                   InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
                     width: 52, height: 52,
                     decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
@@ -359,6 +387,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ]),
           ),
           if (!topMode) const MenuHandle(),
+          if (!topMode && menuPrefs.hidden && alertsIdx >= 0) Container(color: Brand.navy, child: bell()),
           // keyed on the activity: switching rebuilds every screen from nothing, so no old row or total can stay
           Expanded(child: KeyedSubtree(key: ValueKey('activity-${api.activityId}'), child: MinSizeScroll(child: pages[i].$3))),
       ])),
