@@ -26,6 +26,21 @@ extension type _Detected._(JSObject _) implements JSObject {
 /// الأنواع اللي الماسح في المحل بيقراها: EAN/UPC للعلب، Code128 للملصقات، ITF للكراتين.
 const _formats = <String>['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar', 'qr_code'];
 
+/// اسم خطأ المتصفح كما هو (NotAllowedError, NotFoundError, NotReadableError…) عشان الرسالة تقول السبب الحقيقي.
+String _errorName(Object e) {
+  try {
+    final o = e as JSObject;
+    final n = o.getProperty('name'.toJS);
+    if (n.isDefinedAndNotNull) {
+      final s = (n as JSString).toDart;
+      if (s.trim().isNotEmpty) return s.trim();
+    }
+  } catch (_) {
+    // not a JS error: fall through to the Dart type
+  }
+  return e.runtimeType.toString();
+}
+
 bool get _secure => web.window.isSecureContext;
 
 bool get _hasDetector => globalContext.has('BarcodeDetector');
@@ -59,16 +74,29 @@ class WebCameraEngine implements CameraEngine {
       ui_web.platformViewRegistry.registerViewFactory(_viewType, (int _) => video);
       _registered = true;
     }
+    // الـ constraints قاموس جافاسكريبت زي ما هو، من غير أي تغليف: toJSBox على قيمة جافاسكريبت بيرمي
+    // استثناء قبل ما المتصفح يشوف الطلب أصلاً، فكانت الكاميرا بتفشل من غير أي طلب إذن في أي متصفح.
+    final constraints = web.MediaStreamConstraints(
+      video: web.MediaTrackConstraints(facingMode: 'environment'.toJS),
+    );
     try {
-      final stream = await web.window.navigator.mediaDevices
-          .getUserMedia(web.MediaStreamConstraints(video: web.MediaTrackConstraints(facingMode: 'environment'.toJS).toJSBox))
-          .toDart;
+      final stream = await web.window.navigator.mediaDevices.getUserMedia(constraints).toDart;
       _stream = stream;
       video.srcObject = stream;
-      await video.play().toDart;
+      try {
+        await video.play().toDart;
+      } catch (e) {
+        // المتصفح رفض التشغيل مش رفض الكاميرا: الاسم بيفرق في التشخيص
+        return 'مش قادر أشغّل صورة الكاميرا (${_errorName(e)}). اقفل الصفحة وافتحها تاني، أو استخدم الإدخال اليدوي.';
+      }
     } catch (e) {
-      // permission refused, no camera, or a page that is not allowed to ask
-      return 'مش قادر أفتح الكاميرا. اسمح للمتصفح بالكاميرا من إعدادات الموقع، أو استخدم الإدخال اليدوي.';
+      // permission refused, no camera, a camera another app is holding, or bad constraints:
+      // the browser's own error name goes in the message so the cause is known in one look
+      final name = _errorName(e);
+      final fix = name == 'NotAllowedError'
+          ? 'افتح إذن الكاميرا للموقع من أيقونة القفل جنب العنوان: الأذونات → الكاميرا → سماح، وبعدها حدّث الصفحة.'
+          : 'اسمح للمتصفح بالكاميرا من إعدادات الموقع، أو استخدم الإدخال اليدوي.';
+      return 'مش قادر أفتح الكاميرا ($name). $fix';
     }
     final detector = _Detector({'formats': _formats}.jsify()!);
     var busy = false;
