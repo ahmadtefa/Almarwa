@@ -401,15 +401,17 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // thirty-second read, and a manager pressing «تحديث» saw nothing change.
     for (let i = 0; this.busy && i < 250; i++) await new Promise((r) => setTimeout(r, 20));
     if (this.busy) return this.state();
-    if (await this.versionProblem()) {
-      await this.refreshVersions();
-      if (await this.versionProblem()) return this.state();
-    }
-    const wasOffline = this.offline;
+    // The claim is taken here, with nothing awaited between the check above and this line: a read and a send can
+    // never both get past it, so the same row is never on the wire twice.
     this.busy = true;
     const act = Number(await this.get(K.activity)) || 0;
+    const wasOffline = this.offline;
     let backOnline = false, wentOffline = false, failed = false, error = '';
     try {
+      if (await this.versionProblem()) {
+        await this.refreshVersions();
+        if (await this.versionProblem()) return this.state();
+      }
       await runInActivity(act, async () => {
         try {
           await this.pull(act);
@@ -507,20 +509,23 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
     // office rather than disappear behind a send that happened to be in flight.
     for (let i = 0; this.busy && i < 250; i++) await new Promise((r) => setTimeout(r, 20));
     if (this.busy) return this.state();
-    // The machine's own version decides before anything is sent: an old till
-    // records data in an old shape, and a queue full of refusals is worse than
-    // a till that waits for its update.
-    if (await this.versionProblem()) {
-      // The till cannot send, but it must still hear the office. The versions
-      // that stopped it are written by the pull that never ran, so read them
-      // here: an office upgrade, or a minimum the office drops, lets the till
-      // work again on its own instead of waiting to be unpaired by hand.
-      await this.refreshVersions();
-      if (await this.versionProblem()) return this.state();
-    }
+    // The claim is taken here, with nothing awaited between the check above and this line. A sale nudges a send
+    // and a screen can ask for another in the same moment; when both got past the check, both took the same
+    // PENDING row and the office was told about one sale twice.
     this.busy = true;
-    const act = Number(await this.get(K.activity)) || 0;
     try {
+      // The machine's own version decides before anything is sent: an old till
+      // records data in an old shape, and a queue full of refusals is worse than
+      // a till that waits for its update.
+      if (await this.versionProblem()) {
+        // The till cannot send, but it must still hear the office. The versions
+        // that stopped it are written by the pull that never ran, so read them
+        // here: an office upgrade, or a minimum the office drops, lets the till
+        // work again on its own instead of waiting to be unpaired by hand.
+        await this.refreshVersions();
+        if (await this.versionProblem()) return this.state();
+      }
+      const act = Number(await this.get(K.activity)) || 0;
       await runInActivity(act, async () => {
         // the catalogue and the sales are independent: a catalogue that cannot be read must never hold back a sale
         let error = '';
