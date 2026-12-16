@@ -88,7 +88,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (!isSupplier) {
       try {
         final p = await widget.api.get('/installments/customers');
-        final rows = (p['rows'] as List?) ?? const [];
+        final rows = p is Map ? ((p['rows'] as List?) ?? const []) : const [];
         if (mounted) setState(() => plans = { for (final x in rows) (x['partyId'] as int): x });
       } on ApiError { if (mounted) setState(() => plans = {}); }
     }
