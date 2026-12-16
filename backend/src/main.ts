@@ -14,6 +14,7 @@ import { PrismaService } from './prisma.service';
 import { ensureScaleCodeIndex } from './items/scale-code-index';
 import { PortError, resolvePort } from './common/ports';
 import { findTls, lanAddress } from './tls';
+import { ensureSelfSigned } from './self_signed';
 import https from 'node:https';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -40,7 +41,8 @@ async function boot() {
   await app.listen(port);
   // الكاميرا في المتصفح محتاجة https. الوضع الحالي بيفضل http زي ما هو، وبنفتح كمان مستمع آمن على بورت
   // تاني لما تكون الشهادة والمفتاح موجودين، فالويندوز واللان مابيتغيّروش.
-  const tls = findTls();
+  // شهادة صاحب المحل هي الأولوية؛ لو مفيش، البرنامج بيعمل واحدة لنفسه (اتعملت قبل ما العمال يبدأوا).
+  const tls = findTls() ?? ensureSelfSigned();
   if (tls) {
     const securePort = Number(process.env.HTTPS_PORT ?? port + 1);
     try {
@@ -65,6 +67,8 @@ async function main() {
     const port = await resolvePort({ name: 'السيرفر', envName: 'PORT', env: process.env.PORT, start: 3100, count: 10 });
     process.env.PORT = String(port);
     try { mkdirSync(dataDir(), { recursive: true }); writeFileSync(join(dataDir(), 'server.port'), String(port)); } catch { /* read-only data folder: not fatal */ }
+    // شهادة آمنة مرة واحدة قبل ما العمال يبدأوا، عشان الكاميرا تشتغل من الموبايل من غير أي خطوة يدوية
+    ensureSelfSigned();
     console.log(`[${new Date().toISOString()}] المروه شغال على بورت ${port}.`);
     if (workers > 1) {
       for (let i = 0; i < workers; i++) cluster.fork();
