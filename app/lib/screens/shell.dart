@@ -191,6 +191,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     )));
   }
 
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
+
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.api.role == 'OWNER';
@@ -270,14 +273,106 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ]),
       ),
     );
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+  /// القايمة نفسها: كل الشاشات، وبعدها حجم الخط والوضع الداكن والخروج. نفس الحاجة في الشريط الجانبي وعلى الموبايل.
+  Widget navPanel() => Column(children: [
+        Container(
+          color: Brand.navyDeep,
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            Expanded(child: ShopBrand(
+              api: api, logoHeight: 34, nameStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
+              fallback: Row(children: [
+                Image.asset('assets/branding/almarwa-emblem-dark.png', height: 34, errorBuilder: (_, __, ___) => const SizedBox(height: 34)),
+                const SizedBox(width: 10),
+                const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
+              ]),
+            )),
+            if (alertsIdx >= 0) bell(),
+            InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
+              width: 52, height: 52,
+              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
+              child: ClipOval(child: api.photo != null
+                  ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
+                  : const Icon(Icons.person, color: Colors.white)),
+            ))),
+          ]),
+        ),
+        if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
+        AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
+          ? Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), alignment: AlignmentDirectional.centerStart,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null),
+                // آخر محاولة إرسال: سطر ثابت، بيفضل ظاهر حتى لو المكتب مش بيرد،
+                // عشان الفشل مايضيعش في صمت.
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(lastSendLine(_kayan.lastAttempt),
+                      key: const Key('lastSendAttempt'),
+                      style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                ),
+              ]))
+          : const SizedBox.shrink()),
+        Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
+          for (var n = 0; n < pages.length; n++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Material(
+                color: n == i ? Brand.primary : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  key: Key('nav-${pages[n].$1}'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () { setState(() => i = n); if (narrow) Navigator.maybePop(context); },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    child: Row(children: [Icon(pages[n].$2, color: Colors.white, size: 20), const SizedBox(width: 10), Expanded(child: Text(pages[n].$1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)))]),
+                  ),
+                ),
+              ),
+            ),
+        ])),
+        if (pr != null) ListenableBuilder(listenable: pr, builder: (_, __) => Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              railBtn(Icons.remove, 'تصغير الخط', stepScale(pr.scale, -1) == null ? null : pr.smaller, key: const Key('fontMinus')),
+              Text(scalePercent(pr.scale), key: const Key('fontPct'), style: const TextStyle(color: Colors.white, fontSize: 12)),
+              railBtn(Icons.add, 'تكبير الخط', stepScale(pr.scale, 1) == null ? null : pr.bigger, key: const Key('fontPlus')),
+              railBtn(pr.dark ? Icons.light_mode : Icons.dark_mode, pr.dark ? 'الوضع الفاتح' : 'الوضع الداكن', () => pr.setDark(!pr.dark), key: const Key('themeBtn')),
+            ])),
+        const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: AlmarwaMark(light: true, height: 44)),
+        const Divider(color: Colors.white24, height: 1),
+        Material(color: Colors.transparent, child: ListTile(
+          dense: true,
+          key: const Key('logout'),
+          leading: const Icon(Icons.logout, color: Colors.white, size: 20),
+          title: Text('خروج (${api.name})', style: const TextStyle(color: Colors.white), overflow: TextOverflow.ellipsis),
+          onTap: widget.onLogout,
+        )),
+  ]);
     final topMode = menuPrefs.top || MediaQuery.sizeOf(context).width < 700; // phone: always the top bar
+    // موبايل: الهيدر مابيساعش أسماء الشاشات ورا الأيقونات الثابتة، فالقايمة بتدخل في درج بيتفتح من زرار واحد.
     return Scaffold(
+      key: _scaffoldKey,
+      endDrawer: narrow ? Drawer(width: 250, backgroundColor: rail, child: SafeArea(child: navPanel())) : null,
       body: Column(children: [
         LicenseBanner(lic: lic, onActivate: () => setState(() => showAct = true)),
         if (topMode) TopMenuBar(
-          items: [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
-          leading: MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30))),
-          trailing: [
+          items: narrow ? const [] : [for (final x in pages) (x.$1, x.$2)], selected: i, onSelect: (n) => setState(() => i = n),
+          leading: narrow
+              ? IconButton(key: const Key('menuBtn'), tooltip: 'القايمة', color: Colors.white, icon: const Icon(Icons.menu),
+                  onPressed: () => _scaffoldKey.currentState?.openEndDrawer())
+              : (MediaQuery.sizeOf(context).width < 700 ? null : ShopBrand(api: api, logoHeight: 30, showName: false, fallback: Image.asset('assets/branding/almarwa-emblem-dark.png', height: 30, errorBuilder: (_, __, ___) => const SizedBox(height: 30)))),
+          trailing: narrow ? [
+            // على الموبايل: الجرس ومبدّل النشاط والصور بس؛ الباقي كله جوه القايمة
+            if (alertsIdx >= 0) bell(),
+            if (api.multipleActivities) _switcher(light: true),
+            InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
+              width: 36, height: 36,
+              decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
+              child: ClipOval(child: api.photo != null
+                  ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
+                  : const Icon(Icons.person, color: Colors.white)),
+            ))),
+          ] : [
             // the connection to KAYAN: obvious when it is down, quiet when the till was never paired
             AnimatedBuilder(animation: _kayan, builder: (_, __) => Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),
@@ -308,84 +403,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 11)))
             : const SizedBox.shrink()),
         Expanded(child: Row(children: [
-          if (!topMode && !menuPrefs.hidden) Container(
-            key: const Key('sideRail'),
-            width: 220,
-            color: rail,
-            child: Column(children: [
-              Container(
-                color: Brand.navyDeep,
-                padding: const EdgeInsets.all(14),
-                child: Row(children: [
-                  Expanded(child: ShopBrand(
-                    api: api, logoHeight: 34, nameStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16),
-                    fallback: Row(children: [
-                      Image.asset('assets/branding/almarwa-emblem-dark.png', height: 34, errorBuilder: (_, __, ___) => const SizedBox(height: 34)),
-                      const SizedBox(width: 10),
-                      const Expanded(child: Text('المروه لايت', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 16))),
-                    ]),
-                  )),
-                  if (alertsIdx >= 0) bell(),
-                  InkWell(key: const Key('myPhoto'), customBorder: const CircleBorder(), onTap: _photoDialog, child: Tooltip(message: 'صورتي', child: Container(
-                    width: 52, height: 52,
-                    decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.amber, width: 2), color: Brand.primary),
-                    child: ClipOval(child: api.photo != null
-                        ? Image.memory(api.photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Colors.white))
-                        : const Icon(Icons.person, color: Colors.white)),
-                  ))),
-                ]),
-              ),
-              if (api.multipleActivities) Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), alignment: AlignmentDirectional.centerStart, child: _switcher(light: true)),
-              AnimatedBuilder(animation: _kayan, builder: (_, __) => _kayan.state.configured
-                ? Container(color: Brand.navyDeep, padding: const EdgeInsets.fromLTRB(10, 0, 10, 10), alignment: AlignmentDirectional.centerStart,
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      KayanStatusChip(state: _kayan.state, onTap: owner ? () => _openKayan() : null),
-                      // آخر محاولة إرسال: سطر ثابت، بيفضل ظاهر حتى لو المكتب مش بيرد،
-                      // عشان الفشل مايضيعش في صمت.
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(lastSendLine(_kayan.lastAttempt),
-                            key: const Key('lastSendAttempt'),
-                            style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                      ),
-                    ]))
-                : const SizedBox.shrink()),
-              Expanded(child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8), children: [
-                for (var n = 0; n < pages.length; n++)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Material(
-                      color: n == i ? Brand.primary : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                      child: InkWell(
-                        key: Key('nav-${pages[n].$1}'),
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => setState(() => i = n),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-                          child: Row(children: [Icon(pages[n].$2, color: Colors.white, size: 20), const SizedBox(width: 10), Expanded(child: Text(pages[n].$1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)))]),
-                        ),
-                      ),
-                    ),
-                  ),
-              ])),
-              if (pr != null) ListenableBuilder(listenable: pr, builder: (_, __) => Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    railBtn(Icons.remove, 'تصغير الخط', stepScale(pr.scale, -1) == null ? null : pr.smaller, key: const Key('fontMinus')),
-                    Text(scalePercent(pr.scale), key: const Key('fontPct'), style: const TextStyle(color: Colors.white, fontSize: 12)),
-                    railBtn(Icons.add, 'تكبير الخط', stepScale(pr.scale, 1) == null ? null : pr.bigger, key: const Key('fontPlus')),
-                    railBtn(pr.dark ? Icons.light_mode : Icons.dark_mode, pr.dark ? 'الوضع الفاتح' : 'الوضع الداكن', () => pr.setDark(!pr.dark), key: const Key('themeBtn')),
-                  ])),
-              const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: AlmarwaMark(light: true, height: 44)),
-              const Divider(color: Colors.white24, height: 1),
-              Material(color: Colors.transparent, child: ListTile(
-                dense: true,
-                key: const Key('logout'),
-                leading: const Icon(Icons.logout, color: Colors.white, size: 20),
-                title: Text('خروج (${api.name})', style: const TextStyle(color: Colors.white), overflow: TextOverflow.ellipsis),
-                onTap: widget.onLogout,
-              )),
-            ]),
-          ),
+          if (!topMode && !menuPrefs.hidden) Container(key: const Key('sideRail'), width: 220, color: rail, child: navPanel()),
           if (!topMode) const MenuHandle(),
           if (!topMode && menuPrefs.hidden && alertsIdx >= 0) Container(color: Brand.navy, child: bell()),
           // keyed on the activity: switching rebuilds every screen from nothing, so no old row or total can stay
