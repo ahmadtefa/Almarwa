@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
+import '../camera_scan_engine.dart';
+import '../camera_scan_page.dart';
 import '../images.dart';
 import '../lan.dart' show serverLabel;
 import 'dart:convert';
@@ -22,8 +24,12 @@ import 'table.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
-  const CashierScreen({super.key, required this.api, this.kayan});
+  const CashierScreen({super.key, required this.api, this.kayan, this.camera, this.showCamera});
   final Api api;
+  /// كاميرا الموبايل: بتشتغل في المتصفح بس. الاختبار بيحط محرك مزيف هنا.
+  final Future<CameraEngine?> Function()? camera;
+  /// بيظهر زرار الكاميرا ولا لأ. الافتراضي: في نسخة الويب بس (وعلى الويندوز مفيش زرار ولا تغيير).
+  final bool? showCamera;
   /// The optional KAYAN link. When the till is paired the side column shows
   /// the office's catalogue and customers, read only.
   final KayanPoller? kayan;
@@ -524,33 +530,91 @@ class _CashierScreenState extends State<CashierScreen> {
     }
   }
 
-  Future<void> _submit(String code) async {
+  /// زرار الكاميرا في المتصفح: بيفتح نافذة صغيرة جوه الشاشة (مش شاشة كاملة)، والكود اللي بتقراه
+  /// بيدخل نفس مسار الماسح بالظبط. لو الكاميرا مش ممكنة (مش https، أو المتصفح مش بيدعمها)
+  /// بنقول السبب وبنفتح إدخال يدوي، مش زرار بيفضل يحاول.
+  Future<void> _openCamera() async {
+    final available = await (widget.camera ?? createCameraEngine)();
+    if (!mounted) return;
+    if (available == null) {
+      await _manualCode('قراءة الباركود بالكاميرا شغالة في نسخة الويب بس. امسح بالماسح أو اكتب الكود في الخانة.');
+      return;
+    }
+    // الكاميرا شغالة على كامل الشاشة، وبتفضل شغالة بعد كل صنف: الكاشير بيمسح صنف ورا صنف ويقفلها بنفسه
+    await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => CameraScanPage(
+      makeEngine: () async => available,
+      onCode: (code) => _submit(code, fromCamera: true),
+      itemCount: () => cart.lines.length,
+      lines: () => List<CartLine>.of(cart.lines),
+      onQty: (l, q) => setState(() => cart.setQty(l.itemId, q, unitId: l.unitId)),
+      onRemove: (l) => setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)),
+      money: fmtMoney,
+    )));
+    _refocus();
+  }
+
+
+  /// البديل اليدوي لما الكاميرا مش متاحة: نفس خانة الباركود اللي في الشاشة، بس في نافذة واضحة مع السبب.
+  Future<void> _manualCode(String why) async {
+    final c = TextEditingController(text: scan.text);
+    final code = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      scrollable: true,
+      title: const Text('الكاميرا مش متاحة'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(why, key: const Key('cameraWhy')),
+        const SizedBox(height: 12),
+        TextField(key: const Key('cameraManual'), controller: c, autofocus: true, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'اكتب الباركود بإيدك'), onSubmitted: (v) => Navigator.pop(ctx, v)),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+        FilledButton(key: const Key('cameraManualOk'), onPressed: () => Navigator.pop(ctx, c.text), child: const Text('إضافة')),
+      ],
+    ));
+    if (code == null || code.trim().isEmpty || !mounted) { _refocus(); return; }
+    await _submit(code);
+  }
+
+  /// بيرجّع null لو الصنف اتضاف، أو رسالة قصيرة لو وقف (كود مش مسجل أو تعارض)،
+  /// عشان شاشة الكاميرا تعرف تفرّق بين نجاح ووقف.
+  Future<String?> _submit(String code, {bool fromCamera = false}) async {
     final q = code.trim();
     scan.clear();
-    if (q.isEmpty) { _refocus(); return; }
+    if (q.isEmpty) { _refocus(); return null; }
     // A barcode is looked up exactly first (USB scanners type the digits then Enter), then by name.
     try {
       final i = await widget.api.get('/items/barcode/${Uri.encodeComponent(q)}');
       setState(() => results = []);
       await _addItem(i as Map<String, dynamic>);
+      _refocus();
+      return null;
     } on ApiError catch (e) {
       if (e.status != 404) {
         if (mounted) toast(context, e.message, error: true);
+        _refocus();
+        return e.message.length > 70 ? '${e.message.substring(0, 70)}…' : e.message;
       } else if (await _isStaffCard(q) case final String who) {
         // نفس القارئ بيقرا كارت دخول الكاشير: الكارت مش صنف، وبنقول لمين
         if (mounted) toast(context, 'الكارت ده كارت دخول${who.isEmpty ? '' : ' بتاع «$who»'} — مش صنف، فمتضافش للفاتورة.', error: true);
+        _refocus();
+        return 'الكارت ده كارت دخول، مش صنف.';
       } else if (RegExp(r'^\d{4,}$').hasMatch(q)) {
+        // من الكاميرا بنوقف برسالة قصيرة بدل ما نفتح إضافة سريعة فوق صورة الكاميرا
+        if (fromCamera) { _refocus(); return 'الباركود ده مش مسجل. ضيفه من شاشة الأصناف أو بالإضافة السريعة.'; }
         // looks like a barcode but is not registered: register it here in one step, without leaving the till
         await _quickAdd(q);
+        _refocus();
+        return null;
       } else {
         final r = await guard(context, () => widget.api.get('/items?limit=100&q=${Uri.encodeComponent(q)}${catId != null ? '&categoryId=$catId' : ''}'));
         if (r != null) {
           setState(() => results = r as List);
           if (r.isEmpty && mounted) toast(context, 'مفيش صنف بالاسم ده. اكتب جزء تاني من الاسم أو أضف الصنف من شاشة الأصناف.', error: true);
         }
+        _refocus();
+        return r == null || (r as List).isEmpty ? 'مفيش صنف بالكود ده.' : null;
       }
     }
-    _refocus();
   }
 
   Future<void> _pay() async {
@@ -1061,6 +1125,12 @@ class _CashierScreenState extends State<CashierScreen> {
                 ),
                 onSubmitted: _submit,
               )),
+              if (widget.showCamera ?? cameraScanEnabled) ...[
+                const SizedBox(width: 8),
+                Tooltip(message: 'امسح الباركود بكاميرا الموبايل', child: SizedBox(height: 58, width: 58,
+                  child: OutlinedButton(key: const Key('cameraScan'), style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: _openCamera, child: const Icon(Icons.photo_camera_outlined, size: 26)))),
+              ],
               const SizedBox(width: 8),
               if (_narrow)
                 Tooltip(message: 'إضافة الصنف', child: SizedBox(height: 58, width: 58,
