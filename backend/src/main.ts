@@ -13,6 +13,8 @@ import { harden } from './hardening';
 import { PrismaService } from './prisma.service';
 import { ensureScaleCodeIndex } from './items/scale-code-index';
 import { PortError, resolvePort } from './common/ports';
+import { findTls, lanAddress } from './tls';
+import https from 'node:https';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
 
@@ -34,7 +36,23 @@ async function boot() {
   // No CORS: the app is native, and the web build and the display page are served from this same origin.
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
-  await app.listen(Number(process.env.PORT ?? 3100));
+  const port = Number(process.env.PORT ?? 3100);
+  await app.listen(port);
+  // الكاميرا في المتصفح محتاجة https. الوضع الحالي بيفضل http زي ما هو، وبنفتح كمان مستمع آمن على بورت
+  // تاني لما تكون الشهادة والمفتاح موجودين، فالويندوز واللان مابيتغيّروش.
+  const tls = findTls();
+  if (tls) {
+    const securePort = Number(process.env.HTTPS_PORT ?? port + 1);
+    try {
+      const server = https.createServer({ key: tls.key, cert: tls.cert }, app.getHttpAdapter().getInstance());
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(securePort, () => resolve()); });
+      const lan = lanAddress();
+      console.log(`النسخة الآمنة (https) على بورت ${securePort}${lan ? `: افتح من الموبايل https://${lan}:${securePort}` : ''} عشان الكاميرا تشتغل.`);
+    } catch (e: any) {
+      // مستمع آمن ما قدرش يفتح (بورت مشغول مثلاً): السيرفر بيفضل شغال على http
+      console.log(`مقدرتش أفتح https على بورت ${securePort}: ${e?.message ?? e}. السيرفر شغال على http زي العادة.`);
+    }
+  }
 }
 
 async function main() {
