@@ -57,13 +57,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
   @override
   Widget build(BuildContext context) {
     if (busy) return const Center(child: CircularProgressIndicator());
-    final shortages = _match(open.where(_isOut).toList());
-    final lows = _match(open.where((a) => !_isOut(a)).toList());
+    // الأقساط المتأخرة بتيجي في نفس القايمة بنوعها، ومالهاش صنف: بتفصل لوحدها قبل تقسيم النواقص
+    final installments = open.where((a) => '${a['kind']}' == 'INSTALLMENT').toList();
+    final stock = open.where((a) => '${a['kind']}' != 'INSTALLMENT').toList();
+    final shortages = _match(stock.where(_isOut).toList());
+    final lows = _match(stock.where((a) => !_isOut(a)).toList());
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
       Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('مركز التنبيهات', style: Theme.of(context).textTheme.titleMedium),
-          Text('نواقص ${shortages.length}  -  وصلت حد الطلب ${lows.length}', key: const Key('alertsCounts'), style: Theme.of(context).textTheme.bodySmall),
+          Text('نواقص ${shortages.length}  -  وصلت حد الطلب ${lows.length}${installments.isNotEmpty ? '  -  أقساط متأخرة ${installments.length}' : ''}', key: const Key('alertsCounts'), style: Theme.of(context).textTheme.bodySmall),
         ])),
         TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
           icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
@@ -96,9 +99,37 @@ class _AlertsScreenState extends State<AlertsScreen> {
         ),
         const SizedBox(height: 4),
       ],
+      if (installments.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Card(key: const Key('installmentAlerts'), color: Theme.of(context).colorScheme.errorContainer.withValues(alpha: 0.35),
+          child: Padding(padding: const EdgeInsets.all(10), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('أقساط متأخرة (${installments.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+            for (final a in installments) ListTile(
+              key: Key('installment-${a['id']}'),
+              dense: true, contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_busy_outlined),
+              title: Text('${a['partyName'] ?? ''}  -  ${fmtMoney(((a['amountPiasters'] as num?) ?? 0).toInt())}'),
+              subtitle: Text('قسط ${a['seq'] ?? ''}  -  كان مستحق ${'${a['dueAt']}'.substring(0, 10)}'),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(key: Key('collectCash-${a['id']}'), onPressed: () => _collect(a, 'CASH'), child: const Text('كاش')),
+                TextButton(key: Key('collectCard-${a['id']}'), onPressed: () => _collect(a, 'CARD'), child: const Text('كارت')),
+              ]),
+            ),
+          ])),
+        ),
+        const SizedBox(height: 4),
+      ],
       const SizedBox(height: 8),
       Expanded(child: showHistory ? _historyView() : _openView(shortages, lows)),
     ]));
+  }
+
+  /// تحصيل قسط متأخر من التنبيهات: دفعة عادية كاش (من الوردية المفتوحة) أو كارت (مش من الدرج).
+  Future<void> _collect(dynamic a, String method) async {
+    final r = await guard(context, () => widget.api.post('/installments/${a['id']}/pay', {'method': method, if (method == 'CASH') 'fromDrawer': true}));
+    if (r == null) return;
+    if (mounted) toast(context, method == 'CASH' ? 'اتحصل القسط كاش ودخل الدرج.' : 'اتحصل القسط كارت.');
+    _load();
   }
 
   /// Items for one supplier as plain text, ready to paste into WhatsApp.

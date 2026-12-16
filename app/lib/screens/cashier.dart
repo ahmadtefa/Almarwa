@@ -71,6 +71,8 @@ class _CashierScreenState extends State<CashierScreen> {
   int? catId;
   /// «جملة» on the till: lines added while it is on are priced from the wholesale list and recorded as wholesale.
   bool wholesale = false;
+  /// التقسيط مفعّل للفاتورة دي: الباقي بيتقسم أقساط على العميل.
+  bool installmentsOn = false;
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
   /// Item cost per selling unit, remembered as items are added. Only present for users with the cost permission; the server strips it for everyone else.
   final Map<String, int> _costs = {};
@@ -646,18 +648,30 @@ class _CashierScreenState extends State<CashierScreen> {
     if (pay['discount'] != null) setState(() => cart.discountPiasters = pay['discount'] as int);
     final total = cart.total;
     final cash = pay['cash'] as int;
+    final card = (pay['card'] as int?) ?? 0;
     final loyaltyPhone = '${pay['phone'] ?? ''}';
-    int card = 0;
     int? partyId;
-    if (cash < total) {
-      card = total - cash; // remainder by card, unless the owner/manager puts it on a customer's account
-      if (widget.api.can('credit_sale')) {
-        final r = await _remainderChoice(total - cash);
-        if (r == null) { _refocus(); return; }
-        if (r > 0) { partyId = r; card = 0; }
+    Map<String, dynamic>? installments;
+    if (cash + card < total) {
+      // مفيش دفع ناقص من غير عميل: البرنامج بيوقف ويطلب تحديد العميل، والباقي بيتسجل عليه والفاتورة تفضل مفتوحة
+      if (!widget.api.can('credit_sale')) {
+        if (mounted) toast(context, 'المدفوع أقل من الفاتورة، والباقي على حساب العميل — ده للمدير أو صاحب المحل. زوّد المدفوع أو اطلب منه يكمل.', error: true);
+        _refocus();
+        return;
       }
+      partyId = await _pickCustomerForCredit(total - cash - card);
+      if (partyId == null) { _refocus(); return; }
+      if (installmentsOn) {
+        installments = await _installmentPlan(total - cash - card);
+        if (installments == null) { _refocus(); return; }
+      }
+    } else if (installmentsOn) {
+      if (mounted) toast(context, 'التقسيط محتاج مقدم أقل من إجمالي الفاتورة، والباقي يتقسم أقساط.', error: true);
+      _refocus();
+      return;
     }
-    final payload = {...cart.toSaleJson(cash: cash, card: card, loyaltyPhone: loyaltyPhone), if (partyId != null) 'partyId': partyId};
+    final payload = {...cart.toSaleJson(cash: cash, card: card, loyaltyPhone: loyaltyPhone),
+      if (partyId != null) 'partyId': partyId, if (installments != null) 'installments': installments};
     dynamic sale;
     try {
       sale = await widget.api.post('/sales', payload);
@@ -719,25 +733,64 @@ class _CashierScreenState extends State<CashierScreen> {
     _refocus();
   }
 
-  /// Owner/manager only: the unpaid rest is paid by card (0) or goes on a customer's account (party id). Null = cancel.
-  Future<int?> _remainderChoice(int rest) async {
+  /// الباقي بيتسجل على عميل: مفيش أي طريق تاني. Null = المستخدم لغى.
+  Future<int?> _pickCustomerForCredit(int rest) async {
     List<dynamic> customers = [];
     try { customers = (await widget.api.get('/parties?kind=CUSTOMER')) as List; } catch (error) { debugPrint('customers load failed: $error'); }
-    if (customers.isEmpty || !mounted) return 0;
+    if (!mounted) return null;
+    if (customers.isEmpty) {
+      toast(context, 'مفيش عملاء مسجلين. ضيف العميل من شاشة العملاء الأول، وبعدها الباقي هيتسجل على حسابه.', error: true);
+      return null;
+    }
     int? pick;
-    return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
+    return showDialog<int>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true,
       title: Text('الباقي ${fmtMoney(rest)}'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('يتدفع بالكارت، ولا يتسجل آجل على حساب عميل؟'),
-        DropdownButtonFormField<int>(key: const Key('creditCustomer'), initialValue: pick, decoration: const InputDecoration(labelText: 'العميل (للآجل)'), items: [for (final c in customers) DropdownMenuItem<int>(value: c['id'] as int, child: Text(c['name']))], onChanged: (v) => setD(() => pick = v)),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('المدفوع أقل من الفاتورة. اختار العميل اللي الباقي هيتسجل على حسابه، والفاتورة تفضل مفتوحة بالباقي.'),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<int>(key: const Key('creditCustomer'), initialValue: pick, decoration: const InputDecoration(labelText: 'العميل'), items: [for (final c in customers) DropdownMenuItem<int>(value: c['id'] as int, child: Text(c['name']))], onChanged: (v) => setD(() => pick = v)),
       ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-        TextButton(key: const Key('restCard'), onPressed: () => Navigator.pop(ctx, 0), child: const Text('كارت')),
-        FilledButton(key: const Key('restCredit'), onPressed: pick == null ? null : () => Navigator.pop(ctx, pick), child: const Text('آجل')),
+        FilledButton(key: const Key('restCredit'), onPressed: pick == null ? null : () => Navigator.pop(ctx, pick), child: const Text('سجّل الباقي عليه')),
       ],
     )));
   }
+
+  /// شاشة التقسيط: عدد الأشهر، شهري ولا نص شهري، وتاريخ أول قسط. الباقي بيتقسم بالتساوي.
+  Future<Map<String, dynamic>?> _installmentPlan(int rest) async {
+    final months = TextEditingController(text: '6');
+    var every = 'MONTH';
+    var first = DateTime.now().add(const Duration(days: 30));
+    if (!mounted) return null;
+    return showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+      final n = int.tryParse(months.text.trim()) ?? 0;
+      final per = n > 0 ? (rest / n) : 0;
+      return AlertDialog(scrollable: true,
+        title: Text('تقسيط الباقي ${fmtMoney(rest)}'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(key: const Key('instMonths'), controller: months, keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'عدد الأقساط'), onChanged: (_) => setD(() {})),
+          const SizedBox(height: 10),
+          SegmentedButton<String>(key: const Key('instEvery'), segments: const [ButtonSegment(value: 'MONTH', label: Text('شهري')), ButtonSegment(value: 'HALF_MONTH', label: Text('نصف شهري'))],
+            selected: {every}, onSelectionChanged: (v) => setD(() => every = v.first)),
+          const SizedBox(height: 10),
+          OutlinedButton(key: const Key('instFirstDate'), onPressed: () async {
+            final picked = await showDatePicker(context: ctx, initialDate: first, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 365 * 3)));
+            if (picked != null) setD(() => first = picked);
+          }, child: Text('أول قسط: ${first.year}-${first.month.toString().padLeft(2, '0')}-${first.day.toString().padLeft(2, '0')}')),
+          const SizedBox(height: 10),
+          if (n > 0) Text('${n} قسط × ${fmtMoney(per.round())} تقريبًا', key: const Key('instPreview'), style: const TextStyle(fontWeight: FontWeight.bold))
+          else const Text('اكتب عدد الأقساط.', style: TextStyle(color: Colors.red)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(key: const Key('instOk'), onPressed: n < 1 || n > 60 ? null : () => Navigator.pop(ctx, {'count': n, 'every': every, 'firstDueAt': first.toIso8601String()}),
+            child: const Text('اعمل جدول الأقساط')),
+        ]);
+    }));
+  }
+
 
   /// After a cash sale: asks the server to open the drawer (it does nothing unless the owner turned it on). A failure never stops the sale.
   Future<void> _kickDrawer() async {
@@ -1087,6 +1140,13 @@ class _CashierScreenState extends State<CashierScreen> {
           scrollDirection: Axis.horizontal,
           child: _tabsBar(cs),
         )),
+        if (widget.api.can('credit_sale')) ...[
+          const SizedBox(width: 6),
+          Tooltip(message: installmentsOn ? 'الفاتورة هتتقسم أقساط على العميل' : 'فعّل التقسيط لو الباقي هيتقسم أقساط',
+            child: FilterChip(key: const Key('installmentChip'), selected: installmentsOn, label: const Text('تقسيط'),
+              avatar: Icon(installmentsOn ? Icons.event_repeat : Icons.event_repeat_outlined, size: 18),
+              onSelected: (v) { setState(() => installmentsOn = v); _refocus(); })),
+        ],
         // جملة: default retail, and every line remembers which list it was sold on
         Tooltip(
           message: wholesale ? 'البيع بسعر الجملة - دوس ترجع للقطاعي' : 'البيع بسعر القطاعي - دوس تحوّل للجملة',
@@ -1613,9 +1673,14 @@ class PayDialog extends StatefulWidget {
 
 class _PayDialogState extends State<PayDialog> {
   late final TextEditingController c = TextEditingController(text: fmtMoney(widget.subtotal - widget.discount).replaceAll(',', ''));
+  /// الكارت اللي العميل دخّله بنفسه. مفيش أي حالة البرنامج بيكتب فيها كارت من عنده.
+  final card = TextEditingController();
   /// The one optional thing at payment: a phone number. Blank means an ordinary sale and nothing changes.
   final phone = TextEditingController();
   int? get cash => parseMoney(c.text);
+  int get cardValue => parseMoney(card.text) ?? 0;
+  /// اللي اتدفع فعلًا: كاش + كارت.
+  int? get paid => cash == null ? null : cash! + cardValue;
   /// The standing discount of the customer whose phone is typed (null = no card discount on this sale).
   int? autoDisc, autoPct;
   String? custName;
@@ -1631,7 +1696,7 @@ class _PayDialogState extends State<PayDialog> {
   }
 
   @override
-  void dispose() { _deb?.cancel(); c.dispose(); phone.dispose(); super.dispose(); }
+  void dispose() { _deb?.cancel(); c.dispose(); card.dispose(); phone.dispose(); super.dispose(); }
 
   void _phoneChanged() {
     _deb?.cancel();
@@ -1662,14 +1727,15 @@ class _PayDialogState extends State<PayDialog> {
   void _ok() {
     final v = cash;
     if (v == null) return;
-    Navigator.pop(context, {'cash': v, 'phone': phone.text.trim(), if (autoDisc != null && autoDisc! > 0) 'discount': autoDisc});
+    Navigator.pop(context, {'cash': v, 'card': cardValue, 'phone': phone.text.trim(), if (autoDisc != null && autoDisc! > 0) 'discount': autoDisc});
   }
 
   @override
   Widget build(BuildContext context) {
     final v = cash;
     final total = _effective;
-    final change = v == null ? null : v - total;
+    final all = paid;
+    final change = all == null ? null : all - total;
     return AlertDialog(scrollable: true,
       title: Text('الإجمالي ${fmtMoney(total)}'),
       content: SizedBox(
@@ -1677,8 +1743,14 @@ class _PayDialogState extends State<PayDialog> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           TextField(
             key: const Key('cashField'), controller: c, autofocus: true, style: const TextStyle(fontSize: 28),
-            decoration: const InputDecoration(labelText: 'المدفوع نقدًا'),
+            decoration: const InputDecoration(labelText: 'كاش', helperText: 'بيتعبى لوحده بالإجمالي؛ عدّله لو العميل دفع جزء كاش.'),
             onChanged: (_) => setState(() {}), onSubmitted: (_) => _ok(),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const Key('cardField'), controller: card, keyboardType: TextInputType.number, style: const TextStyle(fontSize: 22),
+            decoration: const InputDecoration(labelText: 'كارت', hintText: '0', helperText: 'اكتب المبلغ اللي اتدفع بالكارت، وسيب الكاش بالباقي.'),
+            onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 10),
           TextField(
@@ -1701,8 +1773,8 @@ class _PayDialogState extends State<PayDialog> {
             const Text('الباقي للعميل'),
             Text(fmtMoney(change), key: const Key('changePreview'), style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: Brand.money)),
           ] else ...[
-            const Text('المتبقي يتحاسب كارت'),
-            Text(fmtMoney(-change), key: const Key('cardRemainder'), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),
+            const Text('المدفوع أقل من الفاتورة، والباقي هيتسجل على حساب العميل', style: TextStyle(color: Color(0xFFB26A00), fontWeight: FontWeight.bold)),
+            Text(fmtMoney(-change), key: const Key('creditRemainder'), style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold, color: Color(0xFFB26A00))),
           ],
         ]),
       ),

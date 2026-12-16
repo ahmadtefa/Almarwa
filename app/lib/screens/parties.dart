@@ -32,6 +32,10 @@ class _PartiesScreenState extends State<PartiesScreen> {
   String sort = 'value';
   String view = 'buy'; // buy | debt
   bool canSeeDebt = false; // the balances need the reports permission
+  /// تاب العملاء: الكل / عليهم باقي / مسددين / عملاء تقسيط
+  String tab = 'all';
+  /// عملاء عندهم جدول أقساط: id -> {nextDueAt, nextPiasters, lateCount, remainingPiasters}
+  Map<int, dynamic> plans = {};
   List<dynamic> loyaltyPhones = []; // numbers that accumulate without a customer record
   Map<String, dynamic>? loyalty; // the opened customer's loyalty summary
   bool get isSupplier => widget.kind == 'SUPPLIER';
@@ -83,6 +87,13 @@ class _PartiesScreenState extends State<PartiesScreen> {
     } on ApiError { /* no reports permission: no balances column */ }
     if (!isSupplier) {
       try {
+        final p = await widget.api.get('/installments/customers');
+        final rows = (p['rows'] as List?) ?? const [];
+        if (mounted) setState(() => plans = { for (final x in rows) (x['partyId'] as int): x });
+      } on ApiError { if (mounted) setState(() => plans = {}); }
+    }
+    if (!isSupplier) {
+      try {
         final l = await widget.api.get('/loyalty/phones');
         if (mounted && l is List) setState(() => loyaltyPhones = l.where((x) => x['partyId'] == null).toList());
       } on ApiError { /* no loyalty permission: the list still works */ }
@@ -116,8 +127,17 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
   List<dynamic> get shown {
     final q = search.text.trim();
-    final list = q.isEmpty ? [...parties]
+    var list = q.isEmpty ? [...parties]
         : parties.where((p) => '${p['name']}'.contains(q) || '${p['phone'] ?? ''}'.contains(q)).toList();
+    if (!isSupplier) {
+      list = list.where((p) {
+        final debt = balances[p['id']] ?? 0;
+        if (tab == 'due') return debt > 0;
+        if (tab == 'paid') return debt <= 0;
+        if (tab == 'installment') return plans.containsKey(p['id']);
+        return true;
+      }).toList();
+    }
     int cmp(dynamic a, dynamic b) {
       if (sort == 'name') return '${a['name']}'.compareTo('${b['name']}');
       if (sort == 'debt') {
@@ -309,9 +329,13 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final boughtCol = AlCol(isSupplier ? 'المشتريات من المورّد' : 'المشتريات', flex: 3, align: TextAlign.center);
     final debtCol = AlCol(isSupplier ? 'اللي علينا له' : 'المتبقي عليه', flex: 3, align: TextAlign.center);
     const statusCol = AlCol('الحالة', width: 76, align: TextAlign.center);
+    // تاب التقسيط بيبدّل عمود المشتريات بعمود القسط الجاي: التاريخ والمبلغ اللي جاي
+    const nextCol = AlCol('القسط الجاي', flex: 3, align: TextAlign.center);
     final cols = narrow
         ? [nameCol, debtFirst ? debtCol : boughtCol]
-        : [nameCol, if (debtFirst) debtCol else boughtCol, if (debtFirst) boughtCol else debtCol, statusCol];
+        : (tab == 'installment'
+            ? [nameCol, nextCol, debtCol, statusCol]
+            : [nameCol, if (debtFirst) debtCol else boughtCol, if (debtFirst) boughtCol else debtCol, statusCol]);
     final totalBought = rows.fold<int>(0, (a, p) => a + (((p['purchasesPiasters'] as num?) ?? 0).toInt()));
     final totalDebt = rows.fold<int>(0, (a, p) => a + (balances[p['id']] ?? 0));
     // الأرقام اللي فوق الجدول بتحسب على كل الحسابات، مش على نتيجة البحث: دي صورة المحل مش صورة البحث
@@ -322,10 +346,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
         style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: headFg(context), fontFeatures: const [FontFeature.tabularFigures()]));
     final footer = narrow
         ? <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle), total(fmtMoney(debtFirst ? totalDebt : totalBought))]
-        : <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle),
-            total(fmtMoney(debtFirst ? totalDebt : totalBought)),
-            total(fmtMoney(debtFirst ? totalBought : totalDebt)),
-            const SizedBox()];
+        : (tab == 'installment'
+            ? <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle), total(fmtMoney(rows.fold<int>(0, (a, p) => a + ((((plans[p['id']]?['nextPiasters'] as num?) ?? 0)).toInt())))), total(fmtMoney(totalDebt)), const SizedBox()]
+            : <Widget>[Text('الإجمالي (${rows.length})', style: _totalStyle),
+                total(fmtMoney(debtFirst ? totalDebt : totalBought)),
+                total(fmtMoney(debtFirst ? totalBought : totalDebt)),
+                const SizedBox()]);
     return Column(children: [
       Padding(padding: const EdgeInsets.only(bottom: 6), child: Row(children: [
         Flexible(child: Text(isSupplier ? 'الموردون' : 'العملاء', maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -334,6 +360,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
         Text('${rows.length}', style: TextStyle(fontSize: 13, color: mutedText(context))),
         const Spacer(),
         FilledButton.icon(key: const Key('addParty'), onPressed: _add, icon: const Icon(Icons.add, size: 18), label: Text(isSupplier ? 'مورد جديد' : 'عميل جديد')),
+      ])),
+      if (!isSupplier) Padding(padding: const EdgeInsets.only(bottom: 6), child: Wrap(spacing: 6, runSpacing: 6, children: [
+        ChoiceChip(key: const Key('tabAll'), label: const Text('الكل'), selected: tab == 'all', onSelected: (_) => setState(() => tab = 'all')),
+        ChoiceChip(key: const Key('tabDue'), label: const Text('عليهم باقي'), selected: tab == 'due', onSelected: (_) => setState(() => tab = 'due')),
+        ChoiceChip(key: const Key('tabPaid'), label: const Text('مسددين'), selected: tab == 'paid', onSelected: (_) => setState(() => tab = 'paid')),
+        ChoiceChip(key: const Key('tabInstallment'), label: const Text('عملاء تقسيط'), selected: tab == 'installment', onSelected: (_) => setState(() => tab = 'installment')),
       ])),
       Wrap(spacing: 4, runSpacing: 4, children: [
         TextButton.icon(key: const Key('exportPartiesCsv'), onPressed: rows.isEmpty ? null : () => _export('csv'), icon: const Icon(Icons.download, size: 18), label: const Text('CSV')),
@@ -379,7 +411,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
         rowKeys: [for (final p in rows) Key('party-${p['id']}')],
         selectedIndex: st == null ? -1 : rows.indexWhere((p) => p['id'] == st!['party']['id']),
         onTap: (i) => _open(rows[i]['id'] as int),
-        emptyText: 'مفيش $kindWord بالاسم ده.',
+        emptyText: tab == 'installment' ? 'مفيش عملاء تقسيط.' : (tab == 'due' ? 'مفيش عملاء عليهم باقي.' : (tab == 'paid' ? 'مفيش عملاء مسددين.' : 'مفيش $kindWord بالاسم ده.')),
         footer: footer,
       ))),
     ]);
@@ -389,6 +421,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
   List<Widget> _cells(dynamic p, {required bool narrow, required bool debtFirst}) {
     final debt = balances[p['id']] ?? 0;
+    final plan = plans[p['id']];
+    final late = (plan?['lateCount'] as int? ?? 0) > 0;
     final bought = ((p['purchasesPiasters'] as num?) ?? 0).toInt();
     final owes = debt > 0;
     final name = Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -398,8 +432,20 @@ class _PartiesScreenState extends State<PartiesScreen> {
     ]);
     final boughtCell = MoneyCell(fmtMoney(bought));
     final debtCell = MoneyCell(fmtMoney(debt), key: Key('partyBalance-${p['id']}'), bold: true, tone: owes ? Tone.bad : Tone.ok);
-    final status = Center(child: StatusBadge(owes ? (isSupplier ? 'لينا' : 'عليه') : 'مسدد', owes ? Tone.bad : Tone.ok, dense: true));
+    final status = Center(child: tab == 'installment' && plan != null
+        ? StatusBadge(late ? 'متأخر' : 'لسه', late ? Tone.bad : Tone.ok, dense: true)
+        : StatusBadge(owes ? (isSupplier ? 'لينا' : 'عليه') : 'مسدد', owes ? Tone.bad : Tone.ok, dense: true));
     if (narrow) return [name, debtFirst ? debtCell : boughtCell];
+    if (tab == 'installment') {
+      final next = plan?['nextDueAt'];
+      final nextCell = Center(child: next == null
+          ? const Text('—')
+          : Column(key: Key('partyNext-${p['id']}'), mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text('${'$next'.substring(5, 10)}', style: TextStyle(fontSize: 12, color: late ? toneColorOf(context, Tone.bad) : mutedText(context))),
+              Text(fmtMoney(((plan['nextPiasters'] as num?) ?? 0).toInt()), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: late ? toneColorOf(context, Tone.bad) : null)),
+            ]));
+      return [name, nextCell, debtCell, status];
+    }
     return debtFirst ? [name, debtCell, boughtCell, status] : [name, boughtCell, debtCell, status];
   }
 

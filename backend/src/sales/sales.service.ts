@@ -11,6 +11,7 @@ import { normalisePhone } from '../common/phone';
 import { audit } from '../common/audit';
 import { businessDate } from '../kayan/kayan-map';
 import { KayanService } from '../kayan/kayan.service';
+import { schedule } from '../installments/installments.controller';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -30,6 +31,8 @@ export interface SaleInput {
   cardPiasters?: number;
   /** The optional phone number typed at payment: keys the loyalty count, and ties the sale to the customer when it matches one. */
   loyaltyPhone?: string;
+  /** التقسيط: الباقي بعد المقدم بيتقسم على أقساط على حساب العميل (محتاج عميل، زي أي دفع ناقص). */
+  installments?: { count?: number; every?: 'MONTH' | 'HALF_MONTH'; firstDueAt?: string };
 }
 
 @Injectable()
@@ -190,6 +193,17 @@ export class SalesService {
         activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
+      // التقسيط: نفس الباقي اللي اتسجل على العميل بيتقسم على أقساط بتاريخ أول قسط، كله في نفس المعاملة
+      if (input.installments) {
+        if (credit <= 0) fail('التقسيط محتاج مبلغ متبقي على العميل.', 'اكتب مقدم أقل من إجمالي الفاتورة، أو شيل التقسيط.');
+        const count = Number(input.installments.count);
+        if (!Number.isInteger(count) || count < 1 || count > 60) fail('عدد الأقساط غير صحيح.', 'اكتب عدد أقساط من 1 لـ60.');
+        const every = input.installments.every === 'HALF_MONTH' ? 'HALF_MONTH' : 'MONTH';
+        const first = new Date(String(input.installments.firstDueAt ?? ''));
+        if (Number.isNaN(first.getTime())) fail('تاريخ أول قسط غير صحيح.', 'اختار تاريخ أول قسط.');
+        await tx.installmentPlan.create({ data: { activityId: act(), saleId: sale.id, partyId: partyForSale!, totalPiasters: credit,
+          downPiasters: cash + card, count, every, firstDueAt: first, userId, installments: { create: schedule(credit, count, first, every) } } });
+      }
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.stock.move(tx, l.itemId, 'SALE', -l.qty * l.unitFactor, userId, undefined, sale.id);
       if (loyaltyPhone) await this.countLoyalty(tx, loyaltyPhone, sale.id);

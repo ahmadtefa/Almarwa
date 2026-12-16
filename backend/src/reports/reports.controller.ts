@@ -46,7 +46,7 @@ export class ReportsController {
   private async dayRows(q: { from: string; to: string; start: Date; end: Date }) {
     const { sales, returns } = await this.load(q);
     const days = new Map<string, any>();
-    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, vatPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0 }); return days.get(k); };
+    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, vatPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0, collectCashPiasters: 0, collectCardPiasters: 0 }); return days.get(k); };
     for (const s of sales) {
       const r = row(dayKey(s.at));
       r.count++; r.grossPiasters += s.totalPiasters; r.cashPiasters += s.cashPiasters - s.changePiasters; r.cardPiasters += s.cardPiasters;
@@ -60,12 +60,16 @@ export class ReportsController {
       }
     }
     for (const x of returns) { const r = row(dayKey(x.at)); r.returnsPiasters += x.refundTotalPiasters; r.profitPiasters -= x.refundTotalPiasters - this.returnCost(x); }
+    // تحصيل فلوس العملاء: كاش ولا كارت، يوم بيوم (الكارت عمره ما بيمس الدرج)
+    const collects = await this.db.partyEntry.findMany({ where: { kind: 'PAYMENT', at: { gte: q.start, lt: q.end } }, select: { at: true, amountPiasters: true, method: true } });
+    for (const c of collects) { const r = row(dayKey(c.at)); if (c.method === 'CARD') r.collectCardPiasters += c.amountPiasters; else r.collectCashPiasters += c.amountPiasters; }
     const exps = await this.db.expense.findMany({ where: { at: { gte: q.start, lt: q.end } } });
     for (const e of exps) row(dayKey(e.at)).expensesPiasters += e.amountPiasters;
     const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters, profitAfterExpensesPiasters: r.profitPiasters - r.expensesPiasters }));
     const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
     return { rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
-      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), retailPiasters: sum('retailPiasters'), wholesalePiasters: sum('wholesalePiasters'), vatPiasters: sum('vatPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters') } };
+      discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), retailPiasters: sum('retailPiasters'), wholesalePiasters: sum('wholesalePiasters'), vatPiasters: sum('vatPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters'),
+      collectCashPiasters: sum('collectCashPiasters'), collectCardPiasters: sum('collectCardPiasters') } };
   }
 
   /**

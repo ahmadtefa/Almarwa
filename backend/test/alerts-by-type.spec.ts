@@ -37,7 +37,7 @@ describe('alerts split by type', () => {
     await request(h()).post('/sales').set(auth()).send({ lines: [{ itemId: bare.id, qty: 2 }], cashPiasters: 2000 }).expect(201);
 
     const r = await request(h()).get('/alerts').set(auth()).expect(200);
-    expect(r.body.counts).toEqual({ out: 2, low: 1 });
+    expect(r.body.counts).toEqual({ out: 2, low: 1, installment: 0 });
     expect(r.body.count).toBe(3);
     const byName = new Map(r.body.rows.map((x: any) => [x.item.name, x]));
     expect((byName.get('سكر') as any).kind).toBe('LOW');
@@ -55,7 +55,7 @@ describe('alerts split by type', () => {
     const milk = items.find((i: any) => i.name === 'لبن');
     await request(h()).post('/stock/receive').set(auth()).send({ itemId: milk.id, qty: 6 }).expect(201);
     const r = await request(h()).get('/alerts').set(auth()).expect(200);
-    expect(r.body.counts).toEqual({ out: 1, low: 1 });
+    expect(r.body.counts).toEqual({ out: 1, low: 1, installment: 0 });
     expect(r.body.rows.some((x: any) => x.item.name === 'لبن')).toBe(false);
   });
 
@@ -65,7 +65,7 @@ describe('alerts split by type', () => {
     await request(h()).post(`/alerts/${sugar.id}/dismiss`).set(auth()).send({}).expect(400);
     await request(h()).post(`/alerts/${sugar.id}/dismiss`).set(auth()).send({ reason: 'الصنف اتوقف' }).expect(201);
     const after = await request(h()).get('/alerts').set(auth()).expect(200);
-    expect(after.body.counts).toEqual({ out: 1, low: 0 });
+    expect(after.body.counts).toEqual({ out: 1, low: 0, installment: 0 });
     const hist = await request(h()).get('/alerts/history').set(auth()).expect(200);
     expect(hist.body[0].item).toBe('سكر');
   });

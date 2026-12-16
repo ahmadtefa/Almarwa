@@ -196,7 +196,7 @@ export class PartiesController {
 
   /** One small form: customer paid us, we paid the supplier, supplier delivered goods on account (purchase), a
    * customer's opening balance from the old books, or money the supplier handed back. */
-  @Need('reports') @Post(':id/entry') async entry(@Param('id', ParseIntPipe) id: number, @Body() b: { kind?: string; amountPiasters?: number; note?: string; fromDrawer?: boolean }, @Req() r: any) {
+  @Need('reports') @Post(':id/entry') async entry(@Param('id', ParseIntPipe) id: number, @Body() b: { kind?: string; amountPiasters?: number; note?: string; fromDrawer?: boolean; method?: string }, @Req() r: any) {
     const st = await this.balanceOf(id), supplier = st.party!.kind === 'SUPPLIER';
     const kind = ['PURCHASE', 'OPENING', 'SUPPLIER_REFUND'].includes(b.kind ?? '') ? (b.kind as string) : 'PAYMENT';
     if (kind === 'PURCHASE' && !supplier) fail('المشتريات للموردين بس.', 'اختار حساب مورّد.');
@@ -208,15 +208,17 @@ export class PartiesController {
     // a refund is not capped at what we owe: a supplier can hand back more than his balance, and the account then
     // flips to «لينا عنده» (the owner's rule). The screen warns when the balance changes side; it does not refuse.
     if ((kind === 'OPENING' || kind === 'SUPPLIER_REFUND') && note.length < 2) fail('السبب مطلوب.', 'اكتب سبب الحركة (مثلًا: رصيد افتتاحي من البرنامج القديم).');
+    // كاش ولا كارت بنك: الكارت عمره ما بيلمس الدرج، والكاش بيمس الدرج لما يتحدد إنه منه
+    const method = b.method === 'CARD' ? 'CARD' : 'CASH';
     let shiftId: number | null = null, drawer = 0;
-    if ((kind === 'PAYMENT' || kind === 'SUPPLIER_REFUND') && b.fromDrawer) {
+    if ((kind === 'PAYMENT' || kind === 'SUPPLIER_REFUND') && method === 'CASH' && b.fromDrawer) {
       const s = await this.db.shift.findFirst({ where: { userId: r.user.sub, closedAt: null } });
       if (!s) fail('مفيش وردية مفتوحة عشان الدرج.', 'افتح وردية الأول، أو اختار «مش من الدرج».');
       // cash leaves the drawer when we pay a supplier, and comes into it when he gives money back
       shiftId = s!.id; drawer = kind === 'SUPPLIER_REFUND' ? amount : supplier ? -amount : amount;
     }
     const made = await this.db.$transaction(async tx => {
-      const e = await tx.partyEntry.create({ data: { activityId: act(), partyId: id, at: new Date(), kind, amountPiasters: amount, note: note || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
+      const e = await tx.partyEntry.create({ data: { activityId: act(), partyId: id, at: new Date(), kind, amountPiasters: amount, method, note: note || null, drawerPiasters: drawer, shiftId, userId: r.user.sub } });
       if (kind === 'OPENING') await audit(tx, { userId: r.user.sub, action: 'party_opening_balance', ref: String(id), detail: `رصيد افتتاحي ${amount / 100}: ${note}`, amountPiasters: amount });
       if (kind === 'SUPPLIER_REFUND') await audit(tx, { userId: r.user.sub, action: 'party_supplier_refund', ref: String(id), detail: `مبلغ مسترد من المورد ${amount / 100}: ${note}`, amountPiasters: amount });
       return e;

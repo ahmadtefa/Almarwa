@@ -40,9 +40,15 @@ export class AlertsController {
       item: { id: it.id, name: it.name, unitType: it.unitType, barcode: it.barcode, shelf: it.shelf },
       stock: it.stock, minStock: it.minStock, suggestedQty: Math.max(it.minStock * 2 - it.stock, 1),
       supplierId: it.supplierId ?? null, supplierName: it.supplierId != null ? sup.get(it.supplierId) ?? null : null }));
-    const all = [...rows, ...extra];
+    // الأقساط المتأخرة: بتنزل في نفس الجرس باسم العميل والمبلغ، وبتقفل لوحدها أول ما القسط يتسدد
+    const late = await this.db.installment.findMany({ where: { paidAt: null, dueAt: { lt: new Date() } }, orderBy: { dueAt: 'asc' }, take: 200,
+      include: { plan: { include: { party: { select: { id: true, name: true, phone: true } } } } } });
+    const inst = late.map(i => ({ id: i.id, createdAt: i.dueAt, kind: 'INSTALLMENT', item: null, stock: 0, minStock: 0, suggestedQty: 0,
+      supplierId: null, supplierName: null, partyId: i.plan.partyId, partyName: i.plan.party.name, phone: i.plan.party.phone,
+      amountPiasters: i.amountPiasters, dueAt: i.dueAt, seq: i.seq }));
+    const all = [...rows, ...extra, ...inst];
     const out = all.filter(r => r.kind === 'OUT').length;
-    return { count: all.length, counts: { out, low: all.length - out }, rows: all };
+    return { count: all.length, counts: { out, low: all.filter(r => r.kind === 'LOW').length, installment: inst.length }, rows: all };
   }
 
   /** Closed alerts: ordered (with the purchase number) or dismissed (with who, when and why). */

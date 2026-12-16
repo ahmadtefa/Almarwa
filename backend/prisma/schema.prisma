@@ -76,6 +76,8 @@ model Activity {
   itemUnits ItemUnit[]
   partys Party[]
   partyEntrys PartyEntry[]
+  installmentPlans InstallmentPlan[]
+  installments Installment[]
   auditLogs AuditLog[]
 }
 
@@ -278,6 +280,7 @@ model Sale {
   refundCardPiasters Int          @default(0)
   lines              SaleLine[]
   returns            SaleReturn[]
+  installmentPlan    InstallmentPlan?
   partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
   party              Party?       @relation(fields: [activityId, partyId], references: [activityId, id])
   creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
@@ -551,6 +554,7 @@ model Party {
   sales     Sale[]
   entries   PartyEntry[]
   purchases Purchase[]
+  installmentPlans InstallmentPlan[]
 
   @@unique([activityId, kind, name])
   @@unique([activityId, id])
@@ -566,6 +570,7 @@ model PartyEntry {
   at             DateTime
   kind           String   // PAYMENT | PURCHASE | PURCHASE_RETURN | PAYMENT_REVERSAL | PURCHASE_REVERSAL | OPENING | OPENING_REVERSAL | SUPPLIER_REFUND | SUPPLIER_REFUND_REVERSAL
   amountPiasters Int
+  method         String   @default("CASH") // CASH | CARD — how the customer paid us (a bank card never touches the drawer)
   reversesId     Int?     // PAYMENT_REVERSAL only: the payment this entry cancels (a payment is never deleted or edited)
   note           String?
   drawerPiasters Int      @default(0) // signed cash effect on the open shift's drawer (+ in, - out)
@@ -716,4 +721,45 @@ model KayanSale {
   createdAt     DateTime @default(now())
 
   @@index([status])
+}
+
+/// A sale paid in instalments: the part left after the down payment, split over a schedule on the customer's account.
+model InstallmentPlan {
+  id          Int      @id @default(autoincrement())
+  activityId  Int
+  activity    Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  saleId      Int
+  sale        Sale     @relation(fields: [activityId, saleId], references: [activityId, id])
+  partyId     Int
+  party       Party    @relation(fields: [activityId, partyId], references: [activityId, id])
+  totalPiasters  Int   // the part being paid in instalments (the invoice total minus the down payment)
+  downPiasters   Int   @default(0)
+  count          Int   // how many instalments
+  every          String @default("MONTH") // MONTH | HALF_MONTH
+  firstDueAt     DateTime
+  createdAt      DateTime @default(now())
+  userId         Int
+  installments   Installment[]
+
+  @@unique([activityId, saleId])
+  @@unique([activityId, id])
+}
+
+/// One instalment of a plan: what is due, when, and whether it was paid.
+model Installment {
+  id            Int      @id @default(autoincrement())
+  activityId    Int
+  activity      Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  planId        Int
+  plan          InstallmentPlan @relation(fields: [activityId, planId], references: [activityId, id], onDelete: Cascade)
+  seq           Int
+  dueAt         DateTime
+  amountPiasters Int
+  paidAt        DateTime?
+  entryId       Int?     // the payment line that settled it
+  createdAt     DateTime @default(now())
+
+  @@unique([activityId, planId, seq])
+  @@unique([activityId, id])
+  @@index([activityId, dueAt])
 }
