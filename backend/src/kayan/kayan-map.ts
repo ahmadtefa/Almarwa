@@ -51,6 +51,44 @@ export function businessDate(at: Date, timeZone = 'Africa/Cairo'): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 }
 
+/**
+ * The two instants a business day is made of: midnight in the shop's own clock (Cairo), and midnight of the day
+ * after, both as real instants on the UTC line.
+ *
+ * `new Date(`${day}T00:00:00`)` reads the day in the server's own zone. A server whose clock is not on the shop's
+ * zone (a UTC CI runner, a PC left on UTC) then looks for the day's sales in the wrong 24 hours: just after Cairo
+ * midnight the window starts in the future and the returns screen comes back empty.
+ */
+export function businessDayWindow(day: string, timeZone = 'Africa/Cairo'): { start: Date; end: Date } {
+  const start = zoneMidnight(day, timeZone);
+  if (isNaN(start.getTime())) return { start, end: start };
+  const nextDay = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  return { start, end: zoneMidnight(nextDay, timeZone) };
+}
+
+/** Midnight in `timeZone` on `day`, as the instant it really happens (Invalid Date for an impossible day). */
+function zoneMidnight(day: string, timeZone: string): Date {
+  const asUtc = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(asUtc)) return new Date(NaN);
+  // The offset depends on the instant and the instant depends on the offset: settle it in two passes, so a day
+  // that starts on the far side of a clock change still lands on its own first instant.
+  let ts = asUtc - zoneOffsetMs(asUtc, timeZone);
+  const settled = asUtc - zoneOffsetMs(ts, timeZone);
+  if (settled !== ts) ts = settled;
+  return new Date(ts);
+}
+
+/** How far `timeZone` is ahead of UTC at instant `ts`, in milliseconds. */
+function zoneOffsetMs(ts: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ts));
+  const at = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+  const wallClock = Date.UTC(at('year'), at('month') - 1, at('day'), at('hour'), at('minute'), at('second'));
+  return wallClock - Math.floor(ts / 1000) * 1000;
+}
+
 export const saleKey = (device: string, activityId: number, number: number) => `${device}-L${activityId}-${number}`;
 export const shiftKey = (device: string, activityId: number, shiftId: number) => `${device}-S${activityId}-${shiftId}`;
 

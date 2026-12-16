@@ -9,7 +9,7 @@ import { AuthService } from '../auth/auth.service';
 import { can } from '../auth/permissions';
 import { normalisePhone } from '../common/phone';
 import { audit } from '../common/audit';
-import { businessDate } from '../kayan/kayan-map';
+import { businessDate, businessDayWindow } from '../kayan/kayan-map';
 import { KayanService } from '../kayan/kayan.service';
 import { schedule } from '../installments/installments.controller';
 
@@ -447,10 +447,11 @@ export class SalesService {
    */
   async forReturn(date?: string, number?: number) {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(date ?? '')) ? String(date) : businessDate(new Date());
-    const start = new Date(`${day}T00:00:00`);
+    // The day is Cairo's day, so its 24 hours are Cairo's 24 hours even when the server's clock is set elsewhere.
+    const { start, end } = businessDayWindow(day);
     if (isNaN(start.getTime())) fail('التاريخ غير صحيح.', 'اختار اليوم من التقويم.');
     const rows = await this.db.sale.findMany({
-      where: { activityId: act(), at: { gte: start, lt: new Date(start.getTime() + 86400000) }, status: { not: 'VOID' }, ...(number ? { number } : {}) },
+      where: { activityId: act(), at: { gte: start, lt: end }, status: { not: 'VOID' }, ...(number ? { number } : {}) },
       orderBy: { number: 'desc' },
       take: 200,
       select: {
