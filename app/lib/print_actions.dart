@@ -47,8 +47,16 @@ class PrintPrefs {
   }
 }
 
+/// The automatic print at the end of a sale is skipped on the web.
+///
+/// A browser prints only from a click the customer made: Chrome opens its print preview from a call with no user
+/// gesture, the tab stops answering while that preview is up, and in an app window that is what "the browser closed"
+/// looks like. The sale's own dialog keeps a «طباعة الإيصال» button, and that click prints normally.
+bool skipAutoPrint({required bool isWeb, required bool silent}) => isWeb && silent;
+
 /// Sends a receipt PDF: straight to the chosen printer (no dialog) when one is set, else the print dialog.
 Future<void> sendPdf(String name, Uint8List pdf, PrintPrefs pp, {bool silent = true}) async {
+  if (skipAutoPrint(isWeb: kIsWeb, silent: silent)) return;
   final copies = silent ? pp.copies : 1;
   if (silent && !kIsWeb && pp.printerUrl != null) {
     for (var i = 0; i < copies; i++) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 import '../api.dart';
@@ -159,7 +160,9 @@ class _PrintingScreenState extends State<PrintingScreen> {
       ]),
       SwitchListTile(key: const Key('autoPrint'), contentPadding: EdgeInsets.zero,
         title: const Text('اطبع الإيصال تلقائي بعد كل بيع'),
-        subtitle: const Text('لما تدوس «دفع» الفاتورة تتطبع لوحدها. أطفيه لو مش عايز طباعة تلقائي.'),
+        subtitle: Text(kIsWeb
+            ? 'في المتصفح مفيش طباعة تلقائية: المتصفح بيطبع من ضغطة بس. بعد كل بيع اضغط «طباعة الإيصال» في شاشة الفاتورة، والاختيار ده بيشتغل على نسخة الويندوز.'
+            : 'لما تدوس «دفع» الفاتورة تتطبع لوحدها. أطفيه لو مش عايز طباعة تلقائي.'),
         value: pp.autoPrint, onChanged: (v) async { setState(() => pp.autoPrint = v); await pp.save(); }),
       const Divider(height: 32),
       Text('مقاس ملصق الباركود', style: th.textTheme.titleMedium),
