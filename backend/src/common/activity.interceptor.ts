@@ -4,7 +4,7 @@ import { runInActivity } from './activity-context';
 import { PrismaService } from '../prisma.service';
 
 /** Routes that run before an activity is chosen (login, setup, the activity list itself, the licence). */
-const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/license\b/, /^\/profile\/login\b/];
+const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/license\b/, /^\/profile\/login\b/, /^\/server\.crt$/]; // الشهادة بيفتحها متصفح الموبايل من غير حساب ولا نشاط
 
 /**
  * Reads the activity the app is showing from the `x-activity` header and puts it around the whole

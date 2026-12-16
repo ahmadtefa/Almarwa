@@ -207,6 +207,17 @@ class Api {
     mustChangePassword = d['mustChangePassword'] == true;
   }
 
+  /// رقم المستخدم الحالي، مقروء من التوكن (sub): الشاشات بتعرف بيه «أنا مين» من غير طلب زيادة للسيرفر.
+  int? get myId {
+    try {
+      final parts = (token ?? '').split('.');
+      if (parts.length != 3) return null;
+      final payload = jsonDecode(utf8.decode(base64.decode(base64.normalize(parts[1].replaceAll('-', '+').replaceAll('_', '/')))));
+      final id = payload is Map ? payload['sub'] : null;
+      return id is int ? id : int.tryParse('$id');
+    } catch (_) { return null; }
+  }
+
   bool get isOwner => role == 'OWNER';
   bool get isManager => role == 'MANAGER';
   bool get canManage => role == 'OWNER' || role == 'MANAGER';

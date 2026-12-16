@@ -154,6 +154,9 @@ export class AuthService implements OnModuleInit {
       if ((await this.db.user.count({ where: { active: true } })) >= seats) fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم تاني أو اطلب ترخيص أكبر.');
     }
     if (b.password !== undefined) {
+      // كلمة سر حساب صاحب المحل مابتتغيّرش من حساب تاني: صاحب المحل نفسه بس
+      if (u!.role === 'OWNER' && id !== actorId)
+        fail('كلمة سر حساب صاحب المحل مابتتغيّرش من حساب تاني.', 'صاحب المحل بس هو اللي يغيّر كلمة سرّه من حسابه.');
       this.checkPassword(b.password, 'كلمة المرور');
       // the password the program ships with is known to anyone: it never becomes a shop's own password
       if (b.password === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');

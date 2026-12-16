@@ -543,7 +543,7 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     // الكاميرا شغالة على كامل الشاشة، وبتفضل شغالة بعد كل صنف: الكاشير بيمسح صنف ورا صنف ويقفلها بنفسه
-    await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => CameraScanPage(
+    final unknown = await Navigator.of(context).push<String>(MaterialPageRoute<String>(fullscreenDialog: true, builder: (_) => CameraScanPage(
       makeEngine: () async => available,
       onCode: (code) => _submit(code, fromCamera: true),
       itemCount: () => cart.lines.length,
@@ -552,6 +552,8 @@ class _CashierScreenState extends State<CashierScreen> {
       onRemove: (l) => setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)),
       money: fmtMoney,
     )));
+    // كود مش مسجل اتقرا بالكاميرا: نفس حوار الإضافة السريعة اللي بيسجّل الصنف ويضيفه للفاتورة
+    if (unknown != null && unknown.trim().isNotEmpty) await _quickAdd(unknown.trim());
     _refocus();
   }
 
@@ -602,7 +604,8 @@ class _CashierScreenState extends State<CashierScreen> {
         return 'الكارت ده كارت دخول، مش صنف.';
       } else if (RegExp(r'^\d{4,}$').hasMatch(q)) {
         // من الكاميرا بنوقف برسالة قصيرة بدل ما نفتح إضافة سريعة فوق صورة الكاميرا
-        if (fromCamera) { _refocus(); return 'الباركود ده مش مسجل. ضيفه من شاشة الأصناف أو بالإضافة السريعة.'; }
+        // من الكاميرا: بنقفل الكاميرا وبنفتح حوار «الباركود ده مش مسجل» بالكود جاهز، وبعد الحفظ بيتضاف للسلة
+        if (fromCamera) { _refocus(); return '$scanRegisterPrefix$q'; }
         // looks like a barcode but is not registered: register it here in one step, without leaving the till
         await _quickAdd(q);
         _refocus();

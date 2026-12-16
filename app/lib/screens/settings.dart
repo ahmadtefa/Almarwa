@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../version.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
+import '../qr_view.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../theme.dart';
@@ -283,6 +284,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
+  /// شهادة الكاميرا: لينك التحميل + كود QR + خطوات التثبيت على أندرويد، والعنوان الآمن اللي يتكتب على الموبايل.
+  Future<void> _cameraCertDialog() async {
+    Map<String, dynamic>? net;
+    try { net = (await widget.api.get('/network')) as Map<String, dynamic>; } on ApiError catch (e) { if (mounted) toast(context, e.message, error: true); }
+    if (!mounted) return;
+    final httpPort = (net?['httpPort'] as num?)?.toInt() ?? 3100;
+    final httpsPort = (net?['httpsPort'] as num?)?.toInt() ?? httpPort + 1;
+    final ip = (net?['address'] as String?) ?? Uri.tryParse(widget.api.baseUrl)?.host ?? '127.0.0.1';
+    final link = 'http://$ip:$httpPort/server.crt';
+    final safe = 'https://$ip:$httpsPort';
+    final local = ip == '127.0.0.1' || ip == 'localhost';
+    await showDialog<void>(context: context, builder: (c) => AlertDialog(scrollable: true,
+      title: const Text('تثبيت شهادة الكاميرا على الموبايل'),
+      content: SizedBox(width: 420, child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('الكاميرا في المتصفح بتحتاج اتصال آمن. الشهادة دي هي شهادة السيرفر نفسه (مش سر)، وبتتحمّل على الموبايل مرة واحدة.'),
+        const SizedBox(height: 10),
+        Center(child: QrView(data: link, size: 160)),
+        const SizedBox(height: 6),
+        SelectableText(link, key: const Key('certLink'), textDirection: TextDirection.ltr, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        const Text('الخطوات على أندرويد:', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('١) افتح اللينك أو الكود ده من متصفح الموبايل ونزّل الملف.'),
+        const Text('٢) الإعدادات → الأمان → التشفير وبيانات الاعتماد → تثبيت شهادة → «شهادة CA» → تثبيت على أي حال → اختار الملف.'),
+        const Text('٣) اقفل كروم وافتحه، وبعدها افتح العنوان الآمن تحت.'),
+        const SizedBox(height: 10),
+        SelectableText('العنوان الآمن للموبايل: $safe', key: const Key('safeUrl'), textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        const Text('مهم: عنوان الجهاز لازم يفضل ثابت (احجز له عنوان من الراوتر)، لأن الشهادة فيها عناوين الجهاز وقت ما اتعملت. لو العنوان اتغيّر، الشهادة بتبطل والتحذير بيرجع.',
+          style: TextStyle(fontSize: 12)),
+        if (local) const Padding(padding: EdgeInsets.only(top: 6), child: Text('انت فاتح البرنامج من جهاز السيرفر نفسه؛ اللينك فوق معمول للموبايل على نفس شبكة المحل.',
+          style: TextStyle(fontSize: 12))),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('تم'))],
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListView(padding: const EdgeInsets.all(16), children: [
@@ -385,6 +422,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FilledButton(key: const Key('saveServer'), onPressed: () async { widget.api.baseUrl = server.text.trim(); try { await (await SharedPreferences.getInstance()).setString('serverUrl', widget.api.baseUrl); } catch (error) { debugPrint('serverUrl save failed: $error'); } if (mounted) toast(context, 'اتحفظ عنوان السيرفر.'); }, child: const Text('حفظ العنوان')),
       ]),
       if (serverMsg != null) Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(serverMsg!)),
+      const SizedBox(height: 10),
+      Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(
+        key: const Key('cameraCertBtn'),
+        icon: const Icon(Icons.phonelink_lock_outlined),
+        onPressed: () => _cameraCertDialog(),
+        label: const Text('تثبيت شهادة الكاميرا على الموبايل'))),
       ]),
       const SizedBox(height: 16),
       const Divider(height: 32),

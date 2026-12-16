@@ -46,6 +46,10 @@ void main() {
       if (p == '/items/barcode/7001234567890') return _json({'id': 8, 'name': 'شاي', 'pricePiasters': 2500, 'unitType': 'PIECE', 'stock': 5});
       if (p == '/items/barcode/2009999012507') return _json({'id': 9, 'name': 'جبنة رومي', 'pricePiasters': 30000, 'unitType': 'WEIGHT', 'stock': 10, 'scaleWeightGrams': 1250, 'viaScale': true});
       if (p.startsWith('/items/barcode/')) return _json({'what': 'الباركود ده مش مسجل.'}, 404);
+      if (p == '/items' && req.method == 'POST') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        return _json({'id': 51, 'name': body['name'], 'barcode': body['barcode'], 'pricePiasters': body['pricePiasters'], 'unitType': 'PIECE', 'stock': 0}, 201);
+      }
       return _json([]);
     }))..token = 't';
   });
@@ -103,15 +107,23 @@ void main() {
     expect(cam.stopped, isTrue);                              // والكاميرا اتقفلت
   });
 
-  testWidgets('كود مش مسجل: وقف برسالة قصيرة من غير ومضة نجاح', (t) async {
+  testWidgets('كود مش مسجل: الكاميرا بتقفل ويفتح حوار الصنف الجديد بالكود جاهز، وبعد الحفظ بيتضاف للفاتورة', (t) async {
+    api.perms = ['sell', 'items_edit'];
     final cam = await open(t);
     cam.scan('999999');
     await t.pump(const Duration(milliseconds: 60));
-    await t.pump();
-    expect(find.byKey(const Key('cameraStop')), findsOneWidget);
-    expect(find.textContaining('مش مسجل'), findsWidgets);
-    expect(t.widget<AnimatedOpacity>(find.byKey(const Key('cameraFlash'))).opacity, 0);
-    expect(t.widget<Text>(find.byKey(const Key('cameraCount'))).data, '0');
+    await t.pumpAndSettle();
+    // الكاميرا اتقفلت والحوار ظهر بالكود
+    expect(find.byKey(const Key('cameraStop')), findsNothing);
+    expect(find.textContaining('999999'), findsWidgets);
+    expect(find.byKey(const Key('quickName')), findsOneWidget);
+    await t.enterText(find.byKey(const Key('quickName')), 'شيبسي كبير');
+    await t.enterText(find.byKey(const Key('quickPrice')), '10');
+    await t.tap(find.byKey(const Key('quickSave')));
+    await t.pumpAndSettle();
+    // الصنف اتسجّل ودخل الفاتورة على طول
+    expect(find.textContaining('شيبسي كبير'), findsWidgets);
+    expect(t.widget<Text>(find.byKey(const Key('total'))).data, '10.00');
   });
 
   testWidgets('زرار السلة: بيعرض الأصناف وبيعدّل الكمية وبيشيل', (t) async {

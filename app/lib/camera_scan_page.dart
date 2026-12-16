@@ -6,6 +6,11 @@ import 'camera_scan_api.dart';
 import 'camera_scan_engine.dart' show cameraBeep;
 import 'cart.dart';
 
+
+/// كود مش مسجل والكاشير عايز يسجّله: onCode بيرجّع الرسالة دي + الكود، فالكاميرا بتقفل وترجع للبيع
+/// يفتح حوار «الباركود ده مش مسجل» بالكود جاهز — بدل ما الكاشير يطلع من الكاميرا ويكتبه بإيده.
+const scanRegisterPrefix = '\u0001register:';
+
 /// كاميرا الموبايل على كامل الشاشة وقت البيع.
 ///
 /// على الصورة رقم واحد كبير: عدد الأصناف اللي في السلة. مفيش أسماء ولا إجمالي على الصورة.
@@ -84,6 +89,10 @@ class _CameraScanPageState extends State<CameraScanPage> {
 
   Future<void> _confirm(String code) async {
     final stop = await widget.onCode(code);
+    if (stop != null && stop.startsWith(scanRegisterPrefix)) {
+      if (mounted) Navigator.of(context).pop(stop.substring(scanRegisterPrefix.length));
+      return;
+    }
     if (!mounted) return;
     if (stop != null) {
       // وقف واضح: رسالة قصيرة من غير ومضة نجاح

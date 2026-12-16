@@ -129,7 +129,13 @@ class _UsersScreenState extends State<UsersScreen> {
           value: seesCompany,
           onChanged: (v) => set(() => seesCompany = v),
         ),
-        PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
+        // كلمة سر صاحب المحل بيديرها هو بس: حد تاني مش بيلاقي الخانة أصلاً
+        if (u['role'] == 'OWNER' && u['id'] != widget.api.myId)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 6), child: Text(
+            'كلمة سر صاحب المحل مابتتغيّرش من هنا. صاحب المحل بس هو اللي يغيّرها من حسابه.',
+            key: Key('ownerPasswordLocked'), style: TextStyle(fontSize: 12)))
+        else
+          PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
         const SizedBox(height: 4),
         TextField(key: const Key('userPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: InputDecoration(
           labelText: 'PIN دخول سريع (3-8 أرقام)',
