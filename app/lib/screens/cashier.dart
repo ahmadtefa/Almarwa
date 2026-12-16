@@ -319,6 +319,7 @@ class _CashierScreenState extends State<CashierScreen> {
 
   Future<void> _addItem(Map<String, dynamic> i) async {
     final isW = i['unitType'] == 'WEIGHT';
+    final viaScale = i['viaScale'] == true; // the weight came off a scale label, not off a code on the product
     var qty = 1;
     // a carton/roll barcode already says which unit; otherwise an item with extra units asks once
     Map<String, dynamic>? unit = i['sellUnit'] as Map<String, dynamic>?;
@@ -361,7 +362,7 @@ class _CashierScreenState extends State<CashierScreen> {
       }
     }
     setState(() {
-      cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName, blind: i['noReceiptOrValue'] == true);
+      cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName, blind: i['noReceiptOrValue'] == true, viaScale: viaScale);
       _markCurrent(i['id']);
       final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
       if (k >= 0) _scannedOk(cart.lines[k]);
@@ -1191,6 +1192,8 @@ class _CashierScreenState extends State<CashierScreen> {
             if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
               child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
           ]),
+          if (l.viaScale) Padding(padding: const EdgeInsets.only(bottom: 2),
+            child: Text('من ملصق الميزان', key: ValueKey('lineScale-${l.itemId}-${l.unitId}'), style: const TextStyle(fontSize: 11, color: Brand.textSecondary))),
           Row(children: [
             IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
             SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
@@ -1270,6 +1273,8 @@ class _CashierScreenState extends State<CashierScreen> {
                     child: Text(l.label, style: const TextStyle(fontSize: 18), maxLines: 2, overflow: TextOverflow.ellipsis))),
                   if (l.isWholesale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
                     child: Chip(label: Text('جملة', style: TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)),
+                  if (l.viaScale) const Padding(padding: EdgeInsetsDirectional.only(start: 6),
+                    child: Text('من ملصق الميزان', key: ValueKey('lineScaleNarrow'), style: TextStyle(fontSize: 11, color: Brand.textSecondary))),
                 ])),
                 SizedBox(
                   width: _wQty,

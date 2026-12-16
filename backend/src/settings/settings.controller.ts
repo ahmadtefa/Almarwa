@@ -7,7 +7,7 @@ import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
 // «مسجل في القيمة المضافة» (vatRegistered) decides whether tax is computed at all; the rate lives
 // in vatPct so turning registration off and on again does not lose it. The cashier's discount
 // ceiling is a mode plus one number: no limit (the default), a percentage, or a money amount.
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', ...SCALE_DEFAULTS };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', labelCodeLen: '6', ...SCALE_DEFAULTS };
 
 /** The discount ceiling every caller reads the same way: an explicit mode wins; a shop that saved a
  *  percentage before the mode existed keeps its percentage; a shop that never set anything has no limit. */
@@ -41,6 +41,8 @@ export class SettingsController {
     if (b.backupExternalDir !== undefined && String(b.backupExternalDir).length > 400) fail('مسار الفولدر الخارجي طويل.', 'اختار الفولدر من زر «اختار الفولدر» بدل ما تكتب المسار بإيدك.');
     if (b.vatPct !== undefined && !(Number.isInteger(Number(b.vatPct)) && Number(b.vatPct) >= 0 && Number(b.vatPct) <= 99)) fail('نسبة الضريبة غير صحيحة.', 'اكتب رقم صحيح من 0 إلى 99 (0 = مش مسجّل في الضريبة).');
     if (b.vatRegistered !== undefined && !['0', '1'].includes(String(b.vatRegistered))) fail('اختيار «مسجل في القيمة المضافة» غير صحيح.', 'اختار «مسجل» أو «مش مسجل» من شاشة الإعدادات.');
+    if (b.labelCodeLen !== undefined && !['6', '8', '13'].includes(String(b.labelCodeLen)))
+      fail('طول باركود الملصق غير صحيح.', 'اختار 6 أو 8 أو 13 رقم.');
     if (b.maxDiscountMode !== undefined && !['NONE', 'PCT', 'AMOUNT'].includes(String(b.maxDiscountMode))) fail('اختيار «أقصى خصم للكاشير» غير صحيح.', 'اختار «بدون حد» أو «نسبة» أو «مبلغ» من شاشة الإعدادات.');
     if (b.maxDiscountAmountPiasters !== undefined && !(Number.isInteger(Number(b.maxDiscountAmountPiasters)) && Number(b.maxDiscountAmountPiasters) >= 0 && Number(b.maxDiscountAmountPiasters) <= 100_000_000)) fail('أقصى خصم بالمبلغ غير صحيح.', 'اكتب رقم صحيح من 0 إلى 1,000,000 جنيه.');
     checkScaleSettings(b, await this.get());

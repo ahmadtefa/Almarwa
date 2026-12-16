@@ -37,9 +37,9 @@ describe('weighing-scale barcodes', () => {
     expect(cheese.scaleCode).toBe('000123');
     const r = await request(h()).get('/items/barcode/2000123012507').set(A()).expect(200);
     expect(r.body.id).toBe(cheese.id); expect(r.body.scaleWeightGrams).toBe(1250);
-    // unknown scale code: a clear 409 (not the "register this barcode" path)
+    // unknown scale code: no weighed item carries it, so the code is simply not registered — never another item
     const unk = await request(h()).get('/items/barcode/2999999012507').set(A());
-    expect(unk.status).toBe(409); expect(unk.body.what).toContain('999999'); expect(unk.body.fix).toContain('كود الميزان');
+    expect(unk.status).toBe(404); expect(unk.body.what).toContain('مش مسجل');
     // zero weight
     const zero = await request(h()).get('/items/barcode/2000123000005').set(A());
     expect(zero.status).toBe(409); expect(zero.body.what).toContain('صفر');
@@ -84,9 +84,13 @@ describe('weighing-scale barcodes', () => {
   });
 
   it('a real item whose own barcode starts with the prefix is still found by that barcode', async () => {
-    await request(h()).post('/items').set(A()).send({ name: 'صنف باركوده بيبدأ بـ 2', barcode: '2000123012507', pricePiasters: 500 }).expect(201);
-    const r = await request(h()).get('/items/barcode/2000123012507').set(A()).expect(200);
+    // باركود 13 رقم بيبدأ ببادئة الميزان، ومفيش صنف موزون بالكود اللي جواه: بيتقري هو الأول، مش ملصق ميزان
+    await request(h()).post('/items').set(A()).send({ name: 'صنف باركوده بيبدأ بـ 2', barcode: '2009999012507', pricePiasters: 500 }).expect(201);
+    const r = await request(h()).get('/items/barcode/2009999012507').set(A()).expect(200);
     expect(r.body.name).toBe('صنف باركوده بيبدأ بـ 2'); expect(r.body.scaleWeightGrams).toBeUndefined();
+    // ولو فيه صنف موزون فعلاً بنفس الكود، التعارض بيوقف الحفظ برسالة فيها اسمه — مش اختيار صامت
+    const clash = await request(h()).post('/items').set(A()).send({ name: 'تاني', barcode: '2000123012507', pricePiasters: 500 });
+    expect(clash.status).toBe(400); expect(clash.body.what).toContain('جبنة رومي');
   });
 
   it('refuses a wrong scale code with the fix', async () => {

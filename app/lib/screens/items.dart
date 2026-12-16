@@ -320,10 +320,11 @@ class _ItemsScreenState extends State<ItemsScreen> {
     pp.labelCopies = copies; await pp.save();
     var code = (it['barcode'] as String?) ?? '';
     if (code.isEmpty) {
-      // item has no barcode: give it a valid internal one, saved on the item so scanning works at the till
-      code = internalBarcode(it['id'] as int);
-      final r = await guard(context, () => widget.api.put('/items/${it['id']}', {'name': it['name'], 'barcode': code, 'pricePiasters': it['pricePiasters'], 'costPiasters': it['costPiasters'], 'minStock': it['minStock'], 'categoryId': it['categoryId']}));
-      if (r == null) return;
+      // الصنف ملوش باركود: السيرفر بيديه كود قصير (6 أرقام افتراضياً) ويحفظه على الصنف، عشان يمسح في الكاشير على طول
+      final r = await guard(context, () => widget.api.post('/items/${it['id']}/label-code'));
+      if (r is! Map || !mounted) return;
+      code = '${r['barcode'] ?? ''}';
+      if (code.isEmpty) { toast(context, 'مقدرناش نجهّز باركود للملصق. جرّب تاني.', error: true); return; }
       _load();
     }
     try {

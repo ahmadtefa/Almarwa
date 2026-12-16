@@ -24,6 +24,8 @@ class _PrintingScreenState extends State<PrintingScreen> {
   bool printersTimedOut = false;
   String shopName = '', address = '', phone = '';
   String? logo;
+  /// طول الباركود اللي البرنامج بيطبعه للصنف اللي ملوش باركود. محفوظ على السيرفر عشان كل الأجهزة تتفق.
+  String labelCodeLen = '6';
 
   @override
   void initState() { super.initState(); _loadPrefs(); _refreshPrinters(); _loadShop(); }
@@ -36,7 +38,8 @@ class _PrintingScreenState extends State<PrintingScreen> {
       final lg = await widget.api.get('/settings/logo');
       if (!mounted) return;
       final sm = s as Map, lm = lg as Map;
-      setState(() { shopName = '${sm['shopName'] ?? ''}'; address = '${sm['shopAddress'] ?? ''}'; phone = '${sm['shopPhone'] ?? ''}'; logo = lm['data'] as String?; });
+      setState(() { shopName = '${sm['shopName'] ?? ''}'; address = '${sm['shopAddress'] ?? ''}'; phone = '${sm['shopPhone'] ?? ''}'; logo = lm['data'] as String?;
+        final lc = '${sm['labelCodeLen'] ?? '6'}'; labelCodeLen = ['6', '8', '13'].contains(lc) ? lc : '6'; });
     } catch (_) { /* الإيصال التجريبي يمشي باسم فاضي لو السيرفر مش راضي */ }
   }
 
@@ -175,6 +178,20 @@ class _PrintingScreenState extends State<PrintingScreen> {
           controller: TextEditingController(text: '${pp.labelHmm}'),
           onSubmitted: (v) async { final n = int.tryParse(v); if (n != null && n >= 15 && n <= 297) { setState(() => pp.labelHmm = n); await pp.save(); } })),
       ]),
+      const SizedBox(height: 16),
+      Text('طول باركود الملصق', style: th.textTheme.titleMedium),
+      const Text('الباركود اللي البرنامج بيطبعه للصنف اللي ملوش باركود. 6 أرقام أقصر وأسرع في القراءة، والملصقات القديمة بتفضل شغالة زي ما هي.', style: TextStyle(fontSize: 12)),
+      const SizedBox(height: 8),
+      SegmentedButton<String>(key: const Key('labelCodeLen'),
+        segments: const [ButtonSegment(value: '6', label: Text('6 أرقام')), ButtonSegment(value: '8', label: Text('8 أرقام')), ButtonSegment(value: '13', label: Text('13 رقم'))],
+        selected: {labelCodeLen},
+        onSelectionChanged: (s) async {
+          final v = s.first;
+          final r = await guard(context, () => widget.api.put('/settings', {'labelCodeLen': v}));
+          if (r == null || !mounted) return;
+          setState(() => labelCodeLen = v);
+          toast(context, 'اتحفظ طول باركود الملصق: $v أرقام.');
+        }),
       const SizedBox(height: 8),
       Text('الطابعات بتتحفظ على الجهاز ده لوحده: كل كاشير على جهازه.', style: TextStyle(fontSize: 12, color: th.hintColor)),
     ]);

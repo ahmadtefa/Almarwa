@@ -2,10 +2,13 @@ import 'dart:math';
 import 'money.dart';
 
 class CartLine {
-  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false, this.unitId, this.unitName, this.code = '', this.overridePricePiasters, this.priceList = 'RETAIL', this.blind = false});
+  CartLine({required this.itemId, required this.name, required this.pricePiasters, this.qty = 1, this.lineDiscountPiasters = 0, this.isWeight = false, this.unitId, this.unitName, this.code = '', this.overridePricePiasters, this.priceList = 'RETAIL', this.blind = false, this.viaScale = false});
   /// The item was never received (or its cost was never typed), so the sale of it carries no real cost: the till
   /// warns about it. Nothing else changes, and the cashier is never shown a cost number.
   final bool blind;
+  /// The weight came off a scale label (prefix + item code + weight), not off a code written on the product.
+  /// The till says so on the line, so a label the scale printed for another item is caught by eye at once.
+  bool viaScale;
   final int? unitId; // extra selling unit (carton...), null = the base piece
   final String? unitName;
   final String code; // printed on the receipt (the item's barcode, or #id when it has none)
@@ -98,12 +101,13 @@ class Cart {
   /// Any line on the cart whose item has no cost behind it: the till shows one quiet warning, never a cost number.
   bool get hasBlind => lines.any((l) => l.blind);
 
-  void add(int id, String name, int price, {bool isWeight = false, int qty = 1, int? unitId, String? unitName, String code = '', String priceList = 'RETAIL', bool blind = false}) {
+  void add(int id, String name, int price, {bool isWeight = false, int qty = 1, int? unitId, String? unitName, String code = '', String priceList = 'RETAIL', bool blind = false, bool viaScale = false}) {
     final i = lines.indexWhere((l) => l.itemId == id && l.unitId == unitId && l.priceList == priceList);
     if (i >= 0) {
       lines[i].qty += qty;
+      lines[i].viaScale = lines[i].viaScale || viaScale;
     } else {
-      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName, code: code, priceList: priceList, blind: blind));
+      lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName, code: code, priceList: priceList, blind: blind, viaScale: viaScale));
     }
   }
 

@@ -123,16 +123,6 @@ Future<Uint8List> buildLabelsPdf(List<LabelItem> items, {double wmm = 50, double
   return doc.save();
 }
 
-/// Internal barcode for items without one: EAN-13 style, prefix 2 (in-store use), id padded, valid check digit.
-String internalBarcode(int itemId) {
-  final base = '2${itemId.toString().padLeft(11, '0')}';
-  var sum = 0;
-  for (var i = 0; i < 12; i++) {
-    sum += int.parse(base[i]) * (i.isEven ? 1 : 3);
-  }
-  return '$base${(10 - sum % 10) % 10}';
-}
-
 /// Cashier login card: name and a Code128 barcode (credit-card size, 85.6 x 54 mm).
 Future<Uint8List> buildCardPdf(String shop, String name, String code) async {
   final doc = pw.Document(theme: await _theme());

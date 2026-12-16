@@ -10,6 +10,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mountWeb } from './web';
 import { harden } from './hardening';
+import { PrismaService } from './prisma.service';
+import { ensureScaleCodeIndex } from './items/scale-code-index';
 import { PortError, resolvePort } from './common/ports';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -26,6 +28,9 @@ async function alreadyRunning(): Promise<boolean> {
 async function boot() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   harden(app); // security headers, and no body over 5 MB except a shop's backup
+  // one weighed item per scale code, in the database too; a shop that already holds a duplicate keeps opening and
+  // gets a warning instead (see the module)
+  await ensureScaleCodeIndex(app.get(PrismaService));
   // No CORS: the app is native, and the web build and the display page are served from this same origin.
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);

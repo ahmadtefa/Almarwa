@@ -9,6 +9,7 @@ import { HEADERS_AR, ImportRow, parseCsv, readImportRows, toCsv } from './items-
 import { audit } from '../common/audit';
 import { digitsLatin, idsByNameKey, searchKey } from '../common/search';
 import { KayanService } from '../kayan/kayan.service';
+import { LABEL_CODE_LENS, labelCode } from './label-code';
 
 // `noReceiptOrValue`: the item was never received (or its cost was never typed), so a sale of it carries no real cost.
 // A cashier must never receive cost, so the till gets this one flag instead of the number behind it.
@@ -188,9 +189,31 @@ export class ItemsController {
     for (const u of clean) if (u.barcode) {
       const other = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: u.barcode } } }), ou = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: u.barcode } } });
       if (other || (ou && ou.itemId !== id)) fail(`باركود «${u.name}» مستخدم لصنف تاني.`, 'غيّر الباركود.');
+      const p = parseScale(u.barcode, await this.scaleSettings());
+      if (p) {
+        const twin = await this.db.item.findFirst({ where: { scaleCode: p.scaleCode, unitType: 'WEIGHT', id: { not: id } }, select: { name: true } });
+        if (twin) fail(`باركود «${u.name}» شكله كمان ملصق ميزان للصنف «${twin.name}».`, 'اختار باركود تاني للوحدة، أو غيّر كود الميزان بتاع الصنف التاني.');
+      }
     }
     await this.db.$transaction([this.db.itemUnit.deleteMany({ where: { itemId: id } }), this.db.itemUnit.createMany({ data: clean.map(u => ({ ...u, itemId: id, activityId: act() })) })]);
     return this.db.itemUnit.findMany({ where: { itemId: id }, ...UNITS });
+  }
+  /** The weighed item a 13-digit code would also read as, if any. */
+  private async scaleTwinOf(code: string) {
+    const p = parseScale(code, await this.scaleSettings());
+    if (!p) return null;
+    return this.db.item.findFirst({ where: { scaleCode: p.scaleCode, unitType: 'WEIGHT' }, select: { id: true, name: true } });
+  }
+  /**
+   * One code with two readings is a trap at the till: the product says one thing and the scale label says another.
+   * The registered barcode is still the one the scanner is reading, so the till stops and names both items instead of
+   * quietly selling one of them. Saving a new barcode or scale code that would create this is refused earlier.
+   */
+  private async refuseScaleTwin(code: string, itemId: number, itemName: string) {
+    const twin = await this.scaleTwinOf(code);
+    if (twin && twin.id !== itemId)
+      fail(`الكود «${code}» مسجل باركود للصنف «${itemName}»، وكمان شكله ملصق ميزان للصنف «${twin.name}».`,
+        'غيّر الباركود من كارت الصنف، أو غيّر كود الميزان بتاع الصنف التاني، وبعدها امسح الكود تاني.', 409);
   }
   /** The scale's settings as the owner saved them. */
   private async scaleSettings() {
@@ -209,41 +232,96 @@ export class ItemsController {
     const grams = found ? gramsForPrice(p.pricePiasters ?? 0, item!.pricePiasters) : undefined;
     return { ok: true, scaleCode: p.scaleCode, pricePiasters: p.pricePiasters, weightGrams: grams, item: found };
   }
-  @Get('barcode/:code') async byBarcode(@Param('code') code: string) {
+  /**
+   * The till's barcode lookup. Order matters and is the whole point:
+   * 1. the code as written on a product — the item's own barcode, then a carton/roll barcode;
+   * 2. only if no item and no unit carries it, a scale label — and only when a weighed item really has that scale
+   *    code. Anything else is an ordinary unregistered barcode, never a different item read off a scale.
+   */
+  @Get('barcode/:code') async byBarcode(@Param('code') codeIn: string) {
+    // the scanner types Latin digits; the same barcode typed with Arabic-Indic digits means the same thing
+    const code = digitsLatin(String(codeIn ?? '')).trim();
+    const i = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { image: IMG, units: UNITS } });
+    if (i) {
+      if (!i.active) fail('الباركود ده مش مسجل.', 'اكتب الصنف الأول من شاشة الأصناف أو اضغط «إضافة سريعة».', 404);
+      await this.refuseScaleTwin(code, i.id, i.name);
+      return withV(i);
+    }
+    // a carton/roll barcode: the same item, already set to sell in that unit
+    const u = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { item: { include: { image: IMG, units: UNITS } } } });
+    if (u && u.item.active) {
+      await this.refuseScaleTwin(code, u.itemId, u.item.name);
+      return { ...withV(u.item), sellUnit: { id: u.id, name: u.name, factor: u.factor, pricePiasters: u.pricePiasters } };
+    }
+
     const scanned = parseScale(code, await this.scaleSettings());
-    if (scanned && !(await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } } }))) {
-      const w = await this.db.item.findFirst({ where: { scaleCode: scanned.scaleCode, unitType: 'WEIGHT', active: true }, include: { image: IMG, units: UNITS } });
-      if (!w) fail(`كود الميزان ${scanned.scaleCode} مش متسجل لأي صنف.`, 'افتح الصنف الموزون في شاشة الأصناف واكتب الكود ده في خانة «كود الميزان».', 409);
+    const w = scanned
+      ? await this.db.item.findFirst({ where: { scaleCode: scanned.scaleCode, unitType: 'WEIGHT', active: true }, include: { image: IMG, units: UNITS } })
+      : null;
+    if (scanned && w) {
       if (scanned.weightGrams !== undefined) {
         if (scanned.weightGrams <= 0) fail('الملصق ده وزنه صفر.', 'وزّن الصنف على الميزان واطبع ملصق جديد.', 409);
-        return { ...withV(w), scaleWeightGrams: scanned.weightGrams };
+        return { ...withV(w), scaleWeightGrams: scanned.weightGrams, viaScale: true };
       }
       // a price label: the weight is the price divided by the item's current kilo price
       if ((scanned.pricePiasters ?? 0) <= 0) fail('الملصق ده سعره صفر.', 'اطبع ملصق جديد من الميزان.', 409);
       if (w.pricePiasters <= 0) fail(`سعر كيلو «${w.name}» صفر.`, 'افتح كارت الصنف واكتب سعر الكيلو الأول، وبعدين امسح الملصق تاني.', 409);
       const grams = gramsForPrice(scanned.pricePiasters!, w.pricePiasters);
       if (grams <= 0) fail('سعر الملصق أقل من سعر جرام واحد.', 'راجع سعر الكيلو في كارت الصنف، أو اطبع ملصق جديد.', 409);
-      return { ...withV(w), scaleWeightGrams: grams };
+      return { ...withV(w), scaleWeightGrams: grams, viaScale: true };
     }
-    let i = await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { image: IMG, units: UNITS } });
-    if (!i) {
-      // a carton/roll barcode: the same item, already set to sell in that unit
-      const u = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: code } }, include: { item: { include: { image: IMG, units: UNITS } } } });
-      if (u && u.item.active) return { ...withV(u.item), sellUnit: { id: u.id, name: u.name, factor: u.factor, pricePiasters: u.pricePiasters } };
-    }
-    if (!i || !i.active) fail('الباركود ده مش مسجل.', 'اكتب الصنف الأول من شاشة الأصناف أو اضغط «إضافة سريعة».', 404);
-    return withV(i);
+    // looks like a scale label but no weighed item carries that code: it is simply not registered
+    fail('الباركود ده مش مسجل.', 'اكتب الصنف الأول من شاشة الأصناف أو اضغط «إضافة سريعة».', 404);
   }
   @Need('items_edit') @Post() async create(@Body() b: any) {
     await this.locked('addItem');
     this.check(b);
     const scaleCode = await this.scaleCodeOf(b);
     const supplierId = await this.supplierOf(b.supplierId);
-    if (b.barcode && ((await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } })) || (await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: b.barcode } } }))))
+    // the barcode is stored as it will be read back: trimmed, empty as none (update() has always done this)
+    const barcode = ((b.barcode ?? '') + '').trim() || null;
+    if (barcode && ((await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode } } })) || (await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode } } }))))
       fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
-    return this.db.item.create({ data: { activityId: act(),  name: b.name, code: (b.code ?? '').trim() || null, barcode: b.barcode || null, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
+    if (barcode) {
+      const p = parseScale(barcode, await this.scaleSettings());
+      // the item's own scale code is fine: that label and that barcode are the same item
+      if (p && p.scaleCode !== scaleCode) {
+        const twin = await this.scaleTwinOf(barcode);
+        if (twin) fail(`الباركود «${barcode}» شكله كمان ملصق ميزان للصنف «${twin.name}».`, 'اختار باركود تاني، أو غيّر كود الميزان بتاع الصنف التاني.');
+      }
+    }
+    return this.db.item.create({ data: { activityId: act(),  name: b.name, code: (b.code ?? '').trim() || null, barcode, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
       minStock: b.minStock ?? 0, hasExpiry: b.hasExpiry === true, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
+  }
+  /**
+   * The code printed on a label. An item that already has a barcode keeps it untouched, so every label already
+   * stuck on a shelf keeps scanning. An item without one gets a short code in the shop's chosen length, saved on
+   * the item so the till knows it from then on.
+   */
+  @Need('items_edit') @Post(':id/label-code') async labelCodeFor(@Param('id', ParseIntPipe) id: number) {
+    await this.locked('addItem');
+    const it = await this.db.item.findUnique({ where: { id }, select: { id: true, barcode: true } });
+    if (!it) fail('الصنف مش موجود.', 'حدّث القايمة.', 404);
+    if (it!.barcode) return { barcode: it!.barcode, created: false };
+    const rows = await this.db.setting.findMany({ where: { key: { in: ['labelCodeLen', 'scalePrefix'] } } });
+    const m = new Map(rows.map(r => [r.key, r.value]));
+    const len = LABEL_CODE_LENS.includes(Number(m.get('labelCodeLen'))) ? Number(m.get('labelCodeLen')) : 6;
+    const prefix = m.get('scalePrefix') ?? '2';
+    // taken = the code is already on an item or on a carton, so the generator must pick another one
+    const taken = async (c: string) =>
+      !!(await this.db.item.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: c } }, select: { id: true } })) ||
+      !!(await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode: c } }, select: { id: true } }));
+    // two tills printing at the same moment could pick the same code: the second one just tries again
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code = await labelCode(len, prefix, taken);
+      if (!code) break;
+      try {
+        const saved = await this.db.item.update({ where: { id }, data: { barcode: code } });
+        return { barcode: saved.barcode, created: true };
+      } catch (e: any) { if (e?.code !== 'P2002') throw e; }
+    }
+    fail('مقدرناش نجهّز باركود للملصق.', 'جرّب تطبع الملصق تاني، أو اكتب باركود للصنف بإيدك من كارت الصنف.');
   }
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     await this.locked('priceEdit');
@@ -258,6 +336,8 @@ export class ItemsController {
       const takenItem = await this.db.item.findFirst({ where: { activityId: act(), barcode, NOT: { id } }, select: { id: true } });
       const takenUnit = await this.db.itemUnit.findUnique({ where: { activityId_barcode: { activityId: act(), barcode } } });
       if (takenItem || takenUnit) fail('الباركود مستخدم لصنف تاني.', 'غيّر الباركود أو افتح الصنف الموجود وعدّله.');
+      const twin = await this.scaleTwinOf(barcode);
+      if (twin && twin.id !== id) fail(`الباركود «${barcode}» شكله كمان ملصق ميزان للصنف «${twin.name}».`, 'اختار باركود تاني، أو غيّر كود الميزان بتاع الصنف التاني.');
     }
     const scaleCode = b.scaleCode === undefined ? undefined : await this.scaleCodeOf({ ...b, unitType: b.unitType ?? (await this.db.item.findUnique({ where: { id }, select: { unitType: true } }))?.unitType }, id);
     if (b.active === false && !(r.user.perms ?? []).includes('items_delete')) fail('حذف الصنف لصاحب المحل فقط.', 'اطلب من صاحب المحل يوقف الصنف.', 403);
@@ -415,6 +495,17 @@ export class ItemsController {
     if (!/^\d+$/.test(v) || v.length !== c.codeLen) fail(`كود الميزان لازم ${c.codeLen} أرقام.`, `اكتب ${c.codeLen} أرقام بالظبط زي ما الميزان بيطبعها، أو غيّر العدد من الإعدادات.`);
     const other = await this.db.item.findFirst({ where: { scaleCode: v, ...(id ? { id: { not: id } } : {}) }, select: { name: true } });
     if (other) fail(`كود الميزان ده مستخدم لصنف «${other.name}».`, 'كل صنف موزون له كود ميزان مختلف.');
+    // a 13-digit barcode already on the shelves that reads as this code would make one code mean two items
+    const bars = await this.db.item.findMany({ where: { barcode: { not: null }, ...(id ? { id: { not: id } } : {}) }, select: { name: true, barcode: true } });
+    for (const it of bars) {
+      const p = parseScale(String(it.barcode), c);
+      if (p && p.scaleCode === v) fail(`الباركود «${it.barcode}» بتاع الصنف «${it.name}» بيتقري كمان كملصق ميزان بالكود «${v}».`, 'اختار كود ميزان تاني، أو غيّر باركود الصنف التاني.');
+    }
+    const unitBars = await this.db.itemUnit.findMany({ where: { barcode: { not: null } }, select: { name: true, barcode: true, item: { select: { name: true } } } });
+    for (const u of unitBars) {
+      const p = parseScale(String(u.barcode), c);
+      if (p && p.scaleCode === v) fail(`باركود الوحدة «${u.name}» بتاع «${u.item.name}» بيتقري كمان كملصق ميزان بالكود «${v}».`, 'اختار كود ميزان تاني، أو غيّر باركود الوحدة دي.');
+    }
     return v;
   }
   private check(b: any) {
