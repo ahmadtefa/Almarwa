@@ -28,10 +28,10 @@ export class AuthGuard implements CanActivate {
    * True while an owner still signs in with the password the Setup shipped: the till's first hour, before anyone
    * has chosen a real password. Nothing off this PC is answered until then, so a shop that leaves the program on
    * the default password cannot be reached from the network. One indexed count, and it is false for every shop
-   * that has set its password.
+   * that has set its password. A stopped account cannot hold the network shut: it is counted only while it is active.
    */
   private async shippedPasswordOpen(): Promise<boolean> {
-    return (await this.db.user.count({ where: { role: 'OWNER', mustChangePassword: true } })) > 0;
+    return (await this.db.user.count({ where: { role: 'OWNER', mustChangePassword: true, active: true } })) > 0;
   }
 
 
@@ -40,7 +40,7 @@ export class AuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest();
     if (!isLocalAddress(req.socket?.remoteAddress ?? req.ip) && (await this.shippedPasswordOpen()))
       fail('المروه لسه بكلمة سر المالك الافتراضية، فمش بيرد على أي جهاز تاني على الشبكة.',
-        'افتح المروه على جهاز المحل وغيّر كلمة سر المالك من شاشة المستخدمين، وبعدها الشبكة هتشتغل عادي.', 403);
+        'غيّر كلمة سر المالك من شاشة الدخول: اقفل المروه وافتحه على جهاز المحل، وادخل بحساب صاحب المحل، ولما البرنامج يطلب كلمة مرور جديدة اكتبها هناك. التغيير من شاشة المستخدمين لوحده مش بيفتح الشبكة.', 403);
     if (this.ref.getAllAndOverride('public', h)) return true;
     const t = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     try { req.user = await this.jwt.verifyAsync(t); }

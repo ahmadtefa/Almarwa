@@ -155,7 +155,12 @@ export class AuthService implements OnModuleInit {
     }
     if (b.password !== undefined) {
       this.checkPassword(b.password, 'كلمة المرور');
-      data.passwordHash = await bcrypt.hash(b.password, 10); data.mustChangePassword = true;
+      // the password the program ships with is known to anyone: it never becomes a shop's own password
+      if (b.password === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
+      data.passwordHash = await bcrypt.hash(b.password, 10);
+      // صاحب المحل بيغيّر كلمة سرّه بنفسه: دي كلمة سر حقيقية، فالشبكة بتفتح ومش محتاج يغيّرها تاني.
+      // تغيير كلمة سر حد تاني بيسيبه عليه علامة إنه هيغيّرها في أول دخول.
+      data.mustChangePassword = id !== actorId;
     }
     if (b.pin !== undefined) {
       const pin = latinDigits(String(b.pin).trim());

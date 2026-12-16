@@ -210,7 +210,7 @@ class _UsersScreenState extends State<UsersScreen> {
             const SizedBox(width: 8),
             Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${u['fullName']}  (${u['username']})', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              Text('${jobLabel[jobOf(u)]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: mutedText(context))),
+              Text('${jobLabel[jobOf(u)]}${u['active'] == true ? '' : ' - موقوف'}${u['role'] == 'CASHIER' ? (u['hasBadge'] == true ? ' - له كارت' : ' - بدون كارت') : ''}${u['mustChangePassword'] == true ? ' - لسه بكلمة المرور الافتراضية (هيغيّرها في أول دخول)' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: u['mustChangePassword'] == true ? toneColorOf(context, Tone.warn) : mutedText(context))),
             ])),
           ]),
           if (!narrow) Center(child: u['active'] == true ? const StatusBadge('شغّال', Tone.ok, dense: true) : const StatusBadge('موقوف', Tone.mute, dense: true)),
