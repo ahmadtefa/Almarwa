@@ -16,15 +16,17 @@ import 'camera_scan_api.dart';
 @JS('BarcodeDetector')
 extension type _Detector._(JSObject _) implements JSObject {
   external factory _Detector(JSAny options);
+
+  /// الأنواع اللي المتصفح بيفكها على الجهاز ده. لازم نسأله قبل ما نبني الـ detector: نوع واحد
+  /// مش مدعوم بيخلي المتصفح يرفض التكوين كله، وساعتها مفيش قراءة خالص.
+  external static JSPromise<JSArray<JSString>> getSupportedFormats();
+
   external JSPromise<JSArray<_Detected>> detect(JSAny source);
 }
 
 extension type _Detected._(JSObject _) implements JSObject {
   external String get rawValue;
 }
-
-/// الأنواع اللي الماسح في المحل بيقراها: EAN/UPC للعلب، Code128 للملصقات، ITF للكراتين.
-const _formats = <String>['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar', 'qr_code'];
 
 /// اسم خطأ المتصفح كما هو (NotAllowedError, NotFoundError, NotReadableError…) عشان الرسالة تقول السبب الحقيقي.
 String _errorName(Object e) {
@@ -57,7 +59,34 @@ class WebCameraEngine implements CameraEngine {
   web.MediaStream? _stream;
   Timer? _poll;
   bool _registered = false;
+  String? _detectorError;
   static const _viewType = 'almarwa-camera-preview';
+
+  /// الأنواع اللي هنطلبها من المتصفح، أو قايمة فاضية لو المتصفح مش بيقول إيه المدعوم.
+  Future<List<String>> _formatsToAsk() async {
+    try {
+      final res = await _Detector.getSupportedFormats().toDart;
+      return cameraFormatsToAsk(res.toDart.map((s) => s.toDart));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// بناء الـ detector: لو المتصفح قال إيه اللي بيدعمه بناخد المدعوم بس، ولو مش قال بنجرّب
+  /// أقل قايمة تكفي المحل الأول، وبعدها القايمة الكاملة. أي فشل بيتسجل باسمه عشان يظهر في الرسالة.
+  Future<_Detector?> _makeDetector() async {
+    final supported = await _formatsToAsk();
+    final tries = supported.isEmpty ? const [cameraScanCoreFormats, cameraScanFormats] : [supported];
+    for (final formats in tries) {
+      if (formats.isEmpty) continue;
+      try {
+        return _Detector({'formats': formats}.jsify()!);
+      } catch (e) {
+        _detectorError = _errorName(e);
+      }
+    }
+    return null;
+  }
 
   @override
   Future<String?> start(void Function(String code) onCode) async {
@@ -98,24 +127,62 @@ class WebCameraEngine implements CameraEngine {
           : 'اسمح للمتصفح بالكاميرا من إعدادات الموقع، أو استخدم الإدخال اليدوي.';
       return 'مش قادر أفتح الكاميرا ($name). $fix';
     }
-    final detector = _Detector({'formats': _formats}.jsify()!);
+    // الكاميرا فتحت. لو المتصفح مش قادر يقرا باركود، منسيبش الكاميرا مفتوحة على الفاضي
+    final detector = await _makeDetector();
+    if (detector == null) {
+      await stop();
+      final why = _detectorError == null ? '' : ' (${_detectorError!})';
+      return 'المتصفح فتح الكاميرا بس مش قادر يقرا باركود منها$why. استخدم الإدخال اليدوي أو الماسح.';
+    }
+    // الإطار بيتقص من نص الصورة وبعرض ٧٢٠ بيكسل بالكتير، وبيترسم على كانفس وبعدها بيتقرا:
+    // ده أثبت على أندرويد من تمرير عنصر الفيديو نفسه للـ detector.
+    final canvas = web.HTMLCanvasElement();
+    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
+    var useCanvas = ctx != null;
     var busy = false;
-    _poll = Timer.periodic(const Duration(milliseconds: 350), (t) async {
+    var frames = 0, reads = 0, notReady = 0;
+    String? lastError;
+    _poll = Timer.periodic(const Duration(milliseconds: 250), (t) async {
       if (busy) return;
       busy = true;
       try {
-        final found = await detector.detect(video).toDart;
+        // إطار لسه مش جاهز (الكاميرا بتفتح أو اتقفلت): مش خطأ، بنستنى اللي بعده
+        if (video.readyState < 2 || video.videoWidth <= 0) {
+          notReady++;
+          return;
+        }
+        frames++;
+        JSAny source = video;
+        if (useCanvas) {
+          final box = cameraCaptureBox(video.videoWidth, video.videoHeight);
+          canvas.width = box[4];
+          canvas.height = box[5];
+          ctx!.drawImage(video, box[0], box[1], box[2], box[3], 0, 0, box[4], box[5]);
+          source = canvas;
+        }
+        final found = await detector.detect(source).toDart;
+        reads++;
         if (found.length > 0) {
           final code = found.toDart.first.rawValue.trim();
           if (code.isNotEmpty) { t.cancel(); onCode(code); }
         }
-      } catch (_) {
-        // a frame that cannot be read is normal: the next one will be
+      } catch (e) {
+        // أي إطار بيرمي كان بيتبلع في صمت، فالمشكلة كانت مستخبية. الاسم بيتسجل وبيظهر على الشاشة،
+        // والإطار اللي بعده بيروح للفيديو مباشرة لو الرسم على الكانفس هو اللي بيرمي.
+        lastError = _errorName(e);
+        useCanvas = false;
       } finally {
         busy = false;
+        _publish(frames: frames, reads: reads, notReady: notReady, lastError: lastError);
       }
     });
     return null;
+  }
+
+  /// سطر التشخيص على الشاشة: بيتبني من نفس الأرقام اللي شغالة، وبيتحدث بس لما يتغير.
+  void _publish({required int frames, required int reads, required int notReady, String? lastError}) {
+    final line = cameraDiagnosticsLine(frames: frames, reads: reads, notReady: notReady, lastError: lastError);
+    if (line != scanDiagnostics.value) scanDiagnostics.value = line;
   }
 
   @override
@@ -124,6 +191,7 @@ class WebCameraEngine implements CameraEngine {
     _poll = null;
     _stream?.getTracks().toDart.forEach((t) => t.stop());
     _stream = null;
+    if (scanDiagnostics.value != null) scanDiagnostics.value = null;
   }
 
   @override

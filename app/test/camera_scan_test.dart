@@ -209,4 +209,49 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('cameraScan')), findsNothing);
   });
+
+  testWidgets('مسار القراءة بيقول على الشاشة كام إطار وآخر خطأ من المتصفح', (t) async {
+    addTearDown(() => scanDiagnostics.value = null);
+    await open(t);
+    // مفيش سطر قبل ما المحرك يبلغ حاجة
+    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing);
+    scanDiagnostics.value = cameraDiagnosticsLine(frames: 18, reads: 0, notReady: 2, lastError: 'NotSupportedError');
+    await t.pump();
+    final line = find.byKey(const Key('cameraDiagnostics'));
+    expect(line, findsOneWidget);
+    expect(t.widget<Text>(line).data, contains('NotSupportedError'));
+    expect(t.widget<Text>(line).data, contains('18'));
+    expect(t.takeException(), isNull);
+  });
+
+  group('مسار القراءة: قواعد صغيرة بتتأكد من غير متصفح', () {
+    test('بنطلب من المتصفح الأنواع اللي بيدعمها بس، وبترتيبنا', () {
+      expect(cameraFormatsToAsk(['ean_13', 'qr_code']), ['ean_13', 'qr_code']);
+      expect(cameraFormatsToAsk(['qr_code', 'ean_13']), ['ean_13', 'qr_code']);
+      expect(cameraFormatsToAsk(['codabar']), ['codabar']);
+      // نوع مش في قايمتنا أصلاً مايتطلبش
+      expect(cameraFormatsToAsk(['pdf417', 'aztec']), isEmpty);
+      expect(cameraFormatsToAsk(const []), isEmpty);
+    });
+
+    test('قص الإطار: نص الصورة وبعرض ٧٢٠ بالكتير، وما بيكبرش صورة صغيرة', () {
+      // 1920×1080: عرض 720، الشريط 45% من الارتفاع في النص
+      expect(cameraCaptureBox(1920, 1080), [0, 297, 1920, 486, 720, 182]);
+      // 640×480 أصغر من 720 فمش بيتكبر
+      expect(cameraCaptureBox(640, 480), [0, 132, 640, 216, 640, 216]);
+      // لسه من غير مقاس: مفيش إطار
+      expect(cameraCaptureBox(0, 0), [0, 0, 0, 0, 0, 0]);
+      expect(cameraCaptureBox(720, 1280), [0, 352, 720, 576, 720, 576]);
+    });
+
+    test('سطر التشخيص بيقول الأرقام وآخر خطأ، وبيخفيه لما مفيش خطأ', () {
+      final s = cameraDiagnosticsLine(frames: 12, reads: 0, notReady: 3, lastError: 'InvalidStateError');
+      expect(s, contains('12'));
+      expect(s, contains('3'));
+      expect(s, contains('InvalidStateError'));
+      final ok = cameraDiagnosticsLine(frames: 5, reads: 5, notReady: 0);
+      expect(ok, isNot(contains('آخر خطأ')));
+      expect(ok, contains('5'));
+    });
+  });
 }

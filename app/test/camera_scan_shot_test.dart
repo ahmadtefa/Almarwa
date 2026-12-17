@@ -60,6 +60,12 @@ void main() {
       });
     }
     await shoot('camera-empty');
+    // سطر التشخيص: الكاميرا فتحت بس مفيش قراءة، والسبب ظاهر في الركن
+    scanDiagnostics.value = cameraDiagnosticsLine(frames: 26, reads: 0, notReady: 4, lastError: 'NotSupportedError');
+    await t.pump();
+    await shoot('camera-diagnostics');
+    scanDiagnostics.value = null;
+    await t.pump();
     cam.emit!('6223001234567'); await t.pump(const Duration(milliseconds: 60)); await t.pump();
     await shoot('camera-flash');
     cam.emit!('7001234567890'); await t.pump(const Duration(milliseconds: 60)); await t.pump();

@@ -49,7 +49,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
   static const _shadow = [Shadow(blurRadius: 10, color: Colors.black87), Shadow(blurRadius: 3, color: Colors.black)];
 
   @override
-  void initState() { super.initState(); _count = widget.itemCount(); _start(); }
+  void initState() { super.initState(); _count = widget.itemCount(); scanDiagnostics.value = null; _start(); }
 
   Future<void> _start() async {
     final engine = await widget.makeEngine();
@@ -162,6 +162,15 @@ class _CameraScanPageState extends State<CameraScanPage> {
             if (_stop != null) Align(alignment: const Alignment(0, 0.72), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(_stop!, key: const Key('cameraStop'), textAlign: TextAlign.center,
                     style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 18, fontWeight: FontWeight.bold, shadows: _shadow)))),
+            // سطر التشخيص: صغير وفي الركن، بيقول كام إطار اتقرا وآخر خطأ من المتصفح لو حصل
+            if (_engine != null && _problem == null)
+              Align(alignment: AlignmentDirectional.topEnd, child: Padding(padding: const EdgeInsets.fromLTRB(8, 60, 10, 0),
+                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 210), child: ValueListenableBuilder<String?>(
+                    valueListenable: scanDiagnostics,
+                    builder: (_, line, __) => line == null ? const SizedBox.shrink()
+                        : Text(line, key: const Key('cameraDiagnostics'), textAlign: TextAlign.end, maxLines: 3,
+                            style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 11, shadows: _shadow)),
+                  )))),
             Align(alignment: AlignmentDirectional.topStart, child: Padding(padding: const EdgeInsets.all(8),
                 child: IconButton.filledTonal(key: const Key('cameraClose'), tooltip: 'إغلاق الكاميرا', iconSize: 30,
                     icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop()))),
