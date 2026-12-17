@@ -98,6 +98,10 @@ void main() {
     expect(t.widget<TextField>(sale).controller!.text, '125.00');
     expect(t.widget<TextField>(ws).controller!.text, '115.00');
     expect(t.widget<Text>(find.byKey(const Key('instPricePreview'))).data, contains('130.00'));
+    // الأسعار التلاتة مكتوبة كأرقام جوه الصندوق، مش حقول بس
+    expect(t.widget<Text>(find.byKey(const Key('autoSalePrice'))).data, contains('125.00'));
+    expect(t.widget<Text>(find.byKey(const Key('autoWholesalePrice'))).data, contains('115.00'));
+    expect(find.byKey(const Key('marginInst')), findsOneWidget);
 
     // نسبة الصنف تغلب الإعدادات: 50% بدل 25%
     await t.enterText(find.byKey(const Key('marginSale')), '50');

@@ -155,6 +155,10 @@ class _ItemsScreenState extends State<ItemsScreen> {
     if (widget.api.can('purchase')) { final sr = await guard(context, () => widget.api.get('/parties?kind=SUPPLIER')); if (sr is List) suppliers = sr; }
     if (!mounted) return;
     // أي تغيير في التكلفة أو النسب بيعيد حساب الأسعار المعروضة، والقيم بتفضل قابلة للتعديل بالإيد
+    int costNow() => parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0;
+    int saleNow() => priceFromCost(costNow(), _pctOf(mSale.text, setSale));
+    int wsNow() => priceFromCost(costNow(), _pctOf(mWholesale.text, setWholesale));
+    int instNow() => instalmentPrice(costNow(), _pctOf(mInst.text, setInst), setMonths);
     void recalc([void Function()? refresh]) {
       final c = parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0;
       price.text = fmtMoney(priceFromCost(c, _pctOf(mSale.text, setSale))).replaceAll(',', '');
@@ -237,20 +241,27 @@ class _ItemsScreenState extends State<ItemsScreen> {
             decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة', helperText: 'أول ما تكتبها، البرنامج بيحسب سعر البيع والجملة والتقسيط من النسب.'),
             onChanged: (_) => recalc(() => setD(() {}))),
           if (widget.api.can('cost')) ...[
-            Row(children: [
-              Expanded(child: TextField(key: const Key('marginSale'), controller: mSale, keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'نسبة البيع %', hintText: '$setSale'), onChanged: (_) => recalc(() => setD(() {})))),
-              const SizedBox(width: 8),
-              Expanded(child: TextField(key: const Key('marginWholesale'), controller: mWholesale, keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'نسبة الجملة %', hintText: '$setWholesale'), onChanged: (_) => recalc(() => setD(() {})))),
-            ]),
-            Row(children: [
-              Expanded(child: TextField(key: const Key('marginInst'), controller: mInst, keyboardType: TextInputType.number,
-                decoration: InputDecoration(labelText: 'نسبة التقسيط للشهر %', hintText: '$setInst'), onChanged: (_) => recalc(() => setD(() {})))),
-              const SizedBox(width: 8),
-              Expanded(child: Padding(padding: const EdgeInsets.only(top: 16), child: Text('سعر التقسيط ($setMonths شهر): ${fmtMoney(instalmentPrice(parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0, _pctOf(mInst.text, setInst), setMonths))}',
-                key: const Key('instPricePreview'), style: const TextStyle(fontWeight: FontWeight.bold)))),
-            ]),
+            const SizedBox(height: 10),
+            Container(key: const Key('marginBox'), padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(border: Border.all(color: Theme.of(context).colorScheme.outlineVariant), borderRadius: BorderRadius.circular(8)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('الأسعار من التكلفة', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Row(children: [
+                  Expanded(child: TextField(key: const Key('marginSale'), controller: mSale, keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'بيع %', hintText: '$setSale', isDense: true), onChanged: (_) => recalc(() => setD(() {})))),
+                  const SizedBox(width: 6),
+                  Expanded(child: TextField(key: const Key('marginWholesale'), controller: mWholesale, keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'جملة %', hintText: '$setWholesale', isDense: true), onChanged: (_) => recalc(() => setD(() {})))),
+                  const SizedBox(width: 6),
+                  Expanded(child: TextField(key: const Key('marginInst'), controller: mInst, keyboardType: TextInputType.number,
+                    decoration: InputDecoration(labelText: 'تقسيط %', hintText: '$setInst', isDense: true), onChanged: (_) => recalc(() => setD(() {})))),
+                ]),
+                const SizedBox(height: 6),
+                Text('سعر البيع: ${fmtMoney(saleNow())}', key: const Key('autoSalePrice')),
+                Text('سعر الجملة: ${fmtMoney(wsNow())}', key: const Key('autoWholesalePrice')),
+                Text('سعر التقسيط ($setMonths شهور): ${fmtMoney(instNow())}', key: const Key('instPricePreview'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              ])),
           ],
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
           TextField(key: const Key('shelfField'), controller: shelf, decoration: const InputDecoration(labelText: 'المكان (رف / درج - اختياري)')),
