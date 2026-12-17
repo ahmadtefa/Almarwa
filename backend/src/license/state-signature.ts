@@ -6,10 +6,13 @@ import { jwtSecret } from '../common/install-secret';
  * edits that row by hand does not activate the program: the row only counts while the signature matches. The
  * secret is the same per-install one the sessions are signed with, written by the installer into the data folder.
  */
-const SECRET_SUFFIX = '|almarwa-license-state';
+// Not a secret: a fixed suffix that keeps this signature from ever matching another
+// HMAC made with the same install secret. The secret itself is jwtSecret(), which the
+// installer writes into the data folder and which never appears in the code.
+const STATE_DOMAIN = '|almarwa-license-state';
 
 export function signLicenseState(state: unknown): string {
-  return createHmac('sha256', `${jwtSecret()}${SECRET_SUFFIX}`).update(JSON.stringify(state)).digest('hex');
+  return createHmac('sha256', `${jwtSecret()}${STATE_DOMAIN}`).update(JSON.stringify(state)).digest('hex');
 }
 
 export function licenseStateSignatureOk(state: unknown, sig: unknown): boolean {

@@ -149,6 +149,28 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
    * One line in the operation log: what was sent, what became of it, and the office's own reason. The log is a
    * window on the last few days of work, not a file that grows for ever, so it keeps the newest 500 lines.
    */
+  /// One way to answer "which Kayan item is this Lite item?": the mirror map
+  /// first, then the barcode, then the item code. The sales push and the returns
+  /// push used to carry a copy of this each.
+  private itemResolver(
+    ownItems: Array<{ id: number; barcode: string | null; code: string }>,
+    kayanOf: Map<number, number>,
+    kayanByBarcode: Map<string, number>,
+    kayanByCode: Map<string, number>,
+  ): (liteItemId: number) => number | undefined {
+    const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
+    const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
+    return (liteItemId: number) => {
+      const known = kayanOf.get(liteItemId);
+      if (known) return known;
+      const barcode = barcodeOf.get(liteItemId);
+      const byBarcode = barcode ? kayanByBarcode.get(barcode) : undefined;
+      if (byBarcode) return byBarcode;
+      const code = codeOf.get(liteItemId);
+      return code ? kayanByCode.get(code) : undefined;
+    };
+  }
+
   private async logOp(act: number, kind: 'sale' | 'return' | 'count' | 'conn' | 'full', ref: number | string | null, status: 'ok' | 'sent' | 'failed', reason?: string | null, message?: string | null) {
     if (!act) return;
     try {
@@ -1223,19 +1245,9 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       if (sale.status !== 'POSTED') { await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'REFUSED', reason: 'LITE_SALE_NOT_POSTED', message: 'البيعة اتلغت قبل ما تتبعت.' } }); await this.logOp(act, 'sale', sale.number, 'failed', 'LITE_SALE_NOT_POSTED', 'البيعة اتلغت قبل ما تتبعت.'); continue; }
       const itemIds = [...new Set(sale.lines.map(l => l.itemId))];
       const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
-      const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
-      const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
       // Barcode first, then the item's code: either one identifies the same
       // goods at the office. Neither means the sale waits for a person.
-      const kayanFor = (liteItemId: number) => {
-        const known = kayanOf.get(liteItemId);
-        if (known) return known;
-        const barcode = barcodeOf.get(liteItemId);
-        const byBarcode = barcode ? kayanByBarcode.get(barcode) : undefined;
-        if (byBarcode) return byBarcode;
-        const code = codeOf.get(liteItemId);
-        return code ? kayanByCode.get(code) : undefined;
-      };
+      const kayanFor = this.itemResolver(ownItems, kayanOf, kayanByBarcode, kayanByCode);
       const m = toKayanSale({ ...sale, activityId: act, kayanCashierId: sale.user.kayanUserId }, device, kayanFor);
       if (!m.body) {
         await this.db.kayanSale.update({ where: { saleId: row.saleId }, data: { status: 'DECISION', message: 'الصنف ده اتشال من المروه. الفاتورة محفوظة ومستنية قرار من المكتب: الصنف يرجع ولا الفاتورة تتلغي؟', reason: 'KAYAN_ITEM_MISSING', tries: { increment: 1 }, lastTryAt: new Date() } });
@@ -1350,17 +1362,7 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
       if (!original) { await this.db.kayanReturn.update({ where: { returnId: row.returnId }, data: { status: 'REFUSED', reason: 'LITE_SALE_MISSING', message: 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.', tries: { increment: 1 }, lastTryAt: new Date() } }); await this.logOp(act, 'return', ret.number, 'failed', 'LITE_SALE_MISSING', 'الفاتورة اللي المرتجع بيرجعها مش موجودة على الجهاز.'); continue; }
       const itemIds = [...new Set(ret.lines.map(l => l.itemId))];
       const ownItems = await this.db.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, barcode: true, code: true } });
-      const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
-      const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
-      const kayanFor = (liteItemId: number) => {
-        const known = kayanOf.get(liteItemId);
-        if (known) return known;
-        const barcode = barcodeOf.get(liteItemId);
-        const byBarcode = barcode ? kayanByBarcode.get(barcode) : undefined;
-        if (byBarcode) return byBarcode;
-        const code = codeOf.get(liteItemId);
-        return code ? kayanByCode.get(code) : undefined;
-      };
+      const kayanFor = this.itemResolver(ownItems, kayanOf, kayanByBarcode, kayanByCode);
       const m = toKayanReturn({
         number: ret.number,
         activityId: act,

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -42,6 +42,8 @@ const addTerm = (from: Date, t: Term) => (t.kind === 'DAYS' ? new Date(from.getT
  */
 @Injectable()
 export class LicenseService {
+  private readonly logger = new Logger(LicenseService.name);
+
   constructor(private db: PrismaService) {}
   private cache?: { at: number; s: LicenseStatus };
 
@@ -83,7 +85,14 @@ export class LicenseService {
     const raw = await this.setting('licenseState');
     if (!raw) return null;
     let parsed: any;
-    try { parsed = JSON.parse(raw); } catch { return null; }
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // A corrupt row is treated as no licence at all, but it is written down:
+      // otherwise a shop on trial cannot tell why its licence stopped counting.
+      this.logger.warn('سجل حالة الترخيص تالف ولا يمكن قراءته، فتم التعامل معه كأنه غير موجود. اكتب الترخيص من جديد من شاشة الترخيص.');
+      return null;
+    }
     if (parsed && parsed.v === 2 && parsed.state) {
       return licenseStateSignatureOk(parsed.state, parsed.sig) ? (parsed.state as State) : null;
     }
