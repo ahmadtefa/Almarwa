@@ -17,8 +17,8 @@ import 'camera_scan_api.dart';
 extension type _Detector._(JSObject _) implements JSObject {
   external factory _Detector(JSAny options);
 
-  /// الأنواع اللي المتصفح بيفكها على الجهاز ده. لازم نسأله قبل ما نبني الـ detector: نوع واحد
-  /// مش مدعوم بيخلي المتصفح يرفض التكوين كله، وساعتها مفيش قراءة خالص.
+  /// الأنواع اللي المتصفح بيفكها على الجهاز ده. بنسأله قبل ما نبني الـ detector، وننزل بالطلب
+  /// لو رفض: نوع واحد مش مدعوم بيخلي المتصفح يرفض التكوين كله، وساعتها مفيش قراءة خالص.
   external static JSPromise<JSArray<JSString>> getSupportedFormats();
 
   external JSPromise<JSArray<_Detected>> detect(JSAny source);
@@ -60,9 +60,10 @@ class WebCameraEngine implements CameraEngine {
   Timer? _poll;
   bool _registered = false;
   String? _detectorError;
+  String _acceptedFormats = '';
   static const _viewType = 'almarwa-camera-preview';
 
-  /// الأنواع اللي هنطلبها من المتصفح، أو قايمة فاضية لو المتصفح مش بيقول إيه المدعوم.
+  /// الأنواع اللي المتصفح قال إنه بيدعمها، أو قايمة فاضية لو مش بيقول.
   Future<List<String>> _formatsToAsk() async {
     try {
       final res = await _Detector.getSupportedFormats().toDart;
@@ -72,15 +73,22 @@ class WebCameraEngine implements CameraEngine {
     }
   }
 
-  /// بناء الـ detector: لو المتصفح قال إيه اللي بيدعمه بناخد المدعوم بس، ولو مش قال بنجرّب
-  /// أقل قايمة تكفي المحل الأول، وبعدها القايمة الكاملة. أي فشل بيتسجل باسمه عشان يظهر في الرسالة.
+  /// بناء الـ detector: بنجرّب المدعوم الأول لو المتصفح قاله، وبعدها بننزل بسلّم الأنواع
+  /// لحد ما يقبل. أي فشل بيتسجل باسمه عشان يظهر في شريط التشخيص بدل ما يتبلع.
   Future<_Detector?> _makeDetector() async {
     final supported = await _formatsToAsk();
-    final tries = supported.isEmpty ? const [cameraScanCoreFormats, cameraScanFormats] : [supported];
+    final tries = <List<String>>[
+      if (supported.isNotEmpty) supported,
+      ...cameraFormatLadder,
+    ];
+    final seen = <String>{};
     for (final formats in tries) {
       if (formats.isEmpty) continue;
+      if (!seen.add(formats.join(','))) continue; // نفس القايمة مرتين مش هنعيدها
       try {
-        return _Detector({'formats': formats}.jsify()!);
+        final detector = _Detector({'formats': formats}.jsify()!);
+        _acceptedFormats = formats.join(', ');
+        return detector;
       } catch (e) {
         _detectorError = _errorName(e);
       }
@@ -134,14 +142,18 @@ class WebCameraEngine implements CameraEngine {
       final why = _detectorError == null ? '' : ' (${_detectorError!})';
       return 'المتصفح فتح الكاميرا بس مش قادر يقرا باركود منها$why. استخدم الإدخال اليدوي أو الماسح.';
     }
-    // الإطار بيتقص من نص الصورة وبعرض ٧٢٠ بيكسل بالكتير، وبيترسم على كانفس وبعدها بيتقرا:
-    // ده أثبت على أندرويد من تمرير عنصر الفيديو نفسه للـ detector.
+    // بنقرا من عنصر الفيديو الأول. لو أول ٥ محاولات كلها بترمي، أو ٢٠ إطار متقراش من غير نتيجة،
+    // بنحوّل لكانفس (بنرسم نص الصورة عليه بعرض ٧٢٠ بالكتير) ونكمل بيه. ولو الكانفس نفسه رمى، نرجع للفيديو.
     final canvas = web.HTMLCanvasElement();
     final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
-    var useCanvas = ctx != null;
+    var reader = 'فيديو';
     var busy = false;
     var frames = 0, reads = 0, notReady = 0;
+    var throwsInARow = 0, emptyInARow = 0;
     String? lastError;
+    var found = false;
+    var publishedAt = DateTime.fromMillisecondsSinceEpoch(0);
+    String? publishedError;
     _poll = Timer.periodic(const Duration(milliseconds: 250), (t) async {
       if (busy) return;
       busy = true;
@@ -153,37 +165,64 @@ class WebCameraEngine implements CameraEngine {
         }
         frames++;
         JSAny source = video;
-        if (useCanvas) {
+        if (reader == 'canvas') {
           final box = cameraCaptureBox(video.videoWidth, video.videoHeight);
           canvas.width = box[4];
           canvas.height = box[5];
           ctx!.drawImage(video, box[0], box[1], box[2], box[3], 0, 0, box[4], box[5]);
           source = canvas;
         }
-        final found = await detector.detect(source).toDart;
+        final hits = await detector.detect(source).toDart;
         reads++;
-        if (found.length > 0) {
-          final code = found.toDart.first.rawValue.trim();
-          if (code.isNotEmpty) { t.cancel(); onCode(code); }
+        throwsInARow = 0;
+        if (hits.length > 0) {
+          emptyInARow = 0;
+          final code = hits.toDart.first.rawValue.trim();
+          if (code.isNotEmpty) {
+            found = true;
+            t.cancel();
+            onCode(code);
+          }
+        } else if (++emptyInARow >= 20 && reader == 'فيديو') {
+          reader = 'canvas';
+          emptyInARow = 0;
         }
       } catch (e) {
-        // أي إطار بيرمي كان بيتبلع في صمت، فالمشكلة كانت مستخبية. الاسم بيتسجل وبيظهر على الشاشة،
-        // والإطار اللي بعده بيروح للفيديو مباشرة لو الرسم على الكانفس هو اللي بيرمي.
+        // أي إطار بيرمي كان بيتبلع في صمت، فالمشكلة كانت مستخبية. الاسم بيتسجل وبيظهر في الشريط.
         lastError = _errorName(e);
-        useCanvas = false;
+        emptyInARow = 0;
+        if (reader == 'فيديو') {
+          if (++throwsInARow >= 5) {
+            reader = 'canvas';
+            throwsInARow = 0;
+          }
+        } else {
+          reader = 'فيديو'; // الكانفس هو اللي بيرمي: نرجع للفيديو
+        }
       } finally {
         busy = false;
-        _publish(frames: frames, reads: reads, notReady: notReady, lastError: lastError);
+        final now = DateTime.now();
+        final urgent = found || lastError != publishedError;
+        if (urgent || now.difference(publishedAt) >= const Duration(milliseconds: 900)) {
+          publishedAt = now;
+          publishedError = lastError;
+          _publish(ScanDiagnostics(
+            formats: _acceptedFormats,
+            attempts: frames,
+            notReady: notReady,
+            reads: reads,
+            reader: reader,
+            lastError: lastError,
+            found: found,
+          ));
+        }
       }
     });
     return null;
   }
 
-  /// سطر التشخيص على الشاشة: بيتبني من نفس الأرقام اللي شغالة، وبيتحدث بس لما يتغير.
-  void _publish({required int frames, required int reads, required int notReady, String? lastError}) {
-    final line = cameraDiagnosticsLine(frames: frames, reads: reads, notReady: notReady, lastError: lastError);
-    if (line != scanDiagnostics.value) scanDiagnostics.value = line;
-  }
+  /// الشريط بيتحدث بس لما يحصل جديد أو كل ثانية تقريبًا، عشان الشاشة ما تترسمش ٤ مرات في الثانية.
+  void _publish(ScanDiagnostics d) => scanDiagnostics.value = d;
 
   @override
   Future<void> stop() async {

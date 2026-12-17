@@ -210,17 +210,22 @@ void main() {
     expect(find.byKey(const Key('cameraScan')), findsNothing);
   });
 
-  testWidgets('مسار القراءة بيقول على الشاشة كام إطار وآخر خطأ من المتصفح', (t) async {
+  testWidgets('شريط التشخيص بيظهر بعد ٥ ثواني من غير قراءة، وبيختفي أول ما يقرا', (t) async {
     addTearDown(() => scanDiagnostics.value = null);
     await open(t);
-    // مفيش سطر قبل ما المحرك يبلغ حاجة
-    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing);
-    scanDiagnostics.value = cameraDiagnosticsLine(frames: 18, reads: 0, notReady: 2, lastError: 'NotSupportedError');
+    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13, code_128', attempts: 12, reads: 0, lastError: 'NotSupportedError');
     await t.pump();
+    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing); // لسه بدري: أول ٥ ثواني مفيش شريط
+    await t.pump(const Duration(seconds: 5));
     final line = find.byKey(const Key('cameraDiagnostics'));
     expect(line, findsOneWidget);
     expect(t.widget<Text>(line).data, contains('NotSupportedError'));
-    expect(t.widget<Text>(line).data, contains('18'));
+    expect(t.widget<Text>(line).data, contains('ean_13'));
+    expect(t.widget<Text>(line).data, contains('12'));
+    // أول قراءة ناجحة: الشريط بيختفي من الشاشة
+    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13', attempts: 20, reads: 20, found: true);
+    await t.pump();
+    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing);
     expect(t.takeException(), isNull);
   });
 
@@ -244,14 +249,17 @@ void main() {
       expect(cameraCaptureBox(720, 1280), [0, 352, 720, 576, 720, 576]);
     });
 
-    test('سطر التشخيص بيقول الأرقام وآخر خطأ، وبيخفيه لما مفيش خطأ', () {
-      final s = cameraDiagnosticsLine(frames: 12, reads: 0, notReady: 3, lastError: 'InvalidStateError');
-      expect(s, contains('12'));
-      expect(s, contains('3'));
-      expect(s, contains('InvalidStateError'));
-      final ok = cameraDiagnosticsLine(frames: 5, reads: 5, notReady: 0);
-      expect(ok, isNot(contains('آخر خطأ')));
-      expect(ok, contains('5'));
+    test('سطر التشخيص بيقول الأنواع اللي المتصفح قبلها وعدد المحاولات وآخر خطأ', () {
+      const d = ScanDiagnostics(formats: 'ean_13, code_128', attempts: 12, notReady: 3, reads: 0, lastError: 'InvalidStateError');
+      expect(d.line, contains('ean_13, code_128'));
+      expect(d.line, contains('12'));
+      expect(d.line, contains('InvalidStateError'));
+      expect(d.line, isNot(contains('— ·')));   // فيه خطأ: مفيش شرطة فاضية مكانه
+      // من غير خطأ ومن الكانفس
+      const ok = ScanDiagnostics(formats: 'ean_13', attempts: 5, reads: 5, reader: 'canvas');
+      expect(ok.line, contains('canvas'));
+      expect(ok.line, contains('آخر خطأ: —'));
+      expect(ok.line, contains('5'));
     });
   });
 }

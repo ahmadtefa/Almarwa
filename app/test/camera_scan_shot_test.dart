@@ -61,8 +61,8 @@ void main() {
     }
     await shoot('camera-empty');
     // سطر التشخيص: الكاميرا فتحت بس مفيش قراءة، والسبب ظاهر في الركن
-    scanDiagnostics.value = cameraDiagnosticsLine(frames: 26, reads: 0, notReady: 4, lastError: 'NotSupportedError');
-    await t.pump();
+    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13, ean_8, code_128', attempts: 26, notReady: 4, lastError: 'NotSupportedError');
+    await t.pump(const Duration(seconds: 5));
     await shoot('camera-diagnostics');
     scanDiagnostics.value = null;
     await t.pump();

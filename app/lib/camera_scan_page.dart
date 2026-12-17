@@ -44,7 +44,9 @@ class _CameraScanPageState extends State<CameraScanPage> {
   static const _sameCodeAgain = Duration(milliseconds: 1200);
   static const _confirmWithin = Duration(milliseconds: 900);
   bool _hint = false;
-  Timer? _flashOff, _stopOff, _hintTimer;
+  /// شريط التشخيص: بيظهر بس لو لسه مفيش قراءة بعد ٥ ثواني، وبيختفي أول ما يقرا.
+  bool _showDiag = false;
+  Timer? _flashOff, _stopOff, _hintTimer, _diagTimer;
 
   static const _shadow = [Shadow(blurRadius: 10, color: Colors.black87), Shadow(blurRadius: 3, color: Colors.black)];
 
@@ -58,7 +60,10 @@ class _CameraScanPageState extends State<CameraScanPage> {
     setState(() => _engine = engine);
     final problem = await engine.start(_frame);
     if (!mounted) return;
-    if (problem != null) setState(() => _problem = problem); else _armHint();
+    if (problem != null) { setState(() => _problem = problem); return; }
+    _armHint();
+    _diagTimer?.cancel();
+    _diagTimer = Timer(const Duration(seconds: 5), () { if (mounted) setState(() => _showDiag = true); });
   }
 
   /// صورة مش واضحة: مفيش قراءة لثواني، فبنقول «قرّب أو ثبّت الكاميرا» بدل أي تخمين.
@@ -109,7 +114,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
   }
 
   @override
-  void dispose() { _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _pendingExpiry?.cancel(); _cooling?.cancel(); _engine?.stop(); super.dispose(); }
+  void dispose() { _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _diagTimer?.cancel(); _pendingExpiry?.cancel(); _cooling?.cancel(); _engine?.stop(); super.dispose(); }
 
   /// قائمة الأصناف كاملة: مراجعة وتعديل من غير ما يسيب الكاميرا.
   Future<void> _openCart() async {
@@ -162,15 +167,16 @@ class _CameraScanPageState extends State<CameraScanPage> {
             if (_stop != null) Align(alignment: const Alignment(0, 0.72), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(_stop!, key: const Key('cameraStop'), textAlign: TextAlign.center,
                     style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 18, fontWeight: FontWeight.bold, shadows: _shadow)))),
-            // سطر التشخيص: صغير وفي الركن، بيقول كام إطار اتقرا وآخر خطأ من المتصفح لو حصل
-            if (_engine != null && _problem == null)
-              Align(alignment: AlignmentDirectional.topEnd, child: Padding(padding: const EdgeInsets.fromLTRB(8, 60, 10, 0),
-                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 210), child: ValueListenableBuilder<String?>(
+            // شريط التشخيص: تحت، وبيبان بس لو لسه مفيش قراءة بعد ٥ ثواني. بيقول الأنواع اللي
+            // المتصفح قبلها وعدد المحاولات وآخر خطأ باسمه، وبيختفي أول ما يقرا.
+            if (_engine != null && _problem == null && _showDiag)
+              Align(alignment: AlignmentDirectional.bottomCenter, child: Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 78),
+                  child: ValueListenableBuilder<ScanDiagnostics?>(
                     valueListenable: scanDiagnostics,
-                    builder: (_, line, __) => line == null ? const SizedBox.shrink()
-                        : Text(line, key: const Key('cameraDiagnostics'), textAlign: TextAlign.end, maxLines: 3,
+                    builder: (_, d, __) => (d == null || d.found) ? const SizedBox.shrink()
+                        : Text(d.line, key: const Key('cameraDiagnostics'), textAlign: TextAlign.center, maxLines: 3,
                             style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 11, shadows: _shadow)),
-                  )))),
+                  ))),
             Align(alignment: AlignmentDirectional.topStart, child: Padding(padding: const EdgeInsets.all(8),
                 child: IconButton.filledTonal(key: const Key('cameraClose'), tooltip: 'إغلاق الكاميرا', iconSize: 30,
                     icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop()))),
