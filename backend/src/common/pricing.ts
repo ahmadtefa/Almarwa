@@ -1,0 +1,44 @@
+/** حسابات النسب: سعر البيع والجملة والتقسيط كلها من سعر الشراء.
+ *  النسب بتتحدد في الإعدادات كافتراضي، وللصنف لوحده لو صاحب المحل عدّلها.
+ *  القاعدة اللي اتفقنا عليها: التقسيط نسبة لكل شهر، فإجمالي التقسيط بيكبر مع عدد الشهور. */
+
+/** قيم البداية في الإعدادات: نسبة ربح البيع، الجملة، نسبة الشهر في التقسيط، والشهور الافتراضية للعرض. */
+export const PRICE_DEFAULTS: Record<string, string> = {
+  marginSalePct: '25',
+  marginWholesalePct: '15',
+  marginInstMonthlyPct: '5',
+  instDefaultMonths: '6',
+};
+
+/** سعر من التكلفة بنسبة ربح: التكلفة × (1 + النسبة/100)، لأقرب قرش. */
+export function priceFromCost(costPiasters: number, pct: number): number {
+  if (!Number.isFinite(costPiasters) || costPiasters <= 0) return 0;
+  if (!Number.isFinite(pct) || pct < 0) return 0;
+  return Math.round(costPiasters * (1 + pct / 100));
+}
+
+/** سعر التقسيط لعدد شهور: التكلفة × (1 + نسبة الشهر × الشهور / 100)، لأقرب قرش. */
+export function instalmentPrice(costPiasters: number, monthlyPct: number, months: number): number {
+  if (!Number.isFinite(costPiasters) || costPiasters <= 0) return 0;
+  if (!Number.isFinite(monthlyPct) || monthlyPct < 0) return 0;
+  if (!Number.isInteger(months) || months < 1) return 0;
+  return Math.round(costPiasters * (1 + (monthlyPct * months) / 100));
+}
+
+/** النسبة الفعلية: نسبة الصنف لو متسجلة، وإلا نسبة الإعدادات، وإلا قيمة البداية. */
+export function pctOf(itemPct: number | null | undefined, settingValue: string | undefined, fallback: string): number {
+  if (typeof itemPct === 'number' && Number.isInteger(itemPct) && itemPct >= 0) return itemPct;
+  const raw = (settingValue ?? '').trim();
+  const n = raw === '' ? NaN : Number(raw); // الإعدادات الفاضية مش صفر: ناخد قيمة البداية
+  return Number.isFinite(n) && n >= 0 ? n : Number(fallback);
+}
+
+/** إجمالي التقسيط على كل السطور، وكل قسط = الإجمالي ÷ الشهور وآخر قسط بياخد فرق التقريب. */
+export function splitInstalments(totalPiasters: number, months: number): number[] {
+  if (!Number.isInteger(months) || months < 1) return [];
+  if (!Number.isFinite(totalPiasters) || totalPiasters < 0) return [];
+  const per = Math.floor(totalPiasters / months);
+  const rows = new Array(months).fill(per);
+  rows[months - 1] = totalPiasters - per * (months - 1);
+  return rows;
+}

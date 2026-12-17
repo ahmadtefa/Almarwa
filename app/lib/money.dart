@@ -56,3 +56,15 @@ String fmtWhen(dynamic at) {
   String two(int v) => v.toString().padLeft(2, '0');
   return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
 }
+
+/// سعر من التكلفة بنسبة ربح: التكلفة × (1 + النسبة/100)، لأقرب قرش. نفس حساب السيرفر بالظبط.
+int priceFromCost(int costPiasters, num pct) {
+  if (costPiasters <= 0 || pct < 0) return 0;
+  return (costPiasters * (1 + pct / 100)).round();
+}
+
+/// سعر التقسيط لعدد شهور: التكلفة × (1 + نسبة الشهر × الشهور / 100)، لأقرب قرش.
+int instalmentPrice(int costPiasters, num monthlyPct, int months) {
+  if (costPiasters <= 0 || monthlyPct < 0 || months < 1) return 0;
+  return (costPiasters * (1 + monthlyPct * months / 100)).round();
+}

@@ -131,7 +131,22 @@ class _ItemsScreenState extends State<ItemsScreen> {
         price = TextEditingController(text: it == null ? '' : fmtMoney(it['pricePiasters']).replaceAll(',', '')),
         cost = TextEditingController(text: it == null ? '' : fmtMoney(it['costPiasters']).replaceAll(',', '')),
         ws = TextEditingController(text: it == null || (it['wholesalePricePiasters'] ?? 0) == 0 ? '' : fmtMoney(it['wholesalePricePiasters']).replaceAll(',', '')),
-        min = TextEditingController(text: '${it?['minStock'] ?? 0}');
+        min = TextEditingController(text: '${it?['minStock'] ?? 0}'),
+        mSale = TextEditingController(text: it?['marginSalePct'] == null ? '' : '${it!['marginSalePct']}'),
+        mWholesale = TextEditingController(text: it?['marginWholesalePct'] == null ? '' : '${it!['marginWholesalePct']}'),
+        mInst = TextEditingController(text: it?['marginInstMonthlyPct'] == null ? '' : '${it!['marginInstMonthlyPct']}');
+    // نسب الإعدادات كافتراضي: بتظهر كتلميح، وبتتعدل للصنف لوحده من غير ما تتغير في الإعدادات
+    num setSale = 25, setWholesale = 15, setInst = 5;
+    var setMonths = 6;
+    if (widget.api.can('cost')) {
+      final st = await guard(context, () => widget.api.get('/settings'));
+      if (st is Map) {
+        setSale = num.tryParse('${st['marginSalePct'] ?? 25}') ?? 25;
+        setWholesale = num.tryParse('${st['marginWholesalePct'] ?? 15}') ?? 15;
+        setInst = num.tryParse('${st['marginInstMonthlyPct'] ?? 5}') ?? 5;
+        setMonths = int.tryParse('${st['instDefaultMonths'] ?? 6}') ?? 6;
+      }
+    }
     var weight = it?['unitType'] == 'WEIGHT';
     var expiry = it?['hasExpiry'] == true;
     int? cat = it?['categoryId'];
@@ -139,6 +154,13 @@ class _ItemsScreenState extends State<ItemsScreen> {
     List<dynamic>? suppliers; // only for a user who may see suppliers; others leave the item's supplier untouched
     if (widget.api.can('purchase')) { final sr = await guard(context, () => widget.api.get('/parties?kind=SUPPLIER')); if (sr is List) suppliers = sr; }
     if (!mounted) return;
+    // أي تغيير في التكلفة أو النسب بيعيد حساب الأسعار المعروضة، والقيم بتفضل قابلة للتعديل بالإيد
+    void recalc([void Function()? refresh]) {
+      final c = parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0;
+      price.text = fmtMoney(priceFromCost(c, _pctOf(mSale.text, setSale))).replaceAll(',', '');
+      ws.text = fmtMoney(priceFromCost(c, _pctOf(mWholesale.text, setWholesale))).replaceAll(',', '');
+      refresh?.call();
+    }
     var units = <Map<String, dynamic>>[for (final u in (it?['units'] as List? ?? [])) Map<String, dynamic>.from(u as Map)];
     var unitsChanged = false;
     Uint8List? newPic; // picked, already shrunk
@@ -211,7 +233,25 @@ class _ItemsScreenState extends State<ItemsScreen> {
               if (r != null) setD(() { units = r; unitsChanged = true; });
             }, child: const Text('تعديل')),
           ),
-          TextField(controller: cost, decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة')),
+          TextField(controller: cost, keyboardType: TextInputType.number,
+            decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة', helperText: 'أول ما تكتبها، البرنامج بيحسب سعر البيع والجملة والتقسيط من النسب.'),
+            onChanged: (_) => recalc(() => setD(() {}))),
+          if (widget.api.can('cost')) ...[
+            Row(children: [
+              Expanded(child: TextField(key: const Key('marginSale'), controller: mSale, keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: 'نسبة البيع %', hintText: '$setSale'), onChanged: (_) => recalc(() => setD(() {})))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(key: const Key('marginWholesale'), controller: mWholesale, keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: 'نسبة الجملة %', hintText: '$setWholesale'), onChanged: (_) => recalc(() => setD(() {})))),
+            ]),
+            Row(children: [
+              Expanded(child: TextField(key: const Key('marginInst'), controller: mInst, keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: 'نسبة التقسيط للشهر %', hintText: '$setInst'), onChanged: (_) => recalc(() => setD(() {})))),
+              const SizedBox(width: 8),
+              Expanded(child: Padding(padding: const EdgeInsets.only(top: 16), child: Text('سعر التقسيط ($setMonths شهر): ${fmtMoney(instalmentPrice(parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0, _pctOf(mInst.text, setInst), setMonths))}',
+                key: const Key('instPricePreview'), style: const TextStyle(fontWeight: FontWeight.bold)))),
+            ]),
+          ],
           TextField(controller: min, decoration: InputDecoration(labelText: weight ? 'حد الطلب (جرام)' : 'حد الطلب (تنبيه نقص)')),
           TextField(key: const Key('shelfField'), controller: shelf, decoration: const InputDecoration(labelText: 'المكان (رف / درج - اختياري)')),
           // The code is what matches this item to the office's item when it has
@@ -233,7 +273,13 @@ class _ItemsScreenState extends State<ItemsScreen> {
     final wsPrice = ws.text.trim().isEmpty ? 0 : parseMoney(ws.text);
     if (wsPrice == null) { toast(context, 'سعر الجملة غير صحيح. اكتب أرقام فقط مثل 18 أو 18.50، أو سيبها فاضية.', error: true); return; }
     final body = {'name': name.text, 'code': code.text.trim(), 'barcode': bc.text.trim(), 'pricePiasters': p, 'costPiasters': c, 'wholesalePricePiasters': wsPrice, 'minStock': int.tryParse(min.text) ?? 0,
-      'hasExpiry': expiry, 'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE'};
+      'hasExpiry': expiry, 'categoryId': cat, 'shelf': shelf.text.trim(), if (suppliers != null) 'supplierId': supplier, if (weight) 'scaleCode': scaleCode.text.trim(), if (it == null) 'unitType': weight ? 'WEIGHT' : 'PIECE',
+      // النسب اللي الصنف اتعمل بيها؛ فاضية = ياخد نسبة الإعدادات
+      if (widget.api.can('cost')) ...{
+        'marginSalePct': mSale.text.trim().isEmpty ? null : int.tryParse(mSale.text.trim()),
+        'marginWholesalePct': mWholesale.text.trim().isEmpty ? null : int.tryParse(mWholesale.text.trim()),
+        'marginInstMonthlyPct': mInst.text.trim().isEmpty ? null : int.tryParse(mInst.text.trim()),
+      }};
     final r = await guard(context, () => it == null ? widget.api.post('/items', body) : widget.api.put('/items/${it['id']}', body));
     if (r != null) {
       final id = (it?['id'] ?? (r as Map)['id']) as int;
@@ -613,4 +659,10 @@ class _ItemsScreenState extends State<ItemsScreen> {
       ]),
     );
   }
+}
+
+/// نسبة الصنف لو مكتوبة، وإلا نسبة الإعدادات.
+num _pctOf(String typed, num fallback) {
+  final n = num.tryParse(typed.trim());
+  return n == null || n < 0 ? fallback : n;
 }
