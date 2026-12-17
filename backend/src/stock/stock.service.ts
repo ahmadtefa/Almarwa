@@ -5,6 +5,7 @@ import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
 import { isPaired } from '../kayan/paired';
 import { audit } from '../common/audit';
+import { marginSettings, repriceAfterCost } from '../common/reprice';
 
 @Injectable()
 export class StockService {
@@ -100,6 +101,8 @@ export class StockService {
         const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * costPiasters) / (cur.stock + qty)) : costPiasters;
         await this.move(tx, itemId, 'RECEIVE', qty, userId);
         await tx.item.update({ where: { id: itemId }, data: { costPiasters: newCost } });
+        // الاستلام المباشر بيعيد تسعير البيع زي فاتورة الشراء بالظبط
+        await repriceAfterCost(tx, itemId, userId, 'استلام مباشر', await marginSettings(tx));
       } else {
         await this.move(tx, itemId, 'RECEIVE', qty, userId);
       }

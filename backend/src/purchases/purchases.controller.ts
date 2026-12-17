@@ -13,6 +13,9 @@ function dayRange(from?: string, to?: string) {
 @Controller('purchases')
 export class PurchasesController {
   constructor(private s: PurchasesService) {}
+
+  /** قبل الحفظ: ملخص «كام صنف سعره هيتغير» بعد الاستلام. */
+  @Need('purchase') @Post('price-preview') pricePreview(@Body() b: any) { return this.s.pricePreview(b); }
   @Need('purchase') @Post() create(@Body() b: any, @Req() r: any) { return this.s.create(r.user.sub, b); }
   @Need('purchase') @Post(':number/return') ret(@Param('number', ParseIntPipe) n: number, @Body() b: any, @Req() r: any) { return this.s.returnPurchase(r.user.sub, n, b ?? {}); }
   @Need('void_inv') @Post(':number/void') void(@Param('number', ParseIntPipe) n: number, @Body() b: any, @Req() r: any) { return this.s.void(r.user.sub, n, b?.reason); }
