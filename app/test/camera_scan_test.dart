@@ -222,8 +222,12 @@ void main() {
     expect(t.widget<Text>(line).data, contains('NotSupportedError'));
     expect(t.widget<Text>(line).data, contains('ean_13'));
     expect(t.widget<Text>(line).data, contains('12'));
-    // أول قراءة ناجحة: الشريط بيختفي من الشاشة
-    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13', attempts: 20, reads: 20, found: true);
+    // أول قراءة: بنقول ٣ ثواني بمين اتقرا، وبعدها الشريط بيختفي خالص
+    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13', attempts: 20, reads: 20, reader: 'ZXing (JS)', found: true);
+    await t.pump();
+    expect(find.byKey(const Key('cameraDiagnostics')), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('cameraDiagnostics'))).data, contains('ZXing (JS)'));
+    await t.pump(const Duration(seconds: 3));
     await t.pump();
     expect(find.byKey(const Key('cameraDiagnostics')), findsNothing);
     expect(t.takeException(), isNull);

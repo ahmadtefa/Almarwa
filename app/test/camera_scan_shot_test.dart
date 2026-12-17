@@ -64,6 +64,10 @@ void main() {
     scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13, ean_8, code_128', attempts: 26, notReady: 4, lastError: 'NotSupportedError');
     await t.pump(const Duration(seconds: 5));
     await shoot('camera-diagnostics');
+    // أول قراءة: سطر «اتقرأ بواسطة» بيقول المسار اللي قرا
+    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13, ean_8, code_128', attempts: 31, reads: 31, reader: 'ZXing (JS)', found: true);
+    await t.pump();
+    await shoot('camera-read-by-js');
     scanDiagnostics.value = null;
     await t.pump();
     cam.emit!('6223001234567'); await t.pump(const Duration(milliseconds: 60)); await t.pump();
