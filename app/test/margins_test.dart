@@ -77,8 +77,9 @@ void main() {
 
   testWidgets('شاشة الصنف: سعر الشراء بيحسب سعر البيع والجملة والتقسيط، والنسب بتتحفظ مع الصنف', (t) async {
     SharedPreferences.setMockInitialValues({});
+    Map<String, dynamic>? sent;
     final api = Api('http://x', client: MockClient((r) async {
-      if (r.method == 'POST') return _j({'id': 9});
+      if (r.method == 'POST') { sent = jsonDecode(r.body) as Map<String, dynamic>; return _j({'id': 9}); }
       if (r.url.path == '/settings') return _j({'marginSalePct': '25', 'marginWholesalePct': '15', 'marginInstMonthlyPct': '5', 'instDefaultMonths': '6'});
       if (r.url.path == '/categories') return _j([]);
       return _j([]);
