@@ -101,9 +101,10 @@ jobs:
           retention-days: 7
 
       - name: Publish the prerelease
-        # A fast build publishes itself so a small change reaches the shop without a manual step.
-        # It is still a prerelease, and its notes say it is not the proven Setup.
-        if: github.ref == 'refs/heads/instinct/lite-final' || github.event_name == 'workflow_dispatch'
+        # Only a deliberate dispatch publishes from this workflow. A push builds and keeps its
+        # artifact, but publishing on push can put a half-reviewed build in front of the shop,
+        # and a fast build is not the proven Setup anyway: the full CI run proves that one.
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
