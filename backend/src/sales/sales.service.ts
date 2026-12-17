@@ -12,6 +12,7 @@ import { audit } from '../common/audit';
 import { businessDate, businessDayWindow } from '../kayan/kayan-map';
 import { KayanService } from '../kayan/kayan.service';
 import { schedule } from '../installments/installments.controller';
+import { PRICE_DEFAULTS, instalmentPrice, pctOf } from '../common/pricing';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -23,7 +24,9 @@ export interface ReturnInput {
 }
 
 export interface SaleInput {
-  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number; priceList?: 'RETAIL' | 'WHOLESALE' }[];
+  lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number; priceList?: 'RETAIL' | 'WHOLESALE' | 'INSTALMENT' }[];
+  /** التقسيط: عدد الشهور اللي بيحدد سعر السطور (سعر التقسيط بيتحسب هنا، مش في الشاشة). */
+  installmentMonths?: number;
   clientKey?: string;
   discountPiasters?: number;
   partyId?: number;
@@ -78,12 +81,20 @@ export class SalesService {
         if (!u) fail('وحدة البيع دي اتغيرت أو اتشالت.', 'اختار الصنف تاني من البحث وحدد الوحدة.', 409);
         return u!;
       };
+      // التقسيط: عدد الشهور هو اللي بيحدد السعر، فالسعر بيتحسب هنا من تكلفة الصنف ونسبة الشهر
+      // (نسبة الصنف لو متسجلة، وإلا نسبة الإعدادات). الشاشة مش بتبعت سعر تقسيط خالص.
+      const wantsInstalment = input.lines.some(l => l.priceList === 'INSTALMENT');
+      const months = input.installmentMonths;
+      if (wantsInstalment && (!Number.isInteger(months) || (months as number) < 1 || (months as number) > 60))
+        fail('عدد شهور التقسيط غير صحيح.', 'اختار عدد شهور من 1 إلى 60 من شاشة البيع.');
+      const instSetting = wantsInstalment ? (await tx.setting.findUnique({ where: { key: 'marginInstMonthlyPct' } }))?.value : undefined;
       // The cashier screen sends the price it showed. If it changed since the scan, stop and tell the screen the new prices.
       // A line with an explicit override (price_edit permission) is exempt: its price comes from the override below.
+      // An instalment line is exempt too: its price is not a list price the screen showed, it is computed below.
       const changed = input.lines.flatMap(l => {
         const it = byId.get(l.itemId);
         const cur = unitOf(l)?.pricePiasters ?? it?.pricePiasters;
-        return it && l.overridePricePiasters === undefined && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
+        return it && l.overridePricePiasters === undefined && l.priceList !== 'INSTALMENT' && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
           ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: cur as number }] : [];
       });
       if (changed.length) {
@@ -121,12 +132,18 @@ export class SalesService {
         if (!Number.isInteger(l.qty) || l.qty <= 0) fail(`كمية «${it!.name}» غير صحيحة.`, it!.unitType === 'WEIGHT' ? 'اكتب الوزن بالجرام (رقم صحيح أكبر من صفر).' : 'اكتب عدد صحيح أكبر من صفر.');
         const ld = l.lineDiscountPiasters ?? 0;
         const u = unitOf(l), factor = u?.factor ?? 1;
-        const priceList = l.priceList === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+        const priceList = l.priceList === 'WHOLESALE' ? 'WHOLESALE' : l.priceList === 'INSTALMENT' ? 'INSTALMENT' : 'RETAIL';
         // a wholesale line uses the item's wholesale price when it has one, otherwise the retail price
         const retailPrice = u?.pricePiasters ?? it!.pricePiasters;
         const list = priceList === 'WHOLESALE' && !u && it!.wholesalePricePiasters > 0 ? it!.wholesalePricePiasters : retailPrice;
         let price = list, overridden = false;
-        if (l.overridePricePiasters !== undefined) {
+        if (priceList === 'INSTALMENT') {
+          // سعر التقسيط = سعر البيع (الكاش) × (1 + نسبة الشهر × الشهور)، لأقرب قرش
+          const pct = pctOf(it!.marginInstMonthlyPct, instSetting, PRICE_DEFAULTS.marginInstMonthlyPct);
+          price = instalmentPrice(retailPrice, pct, months as number);
+          if (price <= 0) fail(`سعر التقسيط لـ«${it!.name}» مش متحدد.`, 'سجّل سعر بيع للصنف، أو ظبط نسبة التقسيط من الإعدادات.');
+        }
+        if (l.overridePricePiasters !== undefined && priceList !== 'INSTALMENT') {
           if (!Number.isInteger(l.overridePricePiasters) || l.overridePricePiasters < 0 || l.overridePricePiasters > 1_000_000_000)
             fail(`السعر الجديد لـ«${it!.name}» غير صحيح.`, 'اكتب السعر بالأرقام (صفر أو أكبر).');
           price = l.overridePricePiasters as number;

@@ -139,6 +139,14 @@ model Item {
   costPiasters  Int         @default(0)
   pricePiasters Int
   wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
+  // نسب الصنف: null = ياخد نسبة الإعدادات. أسماء الحقول فيها «Margin» عشان شاشة الكاشير
+  // ماتشوفهاش (الحارس اللي بيخفي التكلفة بيخفي أي مفتاح فيه margin)، ومنها يقدر يستنتج التكلفة.
+  marginSalePct        Int? // نسبة ربح البيع
+  marginWholesalePct   Int? // نسبة ربح الجملة
+  marginInstMonthlyPct Int? // نسبة التقسيط لكل شهر
+  // مصدر سعر البيع: AUTO = محسوب من النسبة (فيتحدث مع تغيّر التكلفة)، MANUAL = محدَّد بإيد فلا يتلمس.
+  // الأصناف القديمة MANUAL افتراضيًا: سعرها اتحدد بإيد ومحدش طلب تغييره.
+  priceSource String @default("MANUAL")
   minStock      Int         @default(0)
   hasExpiry     Boolean     @default(false) // «له تاريخ صلاحية»: الاستلام لازم له تاريخ، والبيع FEFO
   stock         Int         @default(0)
@@ -220,7 +228,8 @@ model ItemPriceLog {
   userId      Int
   oldPiasters Int
   newPiasters Int
-  source      String   // EDIT | BULK
+  source      String   // EDIT | BULK | AUTO (إعادة تسعير بعد استلام)
+  note        String?  // سبب التغيير التلقائي: رقم فاتورة الشراء أو «استلام مباشر»
   at          DateTime @default(now())
   @@index([itemId, at])
   @@unique([activityId, id])

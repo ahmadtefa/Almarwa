@@ -18,21 +18,16 @@ export function addMonths(from: Date, n: number): Date {
 }
 
 /** The date instalment n (0 = the first) falls due: a month apart, or half a month (15 days) apart. */
+import { splitInstalments } from '../common/pricing';
+
 export function dueDate(first: Date, every: string, n: number): Date {
   return every === 'HALF_MONTH' ? new Date(first.getTime() + n * 15 * DAY) : addMonths(first, n);
 }
 
 /** Splits an amount over n instalments; the last one takes the piasters the division left over. */
 export function schedule(totalPiasters: number, count: number, firstDueAt: Date, every: string) {
-  const base = Math.floor(totalPiasters / count);
-  const rows: { seq: number; dueAt: Date; amountPiasters: number }[] = [];
-  let left = totalPiasters;
-  for (let i = 0; i < count; i++) {
-    const amount = i === count - 1 ? left : base;
-    left -= amount;
-    rows.push({ seq: i + 1, dueAt: dueDate(firstDueAt, every, i), amountPiasters: amount });
-  }
-  return rows;
+  // نفس قاعدة حساب الأسعار: كل قسط لأقرب قرش، وآخر قسط بياخد الفرق الباقي
+  return splitInstalments(totalPiasters, count).map((amountPiasters, i) => ({ seq: i + 1, dueAt: dueDate(firstDueAt, every, i), amountPiasters }));
 }
 
 /** Instalments a customer still owes, what is next and what is late. */
