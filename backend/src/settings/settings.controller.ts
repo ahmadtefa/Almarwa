@@ -3,11 +3,12 @@ import { PrismaService } from '../prisma.service';
 import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
 import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
+import { PRICE_DEFAULTS } from '../common/pricing';
 
 // «مسجل في القيمة المضافة» (vatRegistered) decides whether tax is computed at all; the rate lives
 // in vatPct so turning registration off and on again does not lose it. The cashier's discount
 // ceiling is a mode plus one number: no limit (the default), a percentage, or a money amount.
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', labelCodeLen: '6', ...SCALE_DEFAULTS };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', labelCodeLen: '6', ...SCALE_DEFAULTS, ...PRICE_DEFAULTS };
 
 /** The discount ceiling every caller reads the same way: an explicit mode wins; a shop that saved a
  *  percentage before the mode existed keeps its percentage; a shop that never set anything has no limit. */
@@ -44,6 +45,12 @@ export class SettingsController {
     if (b.labelCodeLen !== undefined && !['6', '8', '13'].includes(String(b.labelCodeLen)))
       fail('طول باركود الملصق غير صحيح.', 'اختار 6 أو 8 أو 13 رقم.');
     if (b.maxDiscountMode !== undefined && !['NONE', 'PCT', 'AMOUNT'].includes(String(b.maxDiscountMode))) fail('اختيار «أقصى خصم للكاشير» غير صحيح.', 'اختار «بدون حد» أو «نسبة» أو «مبلغ» من شاشة الإعدادات.');
+    // نسب الأسعار: من 0 لـ 500% (نسبة ربح أو نسبة شهر في التقسيط)، والشهور من 1 لـ 60
+    for (const [k, what] of [['marginSalePct', 'نسبة ربح البيع'], ['marginWholesalePct', 'نسبة ربح الجملة'], ['marginInstMonthlyPct', 'نسبة التقسيط لكل شهر']] as const)
+      if (b[k] !== undefined && !(Number.isInteger(Number(b[k])) && Number(b[k]) >= 0 && Number(b[k]) <= 500))
+        fail(`${what} غير صحيحة.`, 'اكتب رقم صحيح من 0 إلى 500 (0 = نفس سعر الشراء).');
+    if (b.instDefaultMonths !== undefined && !(Number.isInteger(Number(b.instDefaultMonths)) && Number(b.instDefaultMonths) >= 1 && Number(b.instDefaultMonths) <= 60))
+      fail('عدد شهور التقسيط الافتراضي غير صحيح.', 'اكتب رقم صحيح من 1 إلى 60.');
     if (b.maxDiscountAmountPiasters !== undefined && !(Number.isInteger(Number(b.maxDiscountAmountPiasters)) && Number(b.maxDiscountAmountPiasters) >= 0 && Number(b.maxDiscountAmountPiasters) <= 100_000_000)) fail('أقصى خصم بالمبلغ غير صحيح.', 'اكتب رقم صحيح من 0 إلى 1,000,000 جنيه.');
     checkScaleSettings(b, await this.get());
     for (const k of Object.keys(DEFAULTS))

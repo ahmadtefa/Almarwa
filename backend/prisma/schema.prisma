@@ -139,6 +139,11 @@ model Item {
   costPiasters  Int         @default(0)
   pricePiasters Int
   wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
+  // نسب الصنف: null = ياخد نسبة الإعدادات. أسماء الحقول فيها «Margin» عشان شاشة الكاشير
+  // ماتشوفهاش (الحارس اللي بيخفي التكلفة بيخفي أي مفتاح فيه margin)، ومنها يقدر يستنتج التكلفة.
+  marginSalePct        Int? // نسبة ربح البيع
+  marginWholesalePct   Int? // نسبة ربح الجملة
+  marginInstMonthlyPct Int? // نسبة التقسيط لكل شهر
   minStock      Int         @default(0)
   hasExpiry     Boolean     @default(false) // «له تاريخ صلاحية»: الاستلام لازم له تاريخ، والبيع FEFO
   stock         Int         @default(0)
