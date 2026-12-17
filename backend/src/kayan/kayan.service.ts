@@ -153,11 +153,11 @@ export class KayanService implements OnModuleInit, OnModuleDestroy {
   /// first, then the barcode, then the item code. The sales push and the returns
   /// push used to carry a copy of this each.
   private itemResolver(
-    ownItems: Array<{ id: number; barcode: string | null; code: string }>,
-    kayanOf: Map<number, number>,
-    kayanByBarcode: Map<string, number>,
-    kayanByCode: Map<string, number>,
-  ): (liteItemId: number) => number | undefined {
+    ownItems: Array<{ id: number; barcode: string | null; code: string | null }>,
+    kayanOf: Map<number, string>,
+    kayanByBarcode: Map<string, string>,
+    kayanByCode: Map<string, string>,
+  ): (liteItemId: number) => string | undefined {
     const barcodeOf = new Map(ownItems.map(i => [i.id, i.barcode]));
     const codeOf = new Map(ownItems.map(i => [i.id, i.code]));
     return (liteItemId: number) => {

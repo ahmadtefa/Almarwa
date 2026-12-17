@@ -1,0 +1,1347 @@
+{
+  "version": 8,
+  "created": "2026-12-17T23:28:57+00:00",
+  "updated": "2026-12-17T23:28:57+00:00",
+  "queue_order": [
+    "subjective::abstraction_fitness",
+    "subjective::ai_generated_debt",
+    "subjective::api_surface_coherence",
+    "subjective::authorization_consistency",
+    "subjective::contract_coherence",
+    "subjective::convention_outlier",
+    "subjective::cross_module_architecture",
+    "subjective::dependency_health",
+    "subjective::design_coherence",
+    "subjective::error_consistency",
+    "subjective::high_level_elegance",
+    "subjective::incomplete_migration",
+    "subjective::initialization_coupling",
+    "subjective::logic_clarity",
+    "subjective::low_level_elegance",
+    "subjective::mid_level_elegance",
+    "subjective::naming_quality",
+    "subjective::package_organization",
+    "subjective::test_strategy",
+    "subjective::type_safety",
+    "logs::backend/src/embedded.ts::${new Date().toISOString()}",
+    "logs::backend/src/kayan/kayan.service.ts::kayan-tick",
+    "logs::backend/src/main.ts::${new Date().toISOString()}",
+    "unused::backend/src/activities/activities.controller.ts::Body:1",
+    "unused::backend/src/activities/activities.controller.ts::Req:1",
+    "unused::backend/src/alerts/alerts.controller.ts::Body:1",
+    "unused::backend/src/alerts/alerts.controller.ts::Param:1",
+    "unused::backend/src/alerts/alerts.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/alerts/alerts.controller.ts::Req:1",
+    "unused::backend/src/audit/audit.controller.ts::Query:1",
+    "unused::backend/src/auth/auth.controller.ts::Body:1",
+    "unused::backend/src/auth/auth.controller.ts::Param:1",
+    "unused::backend/src/auth/auth.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/auth/auth.controller.ts::Query:1",
+    "unused::backend/src/auth/auth.controller.ts::Req:1",
+    "unused::backend/src/auth/profile.controller.ts::Body:1",
+    "unused::backend/src/auth/profile.controller.ts::Req:1",
+    "unused::backend/src/backup/backup.controller.ts::Body:1",
+    "unused::backend/src/backup/backup.controller.ts::Param:1",
+    "unused::backend/src/backup/backup.service.ts::local:177",
+    "unused::backend/src/display/display.controller.ts::Body:1",
+    "unused::backend/src/display/display.controller.ts::Query:1",
+    "unused::backend/src/expenses/expenses.controller.ts::Body:1",
+    "unused::backend/src/expenses/expenses.controller.ts::Param:1",
+    "unused::backend/src/expenses/expenses.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/expenses/expenses.controller.ts::Query:1",
+    "unused::backend/src/expenses/expenses.controller.ts::Req:1",
+    "unused::backend/src/installments/installments.controller.ts::Body:1",
+    "unused::backend/src/installments/installments.controller.ts::Param:1",
+    "unused::backend/src/installments/installments.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/installments/installments.controller.ts::Query:1",
+    "unused::backend/src/installments/installments.controller.ts::Req:1",
+    "unused::backend/src/installments/installments.controller.ts::Need:4",
+    "unused::backend/src/items/categories.controller.ts::Body:1",
+    "unused::backend/src/items/categories.controller.ts::Param:1",
+    "unused::backend/src/items/categories.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/items/items.controller.ts::Body:1",
+    "unused::backend/src/items/items.controller.ts::Param:1",
+    "unused::backend/src/items/items.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/items/items.controller.ts::Query:1",
+    "unused::backend/src/items/items.controller.ts::Req:1",
+    "unused::backend/src/kayan/kayan.controller.ts::Body:1",
+    "unused::backend/src/kayan/kayan.controller.ts::Param:1",
+    "unused::backend/src/kayan/kayan.controller.ts::Query:1",
+    "unused::backend/src/kayan/kayan.service.ts::overwriteNote:8",
+    "unused::backend/src/kayan/kayan.service.ts::act:504",
+    "unused::backend/src/license/license.controller.ts::Body:1",
+    "unused::backend/src/license/license.service.ts::Payload:8",
+    "unused::backend/src/loyalty/loyalty.controller.ts::Body:1",
+    "unused::backend/src/loyalty/loyalty.controller.ts::Param:1",
+    "unused::backend/src/loyalty/loyalty.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/loyalty/loyalty.controller.ts::Query:1",
+    "unused::backend/src/loyalty/loyalty.controller.ts::Req:1",
+    "unused::backend/src/network/cert.controller.ts::Res:1",
+    "unused::backend/src/parties/parties.controller.ts::Body:1",
+    "unused::backend/src/parties/parties.controller.ts::Param:1",
+    "unused::backend/src/parties/parties.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/parties/parties.controller.ts::Query:1",
+    "unused::backend/src/parties/parties.controller.ts::Req:1",
+    "unused::backend/src/prisma.service.ts::model:31",
+    "unused::backend/src/purchases/purchases.controller.ts::Body:1",
+    "unused::backend/src/purchases/purchases.controller.ts::Param:1",
+    "unused::backend/src/purchases/purchases.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/purchases/purchases.controller.ts::Query:1",
+    "unused::backend/src/purchases/purchases.controller.ts::Req:1",
+    "unused::backend/src/reports/reports.controller.ts::Query:1",
+    "unused::backend/src/sales/sales.controller.ts::Body:2",
+    "unused::backend/src/sales/sales.controller.ts::Param:2",
+    "unused::backend/src/sales/sales.controller.ts::ParseIntPipe:2",
+    "unused::backend/src/sales/sales.controller.ts::Query:2",
+    "unused::backend/src/sales/sales.controller.ts::Req:2",
+    "unused::backend/src/settings/settings.controller.ts::Body:1",
+    "unused::backend/src/setup/setup.controller.ts::Body:1",
+    "unused::backend/src/stock/stock.controller.ts::Body:1",
+    "unused::backend/src/stock/stock.controller.ts::Param:1",
+    "unused::backend/src/stock/stock.controller.ts::ParseIntPipe:1",
+    "unused::backend/src/stock/stock.controller.ts::Query:1",
+    "unused::backend/src/stock/stock.controller.ts::Req:1",
+    "unused::backend/test/backup-import.spec.ts::existsSync:2",
+    "unused::backend/test/backup-import.spec.ts::gunzipSync:5",
+    "unused::backend/test/backup-roundtrip.spec.ts::bk:21",
+    "unused::backend/test/barcode-matching.spec.ts::meat:59",
+    "unused::backend/test/items-import.spec.ts::parseMoneyCell:7",
+    "unused::backend/test/items-import.spec.ts::toCsv:7",
+    "unused::backend/test/kayan-paired.spec.ts::before:203",
+    "unused::backend/test/kayan-send-once.spec.ts::get:20",
+    "unused::backend/test/license-signature.spec.ts::LicenseService:9",
+    "unused::backend/test/restore-keeps-license.spec.ts::copyFileSync:2",
+    "unused::backend/test/restore-keeps-license.spec.ts::existsSync:2",
+    "unused::backend/test/returns_pick_list.spec.ts::id:20",
+    "unused::backend/test/setup.spec.ts::AuthService:6"
+  ],
+  "deferred": [],
+  "skipped": {},
+  "active_cluster": null,
+  "overrides": {
+    "logs::backend/src/embedded.ts::${new Date().toISOString()}": {
+      "issue_id": "logs::backend/src/embedded.ts::${new Date().toISOString()}",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/logs",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "logs::backend/src/kayan/kayan.service.ts::kayan-tick": {
+      "issue_id": "logs::backend/src/kayan/kayan.service.ts::kayan-tick",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/logs",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "logs::backend/src/main.ts::${new Date().toISOString()}": {
+      "issue_id": "logs::backend/src/main.ts::${new Date().toISOString()}",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/logs",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/activities/activities.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/activities/activities.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/activities/activities.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/activities/activities.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/alerts/alerts.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/alerts/alerts.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/alerts/alerts.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/alerts/alerts.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/alerts/alerts.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/alerts/alerts.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/alerts/alerts.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/alerts/alerts.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/audit/audit.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/audit/audit.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/auth.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/auth/auth.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/auth.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/auth/auth.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/auth.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/auth/auth.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/auth.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/auth/auth.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/auth.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/auth/auth.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/profile.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/auth/profile.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/auth/profile.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/auth/profile.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/backup/backup.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/backup/backup.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/backup/backup.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/backup/backup.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/backup/backup.service.ts::local:177": {
+      "issue_id": "unused::backend/src/backup/backup.service.ts::local:177",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/display/display.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/display/display.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/display/display.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/display/display.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/expenses/expenses.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/expenses/expenses.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/expenses/expenses.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/expenses/expenses.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/expenses/expenses.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/expenses/expenses.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/expenses/expenses.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/expenses/expenses.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/expenses/expenses.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/expenses/expenses.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/installments/installments.controller.ts::Need:4": {
+      "issue_id": "unused::backend/src/installments/installments.controller.ts::Need:4",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/categories.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/items/categories.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/categories.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/items/categories.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/categories.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/items/categories.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/items.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/items/items.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/items.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/items/items.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/items.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/items/items.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/items.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/items/items.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/items/items.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/items/items.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/kayan/kayan.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/kayan/kayan.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/kayan/kayan.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/kayan/kayan.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/kayan/kayan.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/kayan/kayan.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/kayan/kayan.service.ts::overwriteNote:8": {
+      "issue_id": "unused::backend/src/kayan/kayan.service.ts::overwriteNote:8",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/kayan/kayan.service.ts::act:504": {
+      "issue_id": "unused::backend/src/kayan/kayan.service.ts::act:504",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/license/license.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/license/license.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/license/license.service.ts::Payload:8": {
+      "issue_id": "unused::backend/src/license/license.service.ts::Payload:8",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/loyalty/loyalty.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/loyalty/loyalty.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/loyalty/loyalty.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/loyalty/loyalty.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/loyalty/loyalty.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/loyalty/loyalty.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/loyalty/loyalty.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/loyalty/loyalty.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/loyalty/loyalty.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/loyalty/loyalty.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/network/cert.controller.ts::Res:1": {
+      "issue_id": "unused::backend/src/network/cert.controller.ts::Res:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/parties/parties.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/parties/parties.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/parties/parties.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/parties/parties.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/parties/parties.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/parties/parties.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/parties/parties.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/parties/parties.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/parties/parties.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/parties/parties.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/prisma.service.ts::model:31": {
+      "issue_id": "unused::backend/src/prisma.service.ts::model:31",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/purchases/purchases.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/purchases/purchases.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/purchases/purchases.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/purchases/purchases.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/purchases/purchases.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/purchases/purchases.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/purchases/purchases.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/purchases/purchases.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/purchases/purchases.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/purchases/purchases.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/reports/reports.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/reports/reports.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/sales/sales.controller.ts::Body:2": {
+      "issue_id": "unused::backend/src/sales/sales.controller.ts::Body:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/sales/sales.controller.ts::Param:2": {
+      "issue_id": "unused::backend/src/sales/sales.controller.ts::Param:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/sales/sales.controller.ts::ParseIntPipe:2": {
+      "issue_id": "unused::backend/src/sales/sales.controller.ts::ParseIntPipe:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/sales/sales.controller.ts::Query:2": {
+      "issue_id": "unused::backend/src/sales/sales.controller.ts::Query:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/sales/sales.controller.ts::Req:2": {
+      "issue_id": "unused::backend/src/sales/sales.controller.ts::Req:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/settings/settings.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/settings/settings.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/setup/setup.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/setup/setup.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/stock/stock.controller.ts::Body:1": {
+      "issue_id": "unused::backend/src/stock/stock.controller.ts::Body:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/stock/stock.controller.ts::Param:1": {
+      "issue_id": "unused::backend/src/stock/stock.controller.ts::Param:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/stock/stock.controller.ts::ParseIntPipe:1": {
+      "issue_id": "unused::backend/src/stock/stock.controller.ts::ParseIntPipe:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/stock/stock.controller.ts::Query:1": {
+      "issue_id": "unused::backend/src/stock/stock.controller.ts::Query:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/src/stock/stock.controller.ts::Req:1": {
+      "issue_id": "unused::backend/src/stock/stock.controller.ts::Req:1",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/backup-import.spec.ts::existsSync:2": {
+      "issue_id": "unused::backend/test/backup-import.spec.ts::existsSync:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/backup-import.spec.ts::gunzipSync:5": {
+      "issue_id": "unused::backend/test/backup-import.spec.ts::gunzipSync:5",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/backup-roundtrip.spec.ts::bk:21": {
+      "issue_id": "unused::backend/test/backup-roundtrip.spec.ts::bk:21",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/barcode-matching.spec.ts::meat:59": {
+      "issue_id": "unused::backend/test/barcode-matching.spec.ts::meat:59",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/items-import.spec.ts::parseMoneyCell:7": {
+      "issue_id": "unused::backend/test/items-import.spec.ts::parseMoneyCell:7",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/items-import.spec.ts::toCsv:7": {
+      "issue_id": "unused::backend/test/items-import.spec.ts::toCsv:7",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/kayan-paired.spec.ts::before:203": {
+      "issue_id": "unused::backend/test/kayan-paired.spec.ts::before:203",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/kayan-send-once.spec.ts::get:20": {
+      "issue_id": "unused::backend/test/kayan-send-once.spec.ts::get:20",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/license-signature.spec.ts::LicenseService:9": {
+      "issue_id": "unused::backend/test/license-signature.spec.ts::LicenseService:9",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/restore-keeps-license.spec.ts::copyFileSync:2": {
+      "issue_id": "unused::backend/test/restore-keeps-license.spec.ts::copyFileSync:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/restore-keeps-license.spec.ts::existsSync:2": {
+      "issue_id": "unused::backend/test/restore-keeps-license.spec.ts::existsSync:2",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/returns_pick_list.spec.ts::id:20": {
+      "issue_id": "unused::backend/test/returns_pick_list.spec.ts::id:20",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "unused::backend/test/setup.spec.ts::AuthService:6": {
+      "issue_id": "unused::backend/test/setup.spec.ts::AuthService:6",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/unused",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/auth/hide-cost.interceptor.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/auth/hide-cost.interceptor.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/auth/profile.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/auth/profile.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/installments/installments.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/installments/installments.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/audit/audit.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/audit/audit.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/auth/auth.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/auth/auth.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/backup/backup.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/backup/backup.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/parties/parties.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/parties/parties.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/auth/guard.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/auth/guard.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/loyalty/loyalty.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/loyalty/loyalty.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/purchases/purchases.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/purchases/purchases.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/common/data-version.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/common/data-version.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/purchases/purchases.service.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/purchases/purchases.service.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/setup/setup.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/setup/setup.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/activities/activities.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/activities/activities.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/sales/sales.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/sales/sales.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/kayan/paired.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/kayan/paired.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/auth/sessions.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/auth/sessions.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/network/network.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/network/network.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/common/activity.interceptor.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/common/activity.interceptor.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/network/cert.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/network/cert.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/display/display.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/display/display.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/stock/stock.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/stock/stock.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/alerts/alerts.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/alerts/alerts.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/common/reprice.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/common/reprice.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/items/categories.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/items/categories.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/kayan/paired-texts.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/kayan/paired-texts.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/sales/sales.service.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/sales/sales.service.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/loyalty/loyalty.service.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/loyalty/loyalty.service.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/reports/reports.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/reports/reports.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/common/db-errors.filter.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/common/db-errors.filter.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/expenses/expenses.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/expenses/expenses.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/items/items.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/items/items.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/license/license.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/license/license.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/shifts/shifts.service.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/shifts/shifts.service.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/common/phone.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/common/phone.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/settings/settings.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/settings/settings.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "test_coverage::backend/src/kayan/kayan.controller.ts::transitive_only": {
+      "issue_id": "test_coverage::backend/src/kayan/kayan.controller.ts::transitive_only",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/test_coverage-transitive_only",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::106": {
+      "issue_id": "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::106",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/security-innerHTML_assignment",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::114": {
+      "issue_id": "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::114",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/security-innerHTML_assignment",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::25": {
+      "issue_id": "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::25",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/security-eval_injection",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::39": {
+      "issue_id": "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::39",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/security-eval_injection",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::92": {
+      "issue_id": "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::92",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/security-eval_injection",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::abstraction_fitness": {
+      "issue_id": "subjective::abstraction_fitness",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::ai_generated_debt": {
+      "issue_id": "subjective::ai_generated_debt",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::api_surface_coherence": {
+      "issue_id": "subjective::api_surface_coherence",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::authorization_consistency": {
+      "issue_id": "subjective::authorization_consistency",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::contract_coherence": {
+      "issue_id": "subjective::contract_coherence",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::convention_outlier": {
+      "issue_id": "subjective::convention_outlier",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::cross_module_architecture": {
+      "issue_id": "subjective::cross_module_architecture",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::dependency_health": {
+      "issue_id": "subjective::dependency_health",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::design_coherence": {
+      "issue_id": "subjective::design_coherence",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::error_consistency": {
+      "issue_id": "subjective::error_consistency",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::high_level_elegance": {
+      "issue_id": "subjective::high_level_elegance",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::incomplete_migration": {
+      "issue_id": "subjective::incomplete_migration",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::initialization_coupling": {
+      "issue_id": "subjective::initialization_coupling",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::logic_clarity": {
+      "issue_id": "subjective::logic_clarity",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::low_level_elegance": {
+      "issue_id": "subjective::low_level_elegance",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::mid_level_elegance": {
+      "issue_id": "subjective::mid_level_elegance",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::naming_quality": {
+      "issue_id": "subjective::naming_quality",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::package_organization": {
+      "issue_id": "subjective::package_organization",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::test_strategy": {
+      "issue_id": "subjective::test_strategy",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    },
+    "subjective::type_safety": {
+      "issue_id": "subjective::type_safety",
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "cluster": "auto/initial-review",
+      "updated_at": "2026-12-17T23:28:57+00:00"
+    }
+  },
+  "clusters": {
+    "auto/logs": {
+      "name": "auto/logs",
+      "description": "Remove 3 logs issues",
+      "issue_ids": [
+        "logs::backend/src/embedded.ts::${new Date().toISOString()}",
+        "logs::backend/src/kayan/kayan.service.ts::kayan-tick",
+        "logs::backend/src/main.ts::${new Date().toISOString()}"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "auto::logs",
+      "action": "desloppify autofix debug-logs --dry-run",
+      "execution_status": "active",
+      "user_modified": false,
+      "action_type": "auto_fix",
+      "execution_policy": "ephemeral_autopromote"
+    },
+    "auto/unused": {
+      "name": "auto/unused",
+      "description": "Remove 88 unused issues",
+      "issue_ids": [
+        "unused::backend/src/activities/activities.controller.ts::Body:1",
+        "unused::backend/src/activities/activities.controller.ts::Req:1",
+        "unused::backend/src/alerts/alerts.controller.ts::Body:1",
+        "unused::backend/src/alerts/alerts.controller.ts::Param:1",
+        "unused::backend/src/alerts/alerts.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/alerts/alerts.controller.ts::Req:1",
+        "unused::backend/src/audit/audit.controller.ts::Query:1",
+        "unused::backend/src/auth/auth.controller.ts::Body:1",
+        "unused::backend/src/auth/auth.controller.ts::Param:1",
+        "unused::backend/src/auth/auth.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/auth/auth.controller.ts::Query:1",
+        "unused::backend/src/auth/auth.controller.ts::Req:1",
+        "unused::backend/src/auth/profile.controller.ts::Body:1",
+        "unused::backend/src/auth/profile.controller.ts::Req:1",
+        "unused::backend/src/backup/backup.controller.ts::Body:1",
+        "unused::backend/src/backup/backup.controller.ts::Param:1",
+        "unused::backend/src/backup/backup.service.ts::local:177",
+        "unused::backend/src/display/display.controller.ts::Body:1",
+        "unused::backend/src/display/display.controller.ts::Query:1",
+        "unused::backend/src/expenses/expenses.controller.ts::Body:1",
+        "unused::backend/src/expenses/expenses.controller.ts::Param:1",
+        "unused::backend/src/expenses/expenses.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/expenses/expenses.controller.ts::Query:1",
+        "unused::backend/src/expenses/expenses.controller.ts::Req:1",
+        "unused::backend/src/installments/installments.controller.ts::Body:1",
+        "unused::backend/src/installments/installments.controller.ts::Param:1",
+        "unused::backend/src/installments/installments.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/installments/installments.controller.ts::Query:1",
+        "unused::backend/src/installments/installments.controller.ts::Req:1",
+        "unused::backend/src/installments/installments.controller.ts::Need:4",
+        "unused::backend/src/items/categories.controller.ts::Body:1",
+        "unused::backend/src/items/categories.controller.ts::Param:1",
+        "unused::backend/src/items/categories.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/items/items.controller.ts::Body:1",
+        "unused::backend/src/items/items.controller.ts::Param:1",
+        "unused::backend/src/items/items.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/items/items.controller.ts::Query:1",
+        "unused::backend/src/items/items.controller.ts::Req:1",
+        "unused::backend/src/kayan/kayan.controller.ts::Body:1",
+        "unused::backend/src/kayan/kayan.controller.ts::Param:1",
+        "unused::backend/src/kayan/kayan.controller.ts::Query:1",
+        "unused::backend/src/kayan/kayan.service.ts::overwriteNote:8",
+        "unused::backend/src/kayan/kayan.service.ts::act:504",
+        "unused::backend/src/license/license.controller.ts::Body:1",
+        "unused::backend/src/license/license.service.ts::Payload:8",
+        "unused::backend/src/loyalty/loyalty.controller.ts::Body:1",
+        "unused::backend/src/loyalty/loyalty.controller.ts::Param:1",
+        "unused::backend/src/loyalty/loyalty.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/loyalty/loyalty.controller.ts::Query:1",
+        "unused::backend/src/loyalty/loyalty.controller.ts::Req:1",
+        "unused::backend/src/network/cert.controller.ts::Res:1",
+        "unused::backend/src/parties/parties.controller.ts::Body:1",
+        "unused::backend/src/parties/parties.controller.ts::Param:1",
+        "unused::backend/src/parties/parties.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/parties/parties.controller.ts::Query:1",
+        "unused::backend/src/parties/parties.controller.ts::Req:1",
+        "unused::backend/src/prisma.service.ts::model:31",
+        "unused::backend/src/purchases/purchases.controller.ts::Body:1",
+        "unused::backend/src/purchases/purchases.controller.ts::Param:1",
+        "unused::backend/src/purchases/purchases.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/purchases/purchases.controller.ts::Query:1",
+        "unused::backend/src/purchases/purchases.controller.ts::Req:1",
+        "unused::backend/src/reports/reports.controller.ts::Query:1",
+        "unused::backend/src/sales/sales.controller.ts::Body:2",
+        "unused::backend/src/sales/sales.controller.ts::Param:2",
+        "unused::backend/src/sales/sales.controller.ts::ParseIntPipe:2",
+        "unused::backend/src/sales/sales.controller.ts::Query:2",
+        "unused::backend/src/sales/sales.controller.ts::Req:2",
+        "unused::backend/src/settings/settings.controller.ts::Body:1",
+        "unused::backend/src/setup/setup.controller.ts::Body:1",
+        "unused::backend/src/stock/stock.controller.ts::Body:1",
+        "unused::backend/src/stock/stock.controller.ts::Param:1",
+        "unused::backend/src/stock/stock.controller.ts::ParseIntPipe:1",
+        "unused::backend/src/stock/stock.controller.ts::Query:1",
+        "unused::backend/src/stock/stock.controller.ts::Req:1",
+        "unused::backend/test/backup-import.spec.ts::existsSync:2",
+        "unused::backend/test/backup-import.spec.ts::gunzipSync:5",
+        "unused::backend/test/backup-roundtrip.spec.ts::bk:21",
+        "unused::backend/test/barcode-matching.spec.ts::meat:59",
+        "unused::backend/test/items-import.spec.ts::parseMoneyCell:7",
+        "unused::backend/test/items-import.spec.ts::toCsv:7",
+        "unused::backend/test/kayan-paired.spec.ts::before:203",
+        "unused::backend/test/kayan-send-once.spec.ts::get:20",
+        "unused::backend/test/license-signature.spec.ts::LicenseService:9",
+        "unused::backend/test/restore-keeps-license.spec.ts::copyFileSync:2",
+        "unused::backend/test/restore-keeps-license.spec.ts::existsSync:2",
+        "unused::backend/test/returns_pick_list.spec.ts::id:20",
+        "unused::backend/test/setup.spec.ts::AuthService:6"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "auto::unused",
+      "action": "desloppify autofix unused-imports --dry-run",
+      "execution_status": "active",
+      "user_modified": false,
+      "action_type": "auto_fix",
+      "execution_policy": "ephemeral_autopromote"
+    },
+    "auto/test_coverage-transitive_only": {
+      "name": "auto/test_coverage-transitive_only",
+      "description": "Fix 37 test coverage issues",
+      "issue_ids": [
+        "test_coverage::backend/src/auth/hide-cost.interceptor.ts::transitive_only",
+        "test_coverage::backend/src/auth/profile.controller.ts::transitive_only",
+        "test_coverage::backend/src/installments/installments.controller.ts::transitive_only",
+        "test_coverage::backend/src/audit/audit.controller.ts::transitive_only",
+        "test_coverage::backend/src/auth/auth.controller.ts::transitive_only",
+        "test_coverage::backend/src/backup/backup.controller.ts::transitive_only",
+        "test_coverage::backend/src/parties/parties.controller.ts::transitive_only",
+        "test_coverage::backend/src/auth/guard.ts::transitive_only",
+        "test_coverage::backend/src/loyalty/loyalty.controller.ts::transitive_only",
+        "test_coverage::backend/src/purchases/purchases.controller.ts::transitive_only",
+        "test_coverage::backend/src/common/data-version.controller.ts::transitive_only",
+        "test_coverage::backend/src/purchases/purchases.service.ts::transitive_only",
+        "test_coverage::backend/src/setup/setup.controller.ts::transitive_only",
+        "test_coverage::backend/src/activities/activities.controller.ts::transitive_only",
+        "test_coverage::backend/src/sales/sales.controller.ts::transitive_only",
+        "test_coverage::backend/src/kayan/paired.ts::transitive_only",
+        "test_coverage::backend/src/auth/sessions.ts::transitive_only",
+        "test_coverage::backend/src/network/network.controller.ts::transitive_only",
+        "test_coverage::backend/src/common/activity.interceptor.ts::transitive_only",
+        "test_coverage::backend/src/network/cert.controller.ts::transitive_only",
+        "test_coverage::backend/src/display/display.controller.ts::transitive_only",
+        "test_coverage::backend/src/stock/stock.controller.ts::transitive_only",
+        "test_coverage::backend/src/alerts/alerts.controller.ts::transitive_only",
+        "test_coverage::backend/src/common/reprice.ts::transitive_only",
+        "test_coverage::backend/src/items/categories.controller.ts::transitive_only",
+        "test_coverage::backend/src/kayan/paired-texts.ts::transitive_only",
+        "test_coverage::backend/src/sales/sales.service.ts::transitive_only",
+        "test_coverage::backend/src/loyalty/loyalty.service.ts::transitive_only",
+        "test_coverage::backend/src/reports/reports.controller.ts::transitive_only",
+        "test_coverage::backend/src/common/db-errors.filter.ts::transitive_only",
+        "test_coverage::backend/src/expenses/expenses.controller.ts::transitive_only",
+        "test_coverage::backend/src/items/items.controller.ts::transitive_only",
+        "test_coverage::backend/src/license/license.controller.ts::transitive_only",
+        "test_coverage::backend/src/shifts/shifts.service.ts::transitive_only",
+        "test_coverage::backend/src/common/phone.ts::transitive_only",
+        "test_coverage::backend/src/settings/settings.controller.ts::transitive_only",
+        "test_coverage::backend/src/kayan/kayan.controller.ts::transitive_only"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "detector::test_coverage::transitive_only",
+      "action": "review test coverage gaps",
+      "execution_status": "review",
+      "user_modified": false,
+      "action_type": "refactor",
+      "execution_policy": "planned_only"
+    },
+    "auto/security-innerHTML_assignment": {
+      "name": "auto/security-innerHTML_assignment",
+      "description": "Fix 2 security issues",
+      "issue_ids": [
+        "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::106",
+        "security::backend/src/display/display.controller.ts::security::innerHTML_assignment::backend/src/display/display.controller.ts::114"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "detector::security::innerHTML_assignment",
+      "action": "review and fix security issues",
+      "execution_status": "review",
+      "user_modified": false,
+      "action_type": "manual_fix",
+      "execution_policy": "planned_only"
+    },
+    "auto/security-eval_injection": {
+      "name": "auto/security-eval_injection",
+      "description": "Fix 3 security issues",
+      "issue_ids": [
+        "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::25",
+        "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::39",
+        "security::backend/src/embedded.ts::security::eval_injection::backend/src/embedded.ts::92"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "detector::security::eval_injection",
+      "action": "review and fix security issues",
+      "execution_status": "review",
+      "user_modified": false,
+      "action_type": "manual_fix",
+      "execution_policy": "planned_only"
+    },
+    "auto/initial-review": {
+      "name": "auto/initial-review",
+      "description": "Initial review of 20 unscored subjective dimensions",
+      "issue_ids": [
+        "subjective::abstraction_fitness",
+        "subjective::ai_generated_debt",
+        "subjective::api_surface_coherence",
+        "subjective::authorization_consistency",
+        "subjective::contract_coherence",
+        "subjective::convention_outlier",
+        "subjective::cross_module_architecture",
+        "subjective::dependency_health",
+        "subjective::design_coherence",
+        "subjective::error_consistency",
+        "subjective::high_level_elegance",
+        "subjective::incomplete_migration",
+        "subjective::initialization_coupling",
+        "subjective::logic_clarity",
+        "subjective::low_level_elegance",
+        "subjective::mid_level_elegance",
+        "subjective::naming_quality",
+        "subjective::package_organization",
+        "subjective::test_strategy",
+        "subjective::type_safety"
+      ],
+      "created_at": "2026-12-17T23:28:57+00:00",
+      "updated_at": "2026-12-17T23:28:57+00:00",
+      "auto": true,
+      "cluster_key": "subjective::unscored",
+      "action": "desloppify review --prepare --dimensions abstraction_fitness,ai_generated_debt,api_surface_coherence,authorization_consistency,contract_coherence,convention_outlier,cross_module_architecture,dependency_health,design_coherence,error_consistency,high_level_elegance,incomplete_migration,initialization_coupling,logic_clarity,low_level_elegance,mid_level_elegance,naming_quality,package_organization,test_strategy,type_safety",
+      "execution_status": "review",
+      "user_modified": false,
+      "action_type": "manual_fix",
+      "execution_policy": "planned_only"
+    }
+  },
+  "superseded": {},
+  "promoted_ids": [],
+  "plan_start_scores": {
+    "strict": 19.8,
+    "overall": 19.8,
+    "objective": 79.3,
+    "verified": 79.3
+  },
+  "refresh_state": {
+    "_subjective_migration_pruned": true,
+    "lifecycle_phase": "plan"
+  },
+  "execution_log": [
+    {
+      "timestamp": "2026-12-17T23:28:57+00:00",
+      "action": "sync_subjective",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {
+        "changes": true
+      }
+    },
+    {
+      "timestamp": "2026-12-17T23:28:57+00:00",
+      "action": "auto_cluster",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {
+        "changes": true
+      }
+    },
+    {
+      "timestamp": "2026-12-17T23:28:57+00:00",
+      "action": "sync_lifecycle_phase",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {
+        "phase": "review_initial"
+      }
+    },
+    {
+      "timestamp": "2026-12-17T23:28:57+00:00",
+      "action": "seed_start_scores",
+      "issue_ids": [],
+      "cluster_name": null,
+      "actor": "system",
+      "note": null,
+      "detail": {}
+    }
+  ],
+  "epic_triage_meta": {},
+  "commit_log": [],
+  "uncommitted_issues": [],
+  "commit_tracking_branch": null,
+  "scan_count_at_plan_start": 1
+}
