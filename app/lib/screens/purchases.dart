@@ -260,6 +260,31 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             }
             final ch = charges.text.trim().isEmpty ? 0 : parseMoney(charges.text);
             if (ch == null || ch < 0) { toast(ctx, 'المصاريف المضافة غير صحيحة. اكتب مبلغ بالأرقام أو سيبها فاضية.', error: true); return; }
+            // قبل الحفظ: ملخص قصير «كام صنف سعر بيعه هيتغير» بعد الاستلام (الحساب على السيرفر)
+            final preview = await guard(ctx, () => widget.api.post('/purchases/price-preview', {
+              'chargesPiasters': ch,
+              'lines': [for (final l in lines) {'itemId': l['itemId'], 'qty': l['qty'], 'costPiasters': l['costPiasters'], 'lineDiscountPiasters': l['lineDiscountPiasters'] ?? 0}],
+            }));
+            // لو المعاينة نفسها فشلت، الفاتورة تتحفظ عادي: الملخص معلومة مش شرط
+            if (preview is Map && ctx.mounted) {
+              final count = (preview['count'] as num?)?.toInt() ?? 0;
+              if (count > 0) {
+                final changes = (preview['changes'] as List?) ?? const [];
+                final ok = await showDialog<bool>(context: ctx, builder: (c2) => AlertDialog(scrollable: true,
+                  title: Text('$count صنف سعر بيعه هيتغير'),
+                  content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('بعد الاستلام، البرنامج بيعيد حساب سعر البيع من التكلفة الجديدة للأصناف اللي سعرها محسوب من النسبة:'),
+                    const SizedBox(height: 8),
+                    for (final x in changes.take(5)) Text('• ${x['name']}: ${fmtMoney(x['oldPricePiasters'])} ← ${fmtMoney(x['newPricePiasters'])}', key: Key('priceChange-${x['itemId']}')),
+                    if (count > 5) Text('و${count - 5} صنف كمان.', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(height: 6),
+                    const Text('الأصناف اللي سعرها متعدل بإيد مش هتتغير.', style: TextStyle(fontSize: 12)),
+                  ]),
+                  actions: [TextButton(key: const Key('priceChangesCancel'), onPressed: () => Navigator.pop(c2, false), child: const Text('إلغاء')),
+                    FilledButton(key: const Key('priceChangesOk'), onPressed: () => Navigator.pop(c2, true), child: const Text('كمّل الحفظ'))]));
+                if (ok != true) return;
+              }
+            }
             final r = await guard(ctx, () => widget.api.post('/purchases', {
               'supplierId': supplierId, 'paidPiasters': paidP, 'paySource': paySource,
               'supplierInvoiceNo': supplierNo.text.trim(), 'chargesPiasters': ch, 'chargesLabel': chargesLabel.text.trim(),

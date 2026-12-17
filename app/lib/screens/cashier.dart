@@ -72,7 +72,9 @@ class _CashierScreenState extends State<CashierScreen> {
   /// «جملة» on the till: lines added while it is on are priced from the wholesale list and recorded as wholesale.
   bool wholesale = false;
   /// التقسيط مفعّل للفاتورة دي: الباقي بيتقسم أقساط على العميل.
-  bool installmentsOn = false;
+  /// التقسيط: عدد الشهور اللي اختاره الكاشير (null = فاتورة عادية). الشهور هي اللي بتحدد سعر التقسيط.
+  int? installmentMonths;
+  bool get installmentsOn => installmentMonths != null;
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
   /// Item cost per selling unit, remembered as items are added. Only present for users with the cost permission; the server strips it for everyone else.
   final Map<String, int> _costs = {};
@@ -353,6 +355,7 @@ class _CashierScreenState extends State<CashierScreen> {
       if (baseCost != null) _costs['${i['id']}:${unit['id']}'] = baseCost * (unit['factor'] as int? ?? 1);
       setState(() {
         cart.add(i['id'], i['name'], unit!['pricePiasters'], unitId: unit['id'], unitName: unit['name'], code: '${unit['barcode'] ?? i['barcode'] ?? '#${i['id']}'}', priceList: wholesale ? 'WHOLESALE' : 'RETAIL', blind: i['noReceiptOrValue'] == true);
+        _refreshInstalment();
         _markCurrent(i['id']);
         final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
         if (k >= 0) _scannedOk(cart.lines[k]);
@@ -371,6 +374,7 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     setState(() {
       cart.add(i['id'], i['name'], listPrice, isWeight: isW, qty: qty, code: '${i['barcode'] ?? '#${i['id']}'}', priceList: listName, blind: i['noReceiptOrValue'] == true, viaScale: viaScale);
+      _refreshInstalment();
       _markCurrent(i['id']);
       final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
       if (k >= 0) _scannedOk(cart.lines[k]);
@@ -665,7 +669,7 @@ class _CashierScreenState extends State<CashierScreen> {
       partyId = await _pickCustomerForCredit(total - cash - card);
       if (partyId == null) { _refocus(); return; }
       if (installmentsOn) {
-        installments = await _installmentPlan(total - cash - card);
+        installments = await _instalmentSchedule(total - cash - card, installmentMonths!);
         if (installments == null) { _refocus(); return; }
       }
     } else if (installmentsOn) {
@@ -674,6 +678,7 @@ class _CashierScreenState extends State<CashierScreen> {
       return;
     }
     final payload = {...cart.toSaleJson(cash: cash, card: card, loyaltyPhone: loyaltyPhone),
+      if (installmentMonths != null) 'installmentMonths': installmentMonths,
       if (partyId != null) 'partyId': partyId, if (installments != null) 'installments': installments};
     dynamic sale;
     try {
@@ -760,20 +765,53 @@ class _CashierScreenState extends State<CashierScreen> {
     )));
   }
 
-  /// شاشة التقسيط: عدد الأشهر، شهري ولا نص شهري، وتاريخ أول قسط. الباقي بيتقسم بالتساوي.
-  Future<Map<String, dynamic>?> _installmentPlan(int rest) async {
-    final months = TextEditingController(text: '6');
+  /// عدد شهور التقسيط: بيتسأل قبل الدفع، لأنه هو اللي بيحدد سعر السطور والإجمالي.
+  Future<int?> _askMonths() async {
+    final c = TextEditingController(text: '${installmentMonths ?? 6}');
+    final ok = await showDialog<int>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+      title: const Text('تقسيط: عدد الشهور'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(key: const Key('instMonthsAsk'), controller: c, keyboardType: TextInputType.number, autofocus: true,
+          decoration: const InputDecoration(labelText: 'عدد الشهور', helperText: 'الشهور هي اللي بتحدد سعر التقسيط، فاختارها قبل الدفع.')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+        FilledButton(key: const Key('instMonthsOk'), onPressed: () { final n = int.tryParse(c.text.trim()); if (n != null && n >= 1 && n <= 60) Navigator.pop(ctx, n); }, child: const Text('تمام'))],
+    ));
+    return ok;
+  }
+
+  /// أسعار التقسيط بتيجي من السيرفر (محسوبة من التكلفة ونسبة الشهر)، والشاشة بتعرضها وبتحسب بيها الإجمالي.
+  Future<void> _applyInstalment(int months) async {
+    final r = await guard(context, () => widget.api.post('/items/instalment-prices', {
+      'months': months,
+      'itemIds': [for (final l in cart.lines) l.itemId],
+      'unitIds': [for (final l in cart.lines) if (l.unitId != null) l.unitId!],
+    }));
+    if (r is! Map || !mounted) return;
+    final rows = (r['rows'] as List?) ?? const [];
+    final priceByKey = <String, int>{ for (final x in rows) '${x['itemId']}:${x['unitId'] ?? 0}': ((x['pricePiasters'] as num?) ?? 0).toInt() };
+    setState(() { installmentMonths = months; cart.applyInstalmentPrices(priceByKey, on: true); });
+  }
+
+  /// صنف جديد اتضاف والفاتورة بالتقسيط: بنجيب سعره بالتقسيط فورًا.
+  Future<void> _refreshInstalment() async {
+    final months = installmentMonths;
+    if (months == null) return;
+    await _applyInstalment(months);
+  }
+
+  /// شاشة التقسيط: الشهور اتحددت قبل الدفع، فباقي هنا شهري ولا نص شهري وتاريخ أول قسط.
+  Future<Map<String, dynamic>?> _instalmentSchedule(int rest, int months) async {
     var every = 'MONTH';
     var first = DateTime.now().add(const Duration(days: 30));
     if (!mounted) return null;
     return showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
-      final n = int.tryParse(months.text.trim()) ?? 0;
+      final n = months;
       final per = n > 0 ? (rest / n) : 0;
       return AlertDialog(scrollable: true,
         title: Text('تقسيط الباقي ${fmtMoney(rest)}'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          TextField(key: const Key('instMonths'), controller: months, keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'عدد الأقساط'), onChanged: (_) => setD(() {})),
+          Text('عدد الأقساط: $months', key: const Key('instCountText'), style: const TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
           SegmentedButton<String>(key: const Key('instEvery'), segments: const [ButtonSegment(value: 'MONTH', label: Text('شهري')), ButtonSegment(value: 'HALF_MONTH', label: Text('نصف شهري'))],
             selected: {every}, onSelectionChanged: (v) => setD(() => every = v.first)),
@@ -788,7 +826,7 @@ class _CashierScreenState extends State<CashierScreen> {
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(key: const Key('instOk'), onPressed: n < 1 || n > 60 ? null : () => Navigator.pop(ctx, {'count': n, 'every': every, 'firstDueAt': first.toIso8601String()}),
+          FilledButton(key: const Key('instOk'), onPressed: () => Navigator.pop(ctx, {'count': n, 'every': every, 'firstDueAt': first.toIso8601String()}),
             child: const Text('اعمل جدول الأقساط')),
         ]);
     }));
@@ -1148,7 +1186,13 @@ class _CashierScreenState extends State<CashierScreen> {
           Tooltip(message: installmentsOn ? 'الفاتورة هتتقسم أقساط على العميل' : 'فعّل التقسيط لو الباقي هيتقسم أقساط',
             child: FilterChip(key: const Key('installmentChip'), selected: installmentsOn, label: const Text('تقسيط'),
               avatar: Icon(installmentsOn ? Icons.event_repeat : Icons.event_repeat_outlined, size: 18),
-              onSelected: (v) { setState(() => installmentsOn = v); _refocus(); })),
+              onSelected: (v) async {
+                if (!v) { setState(() { installmentMonths = null; cart.applyInstalmentPrices(const {}, on: false); }); _refocus(); return; }
+                final months = await _askMonths();
+                if (months == null) { _refocus(); return; }
+                await _applyInstalment(months);
+                _refocus();
+              })),
         ],
         // جملة: default retail, and every line remembers which list it was sold on
         Tooltip(

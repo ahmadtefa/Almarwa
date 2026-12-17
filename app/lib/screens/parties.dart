@@ -242,6 +242,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final needsReason = kind == 'OPENING' || kind == 'SUPPLIER_REFUND';
     final amount = TextEditingController(), note = TextEditingController();
     var drawer = false;
+    // طريقة الدفع: كاش هي الافتراضي، والكارت البنكي ما بيلمسش الدرج
+    var method = 'CASH';
+    final moneyMoves = kind == 'PAYMENT' || kind == 'SUPPLIER_REFUND';
     final title = switch (kind) {
       'PURCHASE' => 'بضاعة اتسلمت (آجل)',
       'OPENING' => 'رصيد افتتاحي من البرنامج القديم',
@@ -253,7 +256,12 @@ class _PartiesScreenState extends State<PartiesScreen> {
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('entryAmount'), controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ')),
         TextField(key: const Key('entryNote'), controller: note, decoration: InputDecoration(labelText: needsReason ? 'السبب (مطلوب)' : 'ملاحظة (اختياري)')),
-        if (kind == 'PAYMENT' || kind == 'SUPPLIER_REFUND') CheckboxListTile(key: const Key('entryDrawer'), contentPadding: EdgeInsets.zero, value: drawer, onChanged: (v) => setD(() => drawer = v ?? false),
+        if (moneyMoves) ...[
+          const SizedBox(height: 6),
+          SegmentedButton<String>(key: const Key('entryMethod'), segments: const [ButtonSegment(value: 'CASH', label: Text('كاش')), ButtonSegment(value: 'CARD', label: Text('كارت'))],
+            selected: {method}, onSelectionChanged: (v) => setD(() { method = v.first; if (method != 'CASH') drawer = false; })),
+        ],
+        if (moneyMoves && method == 'CASH') CheckboxListTile(key: const Key('entryDrawer'), contentPadding: EdgeInsets.zero, value: drawer, onChanged: (v) => setD(() => drawer = v ?? false),
           title: Text(kind == 'SUPPLIER_REFUND' ? 'الفلوس دخلت درج الكاش' : supplier ? 'اتدفع من درج الكاش' : 'اتحط في درج الكاش')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('entrySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
@@ -262,7 +270,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final p = parseMoney(amount.text);
     if (p == null || p <= 0) { toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط مثل 250 أو 250.50.', error: true); return; }
     if (needsReason && note.text.trim().length < 2) { toast(context, 'السبب مطلوب. اكتب سبب الحركة.', error: true); return; }
-    final r = await guard(context, () => widget.api.post('/parties/${st!['party']['id']}/entry', {'kind': kind, 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer}));
+    final r = await guard(context, () => widget.api.post('/parties/${st!['party']['id']}/entry', {'kind': kind, 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer, 'method': method}));
     if (r != null) {
       // the balance changed side: say so instead of leaving the owner to notice it later
       final left = (r['remainingPiasters'] as num?)?.toInt() ?? 0;
