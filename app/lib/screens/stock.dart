@@ -6,6 +6,7 @@ import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
 import 'table.dart';
+import 'stocktakes.dart';
 
 class StockScreen extends StatefulWidget {
   const StockScreen({super.key, required this.api, this.onOpenAlerts});
@@ -203,7 +204,24 @@ class _StockScreenState extends State<StockScreen> {
     if (r != null) _load();
   }
 
+  /// محاضر الجرد: قائمة المحاضر، وكل جرد بقى مستند مش تعديل صامت للرصيد.
+  Future<void> _openStocktakes({int? number}) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => StocktakesScreen(api: widget.api, initialNumber: number)));
+    if (mounted) _load();
+  }
+
+  /// «جرد» على صنف: بيفتح محضر مسودة فيه الصنف ده، والمخزون ما بيتغيرش غير بعد الترحيل.
+  Future<void> _countItem(Map<String, dynamic> it) async {
+    final d = await guard(context, () => widget.api.post('/stocktakes', {}));
+    if (d is! Map) return;
+    final number = (d['number'] as num).toInt();
+    await guard(context, () => widget.api.post('/stocktakes/$number/lines', {'itemId': it['id'], 'countedQty': ((it['stock'] as num?) ?? 0).toInt()}));
+    if (!mounted) return;
+    await _openStocktakes(number: number);
+  }
+
   Future<void> _act(Map<String, dynamic> it, String kind) async {
+    if (kind == 'count') return _countItem(it);
     final title = {'receive': 'استلام بضاعة', 'count': 'جرد (الكمية الفعلية)', 'write-off': 'إعدام'}[kind]!;
     final n = await ask(context, '$title - ${it['name']}', label: (kind == 'count' ? 'الكمية المعدودة' : 'الكمية') + (it['unitType'] == 'WEIGHT' ? ' بالكيلو' : ''), number: it['unitType'] != 'WEIGHT');
     final isW = it['unitType'] == 'WEIGHT';
@@ -266,7 +284,7 @@ class _StockScreenState extends State<StockScreen> {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(children: [
-        if (canCount) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _stocktake, icon: const Icon(Icons.fact_check_outlined), label: const Text('جرد المخزون'))),
+        if (canCount) Align(alignment: AlignmentDirectional.centerStart, child: FilledButton.icon(key: const Key('stocktakeBtn'), onPressed: _openStocktakes, icon: const Icon(Icons.fact_check_outlined), label: const Text('محاضر الجرد'))),
         // سطر قصير بدل حيطة الأسماء: العدد بس، والتفاصيل في مركز التنبيهات
         if (low.isNotEmpty) Container(
           key: const Key('lowBanner'),

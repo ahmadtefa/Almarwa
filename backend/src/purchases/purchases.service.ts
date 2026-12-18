@@ -3,6 +3,8 @@ import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { StockService } from '../stock/stock.service';
 import { fail } from '../common/errors';
+import { marginSettings, repriceAfterCost } from '../common/reprice';
+import { autoPrice } from '../common/pricing';
 import { lineAmount } from '../common/money';
 
 export type PaySource = 'DRAWER' | 'OUTSIDE' | 'CREDIT';
@@ -48,6 +50,8 @@ export class PurchasesService {
     const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * costPiasters) / (cur.stock + qty)) : costPiasters;
     await this.stock.move(tx, item.id, 'PURCHASE', qty, userId, note);
     await tx.item.update({ where: { id: item.id }, data: { costPiasters: newCost } });
+    // إعادة تسعير البيع على التكلفة الجديدة (للأصناف اللي سعرها محسوب من النسبة بس)
+    await repriceAfterCost(tx, item.id, userId, note, await marginSettings(tx));
   }
 
   /** A purchase return (or void) takes the units out at the cost they came in with, and the average is recalculated from what remains. */
@@ -61,6 +65,36 @@ export class PurchasesService {
     if (after > 0) await tx.item.update({ where: { id: item.id }, data: { costPiasters: Math.round(value / after) } });
   }
 
+
+  /** قبل الحفظ: كم صنف سعر بيعه هيتغير تلقائيًا بعد الاستلام (ملخص قصير للشاشة، مش قايمة طويلة).
+   *  نفس حساب الاستلام بالظبط: التكلفة الواصلة (بعد توزيع المصاريف) ثم السعر من النسبة. */
+  async pricePreview(input: PurchaseInput) {
+    const ids = [...new Set((input.lines ?? []).map(l => l.itemId))];
+    if (!ids.length) return { count: 0, changes: [] };
+    const items = await this.db.item.findMany({ where: { id: { in: ids }, active: true },
+      select: { id: true, name: true, priceSource: true, pricePiasters: true, wholesalePricePiasters: true, marginSalePct: true, marginWholesalePct: true, unitType: true } });
+    const byId = new Map(items.map(i => [i.id, i]));
+    const settings = await marginSettings(this.db);
+    const lines = (input.lines ?? []).flatMap(l => {
+      const it = byId.get(l.itemId);
+      if (!it || !Number.isInteger(l.qty) || l.qty <= 0 || !Number.isInteger(l.costPiasters)) return [];
+      return [{ itemId: it.id, item: it, qty: l.qty, unitCostPiasters: l.costPiasters,
+        amountPiasters: lineAmount(it.unitType, l.costPiasters, l.qty) - (l.lineDiscountPiasters ?? 0) }];
+    });
+    const charges = input.chargesPiasters ?? 0;
+    const changes: { itemId: number; name: string; oldPricePiasters: number; newPricePiasters: number }[] = [];
+    for (const l of lines) {
+      const it = byId.get(l.itemId)!;
+      const landed = Math.round(this.landedUnit(lines, charges, l));
+      const rows = await this.db.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${it.id}`;
+      const cur = rows[0];
+      if (!cur) continue;
+      const newCost = cur.stock + l.qty > 0 ? Math.round((cur.stock * cur.costPiasters + l.qty * landed) / (cur.stock + l.qty)) : landed;
+      const next = autoPrice(it, newCost, settings);
+      if (next && next.salePiasters !== it.pricePiasters) changes.push({ itemId: it.id, name: it.name, oldPricePiasters: it.pricePiasters, newPricePiasters: next.salePiasters });
+    }
+    return { count: changes.length, changes };
+  }
 
   /** Purchase invoice: one or more items, raises stock, weighted-average cost, the unpaid rest goes on the supplier's account. */
   async create(userId: number, input: PurchaseInput) {

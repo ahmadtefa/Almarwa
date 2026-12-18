@@ -23,7 +23,7 @@ class CartLine {
   int qty;
   int lineDiscountPiasters;
   /// RETAIL or WHOLESALE: which price list this line was sold on, kept with the line to the receipt and the reports.
-  final String priceList;
+  String priceList; // RETAIL / WHOLESALE / INSTALMENT: بيتغيّر لما الفاتورة تبقى تقسيط
   bool get isWholesale => priceList == 'WHOLESALE';
   int get total => lineAmount(isWeight, effectivePricePiasters, qty) - lineDiscountPiasters;
 }
@@ -116,6 +116,22 @@ class Cart {
       lines.removeWhere((l) => l.itemId == id && l.unitId == unitId);
     } else {
       lines.firstWhere((l) => l.itemId == id && l.unitId == unitId).qty = qty;
+    }
+  }
+
+  /// تحويل أسعار السطور لأسعار التقسيط (أو رجوعها للرف). السعر نفسه بييجي من السيرفر
+  /// لأنه محسوب من التكلفة والنسب، والكاشير مايشوفش التكلفة.
+  void applyInstalmentPrices(Map<String, int> priceByKey, {required bool on}) {
+    for (final l in lines) {
+      final p = priceByKey['${l.itemId}:${l.unitId ?? 0}'];
+      if (on) {
+        if (p == null) continue;
+        l.priceList = 'INSTALMENT';
+        l.overridePricePiasters = p; // للعرض والإجمالي؛ السيرفر بيحسب السعر بنفسه وقت البيع
+      } else if (l.priceList == 'INSTALMENT') {
+        l.priceList = 'RETAIL';
+        l.overridePricePiasters = null;
+      }
     }
   }
 

@@ -46,12 +46,30 @@ class _CameraScanPageState extends State<CameraScanPage> {
   bool _hint = false;
   /// شريط التشخيص: بيظهر بس لو لسه مفيش قراءة بعد ٥ ثواني، وبيختفي أول ما يقرا.
   bool _showDiag = false;
-  Timer? _flashOff, _stopOff, _hintTimer, _diagTimer;
+  /// بعد أول قراءة بنقول ٣ ثواني بمين اتقرا (BarcodeDetector ولا ZXing)، وبعدها الشريط بيختفي.
+  bool _foundNotice = false;
+  Timer? _flashOff, _stopOff, _hintTimer, _diagTimer, _foundOff;
 
   static const _shadow = [Shadow(blurRadius: 10, color: Colors.black87), Shadow(blurRadius: 3, color: Colors.black)];
 
   @override
-  void initState() { super.initState(); _count = widget.itemCount(); scanDiagnostics.value = null; _start(); }
+  void initState() {
+    super.initState();
+    _count = widget.itemCount();
+    scanDiagnostics.value = null;
+    scanDiagnostics.addListener(_onDiagnostics);
+    _start();
+  }
+
+  /// أول قراءة: بنقول المسار اللي قرا، وبعد ٣ ثواني الشريط بيختفي خالص.
+  void _onDiagnostics() {
+    final d = scanDiagnostics.value;
+    if (d == null || !d.found || _foundNotice || !mounted) return;
+    // اتقرا: شريط الأعطال بيقفل، وبيحل مكانه سطر «اتقرأ بواسطة» ٣ ثواني
+    setState(() { _foundNotice = true; _showDiag = false; });
+    _foundOff?.cancel();
+    _foundOff = Timer(const Duration(seconds: 3), () { if (mounted) setState(() => _foundNotice = false); });
+  }
 
   Future<void> _start() async {
     final engine = await widget.makeEngine();
@@ -114,7 +132,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
   }
 
   @override
-  void dispose() { _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _diagTimer?.cancel(); _pendingExpiry?.cancel(); _cooling?.cancel(); _engine?.stop(); super.dispose(); }
+  void dispose() { scanDiagnostics.removeListener(_onDiagnostics); _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _diagTimer?.cancel(); _foundOff?.cancel(); _pendingExpiry?.cancel(); _cooling?.cancel(); _engine?.stop(); super.dispose(); }
 
   /// قائمة الأصناف كاملة: مراجعة وتعديل من غير ما يسيب الكاميرا.
   Future<void> _openCart() async {
@@ -169,12 +187,13 @@ class _CameraScanPageState extends State<CameraScanPage> {
                     style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 18, fontWeight: FontWeight.bold, shadows: _shadow)))),
             // شريط التشخيص: تحت، وبيبان بس لو لسه مفيش قراءة بعد ٥ ثواني. بيقول الأنواع اللي
             // المتصفح قبلها وعدد المحاولات وآخر خطأ باسمه، وبيختفي أول ما يقرا.
-            if (_engine != null && _problem == null && _showDiag)
+            if (_engine != null && _problem == null && (_showDiag || _foundNotice))
               Align(alignment: AlignmentDirectional.bottomCenter, child: Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 78),
                   child: ValueListenableBuilder<ScanDiagnostics?>(
                     valueListenable: scanDiagnostics,
-                    builder: (_, d, __) => (d == null || d.found) ? const SizedBox.shrink()
-                        : Text(d.line, key: const Key('cameraDiagnostics'), textAlign: TextAlign.center, maxLines: 3,
+                    builder: (_, d, __) => d == null ? const SizedBox.shrink()
+                        : Text(d.found ? 'اتقرأ بواسطة: ${d.reader}' : d.line, key: const Key('cameraDiagnostics'),
+                            textAlign: TextAlign.center, maxLines: 3,
                             style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 11, shadows: _shadow)),
                   ))),
             Align(alignment: AlignmentDirectional.topStart, child: Padding(padding: const EdgeInsets.all(8),

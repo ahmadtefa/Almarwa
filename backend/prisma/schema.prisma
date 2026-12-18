@@ -67,6 +67,7 @@ model Activity {
   saleReturnLines SaleReturnLine[]
   stockAlerts StockAlert[]
   stockBatches StockBatch[]
+  stocktakes Stocktake[]
   purchases Purchase[]
   purchaseLines PurchaseLine[]
   purchaseReturns PurchaseReturn[]
@@ -139,11 +140,20 @@ model Item {
   costPiasters  Int         @default(0)
   pricePiasters Int
   wholesalePricePiasters Int @default(0) // سعر الجملة؛ صفر = مفيش سعر جملة للصنف
+  // نسب الصنف: null = ياخد نسبة الإعدادات. أسماء الحقول فيها «Margin» عشان شاشة الكاشير
+  // ماتشوفهاش (الحارس اللي بيخفي التكلفة بيخفي أي مفتاح فيه margin)، ومنها يقدر يستنتج التكلفة.
+  marginSalePct        Int? // نسبة ربح البيع
+  marginWholesalePct   Int? // نسبة ربح الجملة
+  marginInstMonthlyPct Int? // نسبة التقسيط لكل شهر
+  // مصدر سعر البيع: AUTO = محسوب من النسبة (فيتحدث مع تغيّر التكلفة)، MANUAL = محدَّد بإيد فلا يتلمس.
+  // الأصناف القديمة MANUAL افتراضيًا: سعرها اتحدد بإيد ومحدش طلب تغييره.
+  priceSource String @default("MANUAL")
   minStock      Int         @default(0)
   hasExpiry     Boolean     @default(false) // «له تاريخ صلاحية»: الاستلام لازم له تاريخ، والبيع FEFO
   stock         Int         @default(0)
   active        Boolean     @default(true)
   batches       StockBatch[]
+  stocktakeLines StocktakeLine[]
   shelf         String? // مكان الصنف في المحل (رف / درج) للجرد
   supplierId    Int? // المورد المعتاد: بيطلع في قايمة طلب البضاعة
   priceChangedAt DateTime? // آخر مرة اتغير فيها سعر البيع
@@ -220,7 +230,8 @@ model ItemPriceLog {
   userId      Int
   oldPiasters Int
   newPiasters Int
-  source      String   // EDIT | BULK
+  source      String   // EDIT | BULK | AUTO (إعادة تسعير بعد استلام)
+  note        String?  // سبب التغيير التلقائي: رقم فاتورة الشراء أو «استلام مباشر»
   at          DateTime @default(now())
   @@index([itemId, at])
   @@unique([activityId, id])
@@ -490,6 +501,44 @@ model PurchaseReturnLine {
   qty            Int
   amountPiasters Int
   @@unique([activityId, id])
+}
+
+
+/// محضر جرد: مستند مسودة بيتجمع فيه المعدود، ومفيش أي تغيير في المخزون قبل الترحيل.
+model Stocktake {
+  id         Int       @id @default(autoincrement())
+  activityId Int
+  activity   Activity  @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  number     Int
+  status     String    @default("DRAFT") // DRAFT | POSTED
+  note       String?
+  createdBy  Int
+  createdAt  DateTime  @default(now())
+  postedBy   Int?
+  postedAt   DateTime?
+  lines      StocktakeLine[]
+
+  @@unique([activityId, number])
+  @@unique([activityId, id])
+  @@index([activityId, status])
+}
+
+/// سطر في المحضر: الرصيد الدفتري وقت الجرد، والمعدود، والفرق.
+model StocktakeLine {
+  id             Int       @id @default(autoincrement())
+  activityId     Int
+  stocktakeId    Int
+  stocktake      Stocktake @relation(fields: [activityId, stocktakeId], references: [activityId, id], onDelete: Cascade)
+  itemId         Int
+  item           Item      @relation(fields: [activityId, itemId], references: [activityId, id])
+  bookQty        Int // الرصيد الدفتري وقت ما السطر اتضاف
+  countedQty     Int
+  /// الحركة الفعلية وقت الترحيل (المعدود − الرصيد الحالي ساعتها)، والقيمة بتكلفة المخزن.
+  postedQty      Int?
+  postedValuePiasters Int?
+  currentQtyAtPost Int? // الرصيد الحالي لحظة الترحيل، عشان يبان لو اتغير عن الدفتري
+
+  @@unique([activityId, stocktakeId, itemId])
 }
 
 model Counter {

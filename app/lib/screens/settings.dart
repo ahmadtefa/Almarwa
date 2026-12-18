@@ -119,6 +119,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // The cashier's discount ceiling: no limit, a percentage, or a money amount.
   String discMode = 'NONE';
   final discAmount = TextEditingController();
+  /// نسب الأسعار الافتراضية: البيع والجملة والتقسيط لكل شهر، وعدد الشهور الافتراضي للعرض في شاشة الصنف.
+  final mSale = TextEditingController(), mWholesale = TextEditingController(), mInst = TextEditingController(), mMonths = TextEditingController();
   final addr = TextEditingController(), phone = TextEditingController(), retMax = TextEditingController(), retHours = TextEditingController(), server = TextEditingController(), shop = TextEditingController(), footer = TextEditingController(), disc = TextEditingController(), code = TextEditingController(), vat = TextEditingController();
   Map<String, dynamic>? lic;
   List<dynamic> backups = [];
@@ -154,7 +156,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
         vatRegistered = s['vatRegistered'] == '1';
         discMode = '${s['maxDiscountMode'] ?? 'NONE'}';
-        discAmount.text = fmtMoney(int.tryParse('${s['maxDiscountAmountPiasters']}') ?? 0).replaceAll(',', ''); }
+        discAmount.text = fmtMoney(int.tryParse('${s['maxDiscountAmountPiasters']}') ?? 0).replaceAll(',', '');
+        mSale.text = '${s['marginSalePct'] ?? '25'}'; mWholesale.text = '${s['marginWholesalePct'] ?? '15'}';
+        mInst.text = '${s['marginInstMonthlyPct'] ?? '5'}'; mMonths.text = '${s['instDefaultMonths'] ?? '6'}'; }
       lic = l as Map<String, dynamic>?;
       backups = (b as List?) ?? [];
       backupInfo = bi is Map<String, dynamic> ? bi : null;
@@ -352,6 +356,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'maxDiscountAmountPiasters': '${amount ?? 0}', 'shopAddress': addr.text, 'shopPhone': phone.text, 'vatRegistered': vatRegistered ? '1' : '0', 'vatPct': vat.text}));
         if (r != null && mounted) toast(context, 'اتحفظت الإعدادات.');
       }, child: const Text('حفظ'))),
+      const Divider(height: 32),
+      Text('نسب الأسعار', style: Theme.of(context).textTheme.titleMedium),
+      Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: Text('الأسعار بتتحسب من سعر الشراء: البيع والجملة بنسبة ربح، والتقسيط بنسبة لكل شهر × عدد الشهور. الأرقام دي افتراضية، وتتعدل لأي صنف لوحده من شاشة الصنف.', style: Theme.of(context).textTheme.bodySmall)),
+      LabeledField('نسبة ربح البيع %', TextField(key: const Key('marginSalePct'), controller: mSale, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      LabeledField('نسبة ربح الجملة %', TextField(key: const Key('marginWholesalePct'), controller: mWholesale, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      LabeledField('نسبة التقسيط لكل شهر %', TextField(key: const Key('marginInstMonthlyPct'), controller: mInst, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      LabeledField('عدد شهور التقسيط الافتراضي', TextField(key: const Key('instDefaultMonths'), controller: mMonths, keyboardType: TextInputType.number, decoration: const InputDecoration())),
+      Align(alignment: AlignmentDirectional.centerStart, child: FilledButton(key: const Key('saveMargins'), onPressed: () async {
+        final r = await guard(context, () => widget.api.put('/settings', {
+          'marginSalePct': mSale.text.trim(), 'marginWholesalePct': mWholesale.text.trim(),
+          'marginInstMonthlyPct': mInst.text.trim(), 'instDefaultMonths': mMonths.text.trim(),
+        }));
+        if (r != null && mounted) toast(context, 'اتحفظت نسب الأسعار.');
+      }, child: const Text('حفظ النسب'))),
       const Divider(height: 32),
       Text('لوجو المحل (على الإيصال والتقارير)', style: Theme.of(context).textTheme.titleMedium),
       Row(children: [

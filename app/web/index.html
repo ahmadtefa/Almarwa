@@ -53,6 +53,10 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <!-- قراءة الباركود بالجافاسكريبت لوحدها: ZXing مضمّنة محليًا (مفيش CDN ولا إنترنت)،
+       وملفنا اللي بيلفّها في دالة بسيطة. الاتنين قبل تشغيل البرنامج عشان يبقوا جاهزين. -->
+  <script src="zxing.min.js" defer></script>
+  <script src="almarwa_scan.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

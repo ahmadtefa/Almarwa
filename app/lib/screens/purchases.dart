@@ -1,6 +1,7 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../party_pick.dart';
 import '../money.dart';
 import 'ui.dart';
 import 'table.dart';
@@ -129,11 +130,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         FilledButton.icon(key: const Key('newPurchase'), onPressed: _newInvoice, icon: const Icon(Icons.add), label: const Text('فاتورة شراء جديدة')),
         SizedBox(width: 130, child: TextField(key: const Key('qNumber'), controller: qNumber, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), onSubmitted: (_) => _load())),
-        SizedBox(width: 170, child: DropdownButtonFormField<int?>(
-          key: const Key('qSupplier'), initialValue: qSupplier, isExpanded: true, decoration: const InputDecoration(labelText: 'المورد'),
-          items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final s in suppliers) DropdownMenuItem<int?>(value: s['id'] as int, child: Text(s['name'], overflow: TextOverflow.ellipsis))],
-          onChanged: (v) { setState(() => qSupplier = v); _load(); },
-        )),
+        SizedBox(width: 200, child: PartyPickField(key: const Key('qSupplier'), label: 'المورد', parties: suppliers, value: qSupplier,
+          kind: 'SUPPLIER', api: widget.api, allLabel: 'الكل', onPick: (v) { setState(() => qSupplier = v); _load(); })),
         SizedBox(width: 170, child: DropdownButtonFormField<int?>(
           key: const Key('qItem'), initialValue: qItem, isExpanded: true, decoration: const InputDecoration(labelText: 'الصنف'),
           items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final i in items) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],
@@ -260,6 +258,31 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             }
             final ch = charges.text.trim().isEmpty ? 0 : parseMoney(charges.text);
             if (ch == null || ch < 0) { toast(ctx, 'المصاريف المضافة غير صحيحة. اكتب مبلغ بالأرقام أو سيبها فاضية.', error: true); return; }
+            // قبل الحفظ: ملخص قصير «كام صنف سعر بيعه هيتغير» بعد الاستلام (الحساب على السيرفر)
+            final preview = await guard(ctx, () => widget.api.post('/purchases/price-preview', {
+              'chargesPiasters': ch,
+              'lines': [for (final l in lines) {'itemId': l['itemId'], 'qty': l['qty'], 'costPiasters': l['costPiasters'], 'lineDiscountPiasters': l['lineDiscountPiasters'] ?? 0}],
+            }));
+            // لو المعاينة نفسها فشلت، الفاتورة تتحفظ عادي: الملخص معلومة مش شرط
+            if (preview is Map && ctx.mounted) {
+              final count = (preview['count'] as num?)?.toInt() ?? 0;
+              if (count > 0) {
+                final changes = (preview['changes'] as List?) ?? const [];
+                final ok = await showDialog<bool>(context: ctx, builder: (c2) => AlertDialog(scrollable: true,
+                  title: Text('$count صنف سعر بيعه هيتغير'),
+                  content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('بعد الاستلام، البرنامج بيعيد حساب سعر البيع من التكلفة الجديدة للأصناف اللي سعرها محسوب من النسبة:'),
+                    const SizedBox(height: 8),
+                    for (final x in changes.take(5)) Text('• ${x['name']}: ${fmtMoney(x['oldPricePiasters'])} ← ${fmtMoney(x['newPricePiasters'])}', key: Key('priceChange-${x['itemId']}')),
+                    if (count > 5) Text('و${count - 5} صنف كمان.', style: const TextStyle(fontSize: 12)),
+                    const SizedBox(height: 6),
+                    const Text('الأصناف اللي سعرها متعدل بإيد مش هتتغير.', style: TextStyle(fontSize: 12)),
+                  ]),
+                  actions: [TextButton(key: const Key('priceChangesCancel'), onPressed: () => Navigator.pop(c2, false), child: const Text('إلغاء')),
+                    FilledButton(key: const Key('priceChangesOk'), onPressed: () => Navigator.pop(c2, true), child: const Text('كمّل الحفظ'))]));
+                if (ok != true) return;
+              }
+            }
             final r = await guard(ctx, () => widget.api.post('/purchases', {
               'supplierId': supplierId, 'paidPiasters': paidP, 'paySource': paySource,
               'supplierInvoiceNo': supplierNo.text.trim(), 'chargesPiasters': ch, 'chargesLabel': chargesLabel.text.trim(),

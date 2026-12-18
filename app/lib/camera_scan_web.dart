@@ -10,8 +10,9 @@ import 'camera_scan_api.dart';
 
 /// قراءة الباركود بكاميرا الموبايل في المتصفح.
 ///
-/// المتصفح هو اللي بيفك الكود: بنستخدم BarcodeDetector (مدمج في Chrome على أندرويد وفي Safari 17+)،
-/// فمفيش أي منطق باركود جديد عندنا: الكود اللي بيتقرا بيروح لنفس مسار الكاشير اللي الماسح بيروح له.
+/// مسارين: BarcodeDetector بتاع المتصفح (أسرع، ومدمج في Chrome على أندرويد وفي Safari 17+)،
+/// وZXing المضمّنة عندنا في الجافاسكريبت كمسار احتياطي بيشتغل لو المتصفح مش بيفك الأنواع اللي
+/// عندنا أو مش بيرجّع نتيجة. الاتنين بيرجّعوا لنفس مسار الكاشير: مفيش أي منطق باركود جديد هنا.
 /// الكاميرا في المتصفح بتشتغل بس في سياق آمن (https أو localhost)، ولو مش متاح بنقول السبب والبديل.
 @JS('BarcodeDetector')
 extension type _Detector._(JSObject _) implements JSObject {
@@ -26,6 +27,13 @@ extension type _Detector._(JSObject _) implements JSObject {
 
 extension type _Detected._(JSObject _) implements JSObject {
   external String get rawValue;
+}
+
+/// الجسر لملف almarwa_scan.js اللي جنب البرنامج: ZXing مضمّنة محليًا، من غير إنترنت.
+@JS('almarwaScan')
+extension type _JsScan._(JSObject _) implements JSObject {
+  external static bool available();
+  external static JSAny? decode(JSObject imageData);
 }
 
 /// اسم خطأ المتصفح كما هو (NotAllowedError, NotFoundError, NotReadableError…) عشان الرسالة تقول السبب الحقيقي.
@@ -47,10 +55,19 @@ bool get _secure => web.window.isSecureContext;
 
 bool get _hasDetector => globalContext.has('BarcodeDetector');
 
+/// مسار ZXing موجود لو الملفين اتحمّلوا. لو المتصفح مش لاقيهم، بنكمل بالـ native بس.
+bool get _jsScanAvailable {
+  try {
+    return _JsScan.available();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// سبب عربي جاهز لو الكاميرا مش ممكنة على الجهاز/المتصفح ده، أو null لو ينفع.
 String? cameraBlockReason() {
   if (!_secure) return 'الكاميرا في المتصفح بتشتغل بس على اتصال آمن (https). افتح البرنامج بعنوان https أو استخدم الإدخال اليدوي.';
-  if (!_hasDetector) return 'المتصفح ده مش بيعرف يقرا باركود من الكاميرا. جرّب Chrome على أندرويد أو Safari 17 أو أحدث، أو استخدم الإدخال اليدوي.';
+  if (!_hasDetector && !_jsScanAvailable) return 'المتصفح ده مش بيعرف يقرا باركود من الكاميرا. جرّب Chrome على أندرويد أو Safari 17 أو أحدث، أو استخدم الإدخال اليدوي.';
   if (web.window.navigator.mediaDevices.isUndefinedOrNull) return 'المتصفح مش مسموح له يفتح الكاميرا. استخدم الإدخال اليدوي.';
   return null;
 }
@@ -76,6 +93,10 @@ class WebCameraEngine implements CameraEngine {
   /// بناء الـ detector: بنجرّب المدعوم الأول لو المتصفح قاله، وبعدها بننزل بسلّم الأنواع
   /// لحد ما يقبل. أي فشل بيتسجل باسمه عشان يظهر في شريط التشخيص بدل ما يتبلع.
   Future<_Detector?> _makeDetector() async {
+    if (!_hasDetector) {
+      _detectorError = 'مفيش BarcodeDetector';
+      return null;
+    }
     final supported = await _formatsToAsk();
     final tries = <List<String>>[
       if (supported.isNotEmpty) supported,
@@ -135,18 +156,20 @@ class WebCameraEngine implements CameraEngine {
           : 'اسمح للمتصفح بالكاميرا من إعدادات الموقع، أو استخدم الإدخال اليدوي.';
       return 'مش قادر أفتح الكاميرا ($name). $fix';
     }
-    // الكاميرا فتحت. لو المتصفح مش قادر يقرا باركود، منسيبش الكاميرا مفتوحة على الفاضي
-    final detector = await _makeDetector();
-    if (detector == null) {
+    // الكاميرا فتحت. مسارين: الـ native لو اتبنى، وZXing الاحتياطية لو موجودة.
+    final native = await _makeDetector();
+    final canvas = web.HTMLCanvasElement();
+    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
+    final jsOk = _jsScanAvailable && ctx != null;
+    if (native == null && !jsOk) {
       await stop();
       final why = _detectorError == null ? '' : ' (${_detectorError!})';
       return 'المتصفح فتح الكاميرا بس مش قادر يقرا باركود منها$why. استخدم الإدخال اليدوي أو الماسح.';
     }
-    // بنقرا من عنصر الفيديو الأول. لو أول ٥ محاولات كلها بترمي، أو ٢٠ إطار متقراش من غير نتيجة،
-    // بنحوّل لكانفس (بنرسم نص الصورة عليه بعرض ٧٢٠ بالكتير) ونكمل بيه. ولو الكانفس نفسه رمى، نرجع للفيديو.
-    final canvas = web.HTMLCanvasElement();
-    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
-    var reader = 'فيديو';
+    // بنبدأ بالـ native. لو مفيش نتيجة خلال ثانيتين، بنحوّل لـ ZXing على نفس إطارات الفيديو.
+    // وفي مسار الـ native نفسه: الفيديو الأول، ولو بيرمي/مش بيجيب حاجة بنجرّب الكانفس.
+    final startedAt = DateTime.now();
+    var reader = native != null ? 'video' : 'js';
     var busy = false;
     var frames = 0, reads = 0, notReady = 0;
     var throwsInARow = 0, emptyInARow = 0;
@@ -164,26 +187,45 @@ class WebCameraEngine implements CameraEngine {
           return;
         }
         frames++;
-        JSAny source = video;
-        if (reader == 'canvas') {
-          final box = cameraCaptureBox(video.videoWidth, video.videoHeight);
+        // ثانيتين من غير قراءة والـ native لسه مجابش حاجة: ZXing بتاخد الدور
+        if (!found && jsOk && reader != 'js' && DateTime.now().difference(startedAt) >= const Duration(seconds: 2)) {
+          reader = 'js';
+          throwsInARow = 0;
+          emptyInARow = 0;
+        }
+        final box = cameraCaptureBox(video.videoWidth, video.videoHeight);
+        String? code;
+        if (reader == 'js') {
           canvas.width = box[4];
           canvas.height = box[5];
           ctx!.drawImage(video, box[0], box[1], box[2], box[3], 0, 0, box[4], box[5]);
-          source = canvas;
-        }
-        final hits = await detector.detect(source).toDart;
-        reads++;
-        throwsInARow = 0;
-        if (hits.length > 0) {
-          emptyInARow = 0;
-          final code = hits.toDart.first.rawValue.trim();
-          if (code.isNotEmpty) {
-            found = true;
-            t.cancel();
-            onCode(code);
+          final frame = ctx.getImageData(0, 0, box[4], box[5]);
+          final hit = _JsScan.decode(frame);
+          reads++;
+          throwsInARow = 0;
+          if (hit != null && !hit.isUndefinedOrNull) {
+            final text = (hit as JSObject).getProperty('text'.toJS);
+            if (text.isDefinedAndNotNull) code = (text as JSString).toDart.trim();
           }
-        } else if (++emptyInARow >= 20 && reader == 'فيديو') {
+        } else {
+          JSAny source = video;
+          if (reader == 'canvas') {
+            canvas.width = box[4];
+            canvas.height = box[5];
+            ctx!.drawImage(video, box[0], box[1], box[2], box[3], 0, 0, box[4], box[5]);
+            source = canvas;
+          }
+          final hits = await native!.detect(source).toDart;
+          reads++;
+          throwsInARow = 0;
+          if (hits.length > 0) code = hits.toDart.first.rawValue.trim();
+        }
+        if (code != null && code.isNotEmpty) {
+          found = true;
+          t.cancel();
+          onCode(code);
+        } else if (reader != 'js' && ++emptyInARow >= 20 && reader == 'video') {
+          // مقروش ٢٠ إطار من غير نتيجة: الكانفس بيجرّب
           reader = 'canvas';
           emptyInARow = 0;
         }
@@ -191,13 +233,19 @@ class WebCameraEngine implements CameraEngine {
         // أي إطار بيرمي كان بيتبلع في صمت، فالمشكلة كانت مستخبية. الاسم بيتسجل وبيظهر في الشريط.
         lastError = _errorName(e);
         emptyInARow = 0;
-        if (reader == 'فيديو') {
+        if (reader == 'js') {
+          // ZXing نفسها بتفشل: نرجع للـ native لو موجود
+          if (++throwsInARow >= 5) {
+            reader = native != null ? 'video' : 'js';
+            throwsInARow = 0;
+          }
+        } else if (reader == 'video') {
           if (++throwsInARow >= 5) {
             reader = 'canvas';
             throwsInARow = 0;
           }
         } else {
-          reader = 'فيديو'; // الكانفس هو اللي بيرمي: نرجع للفيديو
+          reader = 'video'; // الكانفس هو اللي بيرمي: نرجع للفيديو
         }
       } finally {
         busy = false;
@@ -211,7 +259,7 @@ class WebCameraEngine implements CameraEngine {
             attempts: frames,
             notReady: notReady,
             reads: reads,
-            reader: reader,
+            reader: _readerLabel(reader),
             lastError: lastError,
             found: found,
           ));
@@ -220,6 +268,13 @@ class WebCameraEngine implements CameraEngine {
     });
     return null;
   }
+
+  /// اسم المسار اللي بيقرا دلوقتي، زي ما بيظهر في شريط التشخيص.
+  String _readerLabel(String reader) => switch (reader) {
+        'js' => 'ZXing (JS)',
+        'canvas' => 'BarcodeDetector (canvas)',
+        _ => 'BarcodeDetector (فيديو)',
+      };
 
   /// الشريط بيتحدث بس لما يحصل جديد أو كل ثانية تقريبًا، عشان الشاشة ما تترسمش ٤ مرات في الثانية.
   void _publish(ScanDiagnostics d) => scanDiagnostics.value = d;

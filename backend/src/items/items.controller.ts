@@ -10,6 +10,7 @@ import { audit } from '../common/audit';
 import { digitsLatin, idsByNameKey, searchKey } from '../common/search';
 import { KayanService } from '../kayan/kayan.service';
 import { LABEL_CODE_LENS, labelCode } from './label-code';
+import { PRICE_DEFAULTS, instalmentPrice, pctOf } from '../common/pricing';
 
 // `noReceiptOrValue`: the item was never received (or its cost was never typed), so a sale of it carries no real cost.
 // A cashier must never receive cost, so the till gets this one flag instead of the number behind it.
@@ -292,7 +293,9 @@ export class ItemsController {
     }
     return this.db.item.create({ data: { activityId: act(),  name: b.name, code: (b.code ?? '').trim() || null, barcode, unit: b.unitType === 'WEIGHT' ? 'كجم' : (b.unit ?? 'قطعة'), unitType: b.unitType === 'WEIGHT' ? 'WEIGHT' : 'PIECE', categoryId: b.categoryId ?? null,
       costPiasters: b.costPiasters ?? 0, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock ?? 0, hasExpiry: b.hasExpiry === true, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null } });
+      minStock: b.minStock ?? 0, hasExpiry: b.hasExpiry === true, shelf: this.shelf(b.shelf), scaleCode, supplierId: supplierId ?? null,
+      marginSalePct: this.marginPct(b.marginSalePct) ?? null, marginWholesalePct: this.marginPct(b.marginWholesalePct) ?? null,
+      marginInstMonthlyPct: this.marginPct(b.marginInstMonthlyPct) ?? null, priceSource: this.priceSource(b.priceSource) ?? 'MANUAL' } });
   }
   /**
    * The code printed on a label. An item that already has a barcode keeps it untouched, so every label already
@@ -350,7 +353,9 @@ export class ItemsController {
     const costMoved = before !== null && b.costPiasters !== undefined && before.costPiasters !== b.costPiasters;
     const done = await this.db.item.update({ where: { id }, data: { ...(priceMoved ? { priceChangedAt: new Date() } : {}), name: b.name, code: b.code === undefined ? undefined : ((b.code ?? '').trim() || null), barcode, unit: b.unitType === 'WEIGHT' ? 'كجم' : b.unit, unitType: b.unitType, categoryId: b.categoryId,
       costPiasters: b.costPiasters, pricePiasters: b.pricePiasters, wholesalePricePiasters: this.wholesale(b.wholesalePricePiasters),
-      minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId } });
+      minStock: b.minStock, active: b.active, ...(b.hasExpiry === undefined ? {} : { hasExpiry: b.hasExpiry === true }), shelf: this.shelf(b.shelf), scaleCode, supplierId,
+      marginSalePct: this.marginPct(b.marginSalePct), marginWholesalePct: this.marginPct(b.marginWholesalePct), marginInstMonthlyPct: this.marginPct(b.marginInstMonthlyPct),
+      priceSource: this.priceSource(b.priceSource) } });
     const parts: string[] = [];
     if (priceMoved) parts.push(`السعر من ${before!.pricePiasters / 100} لـ ${b.pricePiasters / 100}`);
     if (costMoved) parts.push(`التكلفة من ${before!.costPiasters / 100} لـ ${b.costPiasters / 100}`);
@@ -508,6 +513,43 @@ export class ItemsController {
     }
     return v;
   }
+  /** نسبة الصنف: null = ياخد نسبة الإعدادات، ورقم صحيح من 0 لـ 500. undefined = سيبها زي ما هي. */
+  private marginPct(v: any): number | null | undefined {
+    if (v === undefined) return undefined;
+    if (v === null || v === '') return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0 || n > 500) fail('نسبة الصنف غير صحيحة.', 'اكتب رقم صحيح من 0 إلى 500، أو سيبها فاضية تاخد نسبة الإعدادات.');
+    return n;
+  }
+
+  /** أسعار التقسيط اللي شاشة البيع بتعرضها قبل الدفع: نفس حساب السيرفر وقت البيع بالظبط،
+   *  ومن غير ما الكاشير يشوف التكلفة اللي السعر محسوب منها. */
+  @NeedAny('sell', 'reports') @Post('instalment-prices') async instalmentPrices(@Body() b: { months?: number; itemIds?: number[]; unitIds?: number[] }) {
+    const months = b?.months;
+    if (!Number.isInteger(months) || (months as number) < 1 || (months as number) > 60)
+      fail('عدد شهور التقسيط غير صحيح.', 'اختار عدد شهور من 1 إلى 60.');
+    const setting = (await this.db.setting.findUnique({ where: { key: 'marginInstMonthlyPct' } }))?.value;
+    const ids = (b?.itemIds ?? []).filter(x => Number.isInteger(x));
+    const unitIds = (b?.unitIds ?? []).filter(x => Number.isInteger(x));
+    // الأساس سعر البيع (الكاش) بتاع الصنف أو الوحدة، مش التكلفة
+    const items = ids.length ? await this.db.item.findMany({ where: { id: { in: ids } }, select: { id: true, pricePiasters: true, marginInstMonthlyPct: true } }) : [];
+    const units = unitIds.length ? await this.db.itemUnit.findMany({ where: { id: { in: unitIds } }, select: { id: true, itemId: true, pricePiasters: true } }) : [];
+    const byId = new Map(items.map(i => [i.id, i]));
+    const priceOf = (sale: number, itemPct: number | null) => instalmentPrice(sale, pctOf(itemPct, setting, PRICE_DEFAULTS.marginInstMonthlyPct), months as number);
+    return { months, rows: [
+      ...items.map(i => ({ itemId: i.id, unitId: null as number | null, pricePiasters: priceOf(i.pricePiasters, i.marginInstMonthlyPct) })),
+      ...units.flatMap(u => { const it = byId.get(u.itemId); return it ? [{ itemId: u.itemId, unitId: u.id as number | null, pricePiasters: priceOf(u.pricePiasters, it.marginInstMonthlyPct) }] : []; }),
+    ] };
+  }
+
+  /** مصدر سعر البيع: AUTO = محسوب من النسبة (يتحدث مع التكلفة)، MANUAL = محدد بإيد (مايتلمسش). */
+  private priceSource(v: any): string | undefined {
+    if (v === undefined) return undefined;
+    const s = String(v).toUpperCase();
+    if (s !== 'AUTO' && s !== 'MANUAL') fail('مصدر سعر الصنف غير صحيح.', 'اختار «محسوب من النسبة» أو «محدد بإيد».');
+    return s;
+  }
+
   private check(b: any) {
     if (!b.name?.trim()) fail('اسم الصنف فاضي.', 'اكتب اسم الصنف.');
     if (!Number.isInteger(b.pricePiasters) || b.pricePiasters < 0) fail('سعر البيع غير صحيح.', 'اكتب سعر بيع صفر أو أكبر.');

@@ -248,6 +248,34 @@ void partyTests() {
     await t.pumpAndSettle();
     expect(sent!['amountPiasters'], 10000);
     expect(sent!['kind'], 'PAYMENT');
+    expect(sent!['method'], 'CASH'); // الافتراضي كاش
+  });
+
+  testWidgets('التحصيل بكارت: الطريقة بتتبعت CARD وخيار الدرج بيختفي', (t) async {
+    t.view.physicalSize = const Size(1280, 900); t.view.devicePixelRatio = 1; addTearDown(t.view.reset);
+    Map<String, dynamic>? sent;
+    final api = Api('http://x', client: MockClient((r) async {
+      final j = {'content-type': 'application/json; charset=utf-8'};
+      if (r.method == 'POST') { sent = jsonDecode(r.body); return http.Response('{"id":1,"remainingPiasters":0}', 201, headers: j); }
+      if (r.url.path == '/parties') return http.Response(jsonEncode([{'id': 1, 'name': 'أحمد', 'kind': 'CUSTOMER'}]), 200, headers: j);
+      return http.Response(jsonEncode({'party': {'id': 1, 'name': 'أحمد', 'kind': 'CUSTOMER'}, 'boughtPiasters': 30000, 'paidPiasters': 5000, 'remainingPiasters': 25000, 'entries': [], 'sales': []}), 200, headers: j);
+    }));
+    await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('party-1')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('payEntry')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('entryMethod')), findsOneWidget);
+    expect(find.byKey(const Key('entryDrawer')), findsOneWidget); // كاش: خيار الدرج ظاهر
+    await t.tap(find.text('كارت'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('entryDrawer')), findsNothing); // كارت: الدرج مالوش دعوة
+    await t.enterText(find.byKey(const Key('entryAmount')), '100');
+    await t.tap(find.byKey(const Key('entrySave')));
+    await t.pumpAndSettle();
+    expect(sent!['method'], 'CARD');
+    expect(sent!['fromDrawer'], false);
   });
 
   testWidgets('goods typed by hand can be reversed from the statement; an invoice line cannot', (t) async {
@@ -262,6 +290,10 @@ void partyTests() {
         'entries': [
           {'id': 7, 'kind': 'PURCHASE', 'amountPiasters': 1000000, 'at': '2026-12-01T09:00:00.000Z', 'note': 'رصيد افتتاحي', 'drawerPiasters': 0, 'reversed': false, 'manual': true},
           {'id': 8, 'kind': 'PURCHASE', 'amountPiasters': 400000, 'at': '2026-12-02T09:00:00.000Z', 'note': 'فاتورة شراء 00000012', 'drawerPiasters': 0, 'reversed': false, 'manual': false}],
+        'openingBalancePiasters': 0, 'closingBalancePiasters': 1400000,
+        'ledger': [
+          {'at': '2026-12-01T09:00:00.000Z', 'source': 'ENTRY', 'kind': 'PURCHASE', 'refId': 7, 'label': 'بضاعة اتسلمت (آجل)', 'note': 'رصيد افتتاحي', 'debitPiasters': 1000000, 'creditPiasters': 0, 'reversed': false, 'entryId': 7, 'balancePiasters': 1000000},
+          {'at': '2026-12-02T09:00:00.000Z', 'source': 'INVOICE', 'kind': 'PURCHASE_INVOICE', 'refId': 12, 'label': 'فاتورة شراء (آجل)', 'note': 'فاتورة شراء 00000012', 'debitPiasters': 400000, 'creditPiasters': 0, 'reversed': false, 'balancePiasters': 1400000}],
         'sales': []}), 200, headers: j);
     }));
     await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
@@ -269,7 +301,7 @@ void partyTests() {
     await t.tap(find.byKey(const Key('party-1')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('reverse-7')), findsOneWidget);
-    expect(find.text('عكس البضاعة'), findsOneWidget);
+    expect(find.byTooltip('عكس البضاعة'), findsOneWidget);
     expect(find.byKey(const Key('reverse-8')), findsNothing); // an invoice line is corrected from the invoice
     await t.tap(find.byKey(const Key('reverse-7')));
     await t.pumpAndSettle();

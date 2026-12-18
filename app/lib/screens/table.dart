@@ -182,7 +182,8 @@ class AlTable extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(children: [
           if (numbered) SizedBox(width: 36, child: Text('#', textAlign: TextAlign.center, style: _headStyle(context))),
-          for (final c in cols) _cell(c, Text(c.title, textAlign: c.align, maxLines: 1, overflow: TextOverflow.ellipsis, style: _headStyle(context))),
+          for (final c in cols) _cell(c, FittedBox(fit: BoxFit.scaleDown, alignment: c.align == TextAlign.center ? Alignment.center : AlignmentDirectional.centerStart,
+            child: Text(c.title, textAlign: c.align, maxLines: 1, style: _headStyle(context)))),
         ]),
       );
 

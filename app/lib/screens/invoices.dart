@@ -1,6 +1,7 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../party_pick.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../receipts.dart';
@@ -92,11 +93,8 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     return Padding(padding: const EdgeInsets.all(12), child: Column(children: [
       Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(width: 130, child: TextField(key: const Key('qNumber'), controller: qNumber, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الفاتورة'), onSubmitted: (_) => _load())),
-        SizedBox(width: 160, child: DropdownButtonFormField<int?>(
-          key: const Key('qCustomer'), initialValue: qCustomer, isExpanded: true, decoration: const InputDecoration(labelText: 'العميل'),
-          items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final c in customers) DropdownMenuItem<int?>(value: c['id'] as int, child: Text(c['name']))],
-          onChanged: (v) { setState(() => qCustomer = v); _load(); },
-        )),
+        SizedBox(width: 200, child: PartyPickField(key: const Key('qCustomer'), label: 'العميل', parties: customers, value: qCustomer,
+          kind: 'CUSTOMER', api: widget.api, allLabel: 'الكل', onPick: (v) { setState(() => qCustomer = v); _load(); })),
         SizedBox(width: 160, child: DropdownButtonFormField<int?>(
           key: const Key('qItem'), initialValue: qItem, isExpanded: true, decoration: const InputDecoration(labelText: 'الصنف'),
           items: [const DropdownMenuItem<int?>(value: null, child: Text('الكل')), for (final i in items) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],

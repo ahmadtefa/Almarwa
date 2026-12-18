@@ -7,3 +7,6 @@ app/.dart_tool/
 dist/
 installer/stage/
 backend/license-public-key.txt.bak
+
+# desloppify tool state (not part of the app)
+.desloppify/
