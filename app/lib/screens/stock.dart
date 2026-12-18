@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 import '../theme.dart';
 import '../api.dart';
 import '../money.dart';
-import '../print_actions.dart';
-import '../printing_pdf.dart';
 import 'ui.dart';
 import 'table.dart';
 import 'stocktakes.dart';
