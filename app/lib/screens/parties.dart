@@ -42,6 +42,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   String get kindWord => isSupplier ? 'مورد' : 'عميل';
   String shopName = '';
   String? logo;
+  /// المدة اللي الكشف بيتقرا فيها: من غير تاريخ = من أول حركة، ومن غير «إلى» = لحد النهارده.
+  DateTime? from, to;
 
   @override
   void initState() {
@@ -154,7 +156,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
   }
 
   Future<void> _open(int id) async {
-    final r = await guard(context, () => widget.api.get('/parties/$id'));
+    final r = await guard(context, () => widget.api.get('/parties/$id$_periodQuery'));
     if (mounted && r != null) setState(() => st = r as Map<String, dynamic>);
     loyalty = null;
     if (!isSupplier) _loadLoyalty(id);
@@ -210,10 +212,6 @@ class _PartiesScreenState extends State<PartiesScreen> {
     }));
     if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }
-
-  String _entryLabel(Map e) => switch (e['kind']) { 'PURCHASE' => 'بضاعة', 'PURCHASE_RETURN' => 'مرتجع شراء', 'PAYMENT_REVERSAL' => 'عكس دفعة',
-    'PURCHASE_REVERSAL' => 'عكس بضاعة', 'OPENING' => 'رصيد افتتاحي', 'OPENING_REVERSAL' => 'عكس رصيد افتتاحي',
-    'SUPPLIER_REFUND' => 'مبلغ مسترد من المورّد', 'SUPPLIER_REFUND_REVERSAL' => 'عكس مبلغ مسترد', _ => 'دفعة' };
 
   /// A wrong payment, or goods typed on the account by mistake, is cancelled, not deleted: the statement keeps
   /// both lines, with the reason.
@@ -457,6 +455,131 @@ class _PartiesScreenState extends State<PartiesScreen> {
     return debtFirst ? [name, debtCell, boughtCell, status] : [name, boughtCell, debtCell, status];
   }
 
+  static String _dayText(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  static String _shownDate(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+  String get _periodQuery {
+    final q = <String>[];
+    if (from != null) q.add('from=${_dayText(from!)}');
+    if (to != null) q.add('to=${_dayText(to!)}');
+    return q.isEmpty ? '' : '?${q.join('&')}';
+  }
+  String get _periodText => 'من ${from == null ? 'أول الحركات' : _shownDate(from!)} إلى ${to == null ? 'النهارده' : _shownDate(to!)}';
+
+  Future<void> _pickStatementDate(bool isFrom) async {
+    final now = DateTime.now();
+    final d = await showDatePicker(context: context, initialDate: (isFrom ? from : to) ?? now,
+      firstDate: DateTime(2020), lastDate: DateTime(now.year + 1));
+    if (d == null || st == null) return;
+    setState(() {
+      if (isFrom) { from = d; if (to != null && d.isAfter(to!)) to = d; }
+      else { to = d; if (from != null && d.isBefore(from!)) from = d; }
+    });
+    await _open(st!['party']['id'] as int);
+  }
+
+  Future<void> _clearPeriod() async {
+    if (st == null) return;
+    setState(() { from = null; to = null; });
+    await _open(st!['party']['id'] as int);
+  }
+
+  /// كشف الحساب على ورق: نفس أرقام الشاشة، مش محسوبة تاني.
+  Future<void> _printStatement() async {
+    final s = st;
+    if (s == null) return;
+    final supplier = s['party']['kind'] == 'SUPPLIER';
+    final ledger = (s['ledger'] as List?) ?? const [];
+    final rows = <List<String>>[
+      for (final m in ledger) [
+        // التاريخ بس على الورق: الوقت مش محتاج، والوقت مع التاريخ بيلف ترتيبه في العربي
+        _shortWhen(m['at']).split('\n').first,
+        '${m['label']}${(m['note'] ?? '') == '' ? '' : ' - ${m['note']}'}${m['reversed'] == true ? '  (معكوسة)' : ''}',
+        ((m['debitPiasters'] as num?) ?? 0) == 0 ? '' : fmtMoney((m['debitPiasters'] as num).toInt()),
+        ((m['creditPiasters'] as num?) ?? 0) == 0 ? '' : fmtMoney((m['creditPiasters'] as num).toInt()),
+        fmtMoney(((m['balancePiasters'] as num?) ?? 0).toInt()),
+      ],
+    ];
+    final pp = await PrintPrefs.load();
+    if (!mounted) return;
+    try {
+      await printSheet('statement-${s['party']['id']}', () => buildStatementPdf(shop: shopName, logo: decodeLogo(logo),
+        title: supplier ? 'كشف حساب مورد' : 'كشف حساب عميل', partyName: '${s['party']['name']}',
+        phone: '${s['party']['phone'] ?? ''}', period: _periodText,
+        openingPiasters: ((s['openingBalancePiasters'] as num?) ?? 0).toInt(),
+        rows: rows, closingPiasters: ((s['closingBalancePiasters'] as num?) ?? 0).toInt(),
+        paperKind: pp.paperKind == 'A5' ? 'A5' : 'A4'));
+    } catch (_) {
+      if (mounted) toast(context, 'تعذرت الطباعة. تأكد من الطابعة وجرّب تاني.', error: true);
+    }
+  }
+
+  Widget _ledgerRowNarrow(dynamic m, int i, bool supplier, Map? Function(int) entryOf) {
+    final reversed = m['reversed'] == true;
+    final debit = ((m['debitPiasters'] as num?) ?? 0).toInt();
+    final credit = ((m['creditPiasters'] as num?) ?? 0).toInt();
+    final balance = ((m['balancePiasters'] as num?) ?? 0).toInt();
+    final strike = reversed ? const TextStyle(decoration: TextDecoration.lineThrough) : null;
+    final entry = m['source'] == 'ENTRY' ? entryOf(((m['entryId'] as num?) ?? 0).toInt()) : null;
+    final canReverse = entry != null && !reversed &&
+      (entry['kind'] == 'PAYMENT' || entry['kind'] == 'OPENING' || entry['kind'] == 'SUPPLIER_REFUND' || (entry['kind'] == 'PURCHASE' && entry['manual'] == true));
+    return Container(
+      key: Key('ledger-$i'),
+      color: rowBg(context, i),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          SizedBox(width: 22, child: Text('${i + 1}', style: TextStyle(fontSize: 11, color: faintText(context)))),
+          Expanded(child: Text('${m['label']}', maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600).merge(strike))),
+          if (reversed) ...[const StatusBadge('معكوسة', Tone.mute, dense: true), const SizedBox(width: 6)],
+          Text(fmtMoney(balance), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800,
+            color: balance == 0 ? null : toneColorOf(context, balance > 0 ? (supplier ? Tone.warn : Tone.bad) : Tone.ok),
+            fontFeatures: const [FontFeature.tabularFigures()])),
+        ]),
+        const SizedBox(height: 2),
+        Wrap(spacing: 10, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(_shortWhen(m['at']).replaceAll('\n', ' '), style: TextStyle(fontSize: 11, color: mutedText(context))),
+          if (debit != 0) Text('مدين ${fmtMoney(debit)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: toneColorOf(context, Tone.bad)).merge(strike)),
+          if (credit != 0) Text('دائن ${fmtMoney(credit)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: toneColorOf(context, Tone.ok)).merge(strike)),
+          if (canReverse) InkWell(key: Key('reverse-${entry['id']}'), onTap: () => _reverse(st!['party']['id'] as int, entry),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.undo, size: 16), const SizedBox(width: 2),
+              Text(entry['kind'] == 'PAYMENT' ? 'عكس الدفعة' : entry['kind'] == 'PURCHASE' ? 'عكس البضاعة' : entry['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))])),
+        ]),
+        if ('${m['note'] ?? ''}'.trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2),
+          child: Text('${m['note']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: mutedText(context)))),
+      ]),
+    );
+  }
+
+  static String _shortWhen(dynamic at) {
+    final d = DateTime.tryParse('${at ?? ''}');
+    if (d == null) return '${at ?? ''}';
+    final l = d.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(l.day)}/${two(l.month)}/${l.year}\n${two(l.hour)}:${two(l.minute)}';
+  }
+
+  /// رصيد أول المدة أو آخرها: رقم واحد كبير مع كلمة تقول معناه، مش إشارة سالب على الشاشة.
+  Widget _balanceBanner(String label, int value, {required bool supplier, required String keyName, bool strong = false}) {
+    final fg = strong ? headFg(context) : null;
+    return Container(
+      key: Key(keyName),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(color: strong ? headBg(context) : Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8)),
+      child: Row(children: [
+        Expanded(child: Text(label, style: TextStyle(fontSize: strong ? 15 : 14, fontWeight: FontWeight.w700, color: fg))),
+        Text(fmtMoney(value.abs()), style: TextStyle(fontSize: strong ? 18 : 15, fontWeight: FontWeight.w800, color: fg,
+          fontFeatures: const [FontFeature.tabularFigures()])),
+        const SizedBox(width: 8),
+        StatusBadge(value > 0 ? (supplier ? 'علينا' : 'عليه') : value < 0 ? (supplier ? 'لينا عنده' : 'ليه عندنا') : 'مسدد',
+          value == 0 ? Tone.ok : (supplier ? Tone.warn : Tone.bad), dense: true),
+      ]),
+    );
+  }
+
   Widget _statement({required bool narrow}) {
     final s = st;
     if (s == null) {
@@ -465,12 +588,18 @@ class _PartiesScreenState extends State<PartiesScreen> {
     }
     final supplier = s['party']['kind'] == 'SUPPLIER';
     final owed = (s['remainingPiasters'] as num?)?.toInt() ?? 0;
+    final ledger = (s['ledger'] as List?) ?? const [];
+    final opening = (s['openingBalancePiasters'] as num?)?.toInt() ?? 0;
+    final closing = (s['closingBalancePiasters'] as num?)?.toInt() ?? 0;
+    final entries = (s['entries'] as List?) ?? const [];
     return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (narrow) Row(children: [
         IconButton(key: const Key('partyBack'), onPressed: () => setState(() => st = null), icon: const Icon(Icons.arrow_forward)),
         const Text('رجوع للقايمة', style: TextStyle(fontWeight: FontWeight.w600)),
       ]),
       Text('${s['party']['name']}', style: Theme.of(context).textTheme.headlineSmall),
+      if ('${s['party']['phone'] ?? ''}'.trim().isNotEmpty)
+        Text('تليفون: ${s['party']['phone']}', style: TextStyle(fontSize: 13, color: mutedText(context))),
       const SizedBox(height: 8),
       _statementLine(supplier ? 'اشتريناه' : 'اشترى', fmtMoney(s['boughtPiasters'] ?? 0)),
       _statementLine(supplier ? 'دفعنا' : 'دفع', fmtMoney(s['paidPiasters'] ?? 0), tone: Tone.ok),
@@ -491,22 +620,33 @@ class _PartiesScreenState extends State<PartiesScreen> {
         if (!supplier) OutlinedButton(key: const Key('openingEntry'), onPressed: () => _entry('OPENING'), child: const Text('رصيد افتتاحي')),
         OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
       ]),
-      const Divider(),
-      if ((s['entries'] as List).isEmpty && (s['sales'] as List).isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text('مفيش حركات على الحساب ده لسه.', style: TextStyle(color: mutedText(context)))),
-      for (final e in (s['entries'] as List)) ListTile(dense: true, key: Key('entry-${e['id']}'),
-        leading: Icon(e['kind'] == 'PURCHASE' ? Icons.inventory_2_outlined : (e['kind'] == 'PAYMENT_REVERSAL' || e['kind'] == 'PURCHASE_REVERSAL') ? Icons.undo : Icons.payments_outlined, size: 18,
-          color: e['kind'] == 'PURCHASE' ? Brand.warn : (e['kind'] == 'PAYMENT_REVERSAL' || e['kind'] == 'PURCHASE_REVERSAL') ? Brand.mute : Brand.ok),
-        title: Text('${_entryLabel(e)}  ${fmtMoney(e['amountPiasters'])}${e['reversed'] == true ? '  (اتعكست)' : ''}',
-          style: e['reversed'] == true ? const TextStyle(decoration: TextDecoration.lineThrough) : null),
-        subtitle: Text('${fmtWhen(e['at'])}${(e['note'] ?? '') != '' ? '  -  ${e['note']}' : ''}'),
-        trailing: ((e['kind'] == 'PAYMENT' || e['kind'] == 'OPENING' || e['kind'] == 'SUPPLIER_REFUND' || (e['kind'] == 'PURCHASE' && e['manual'] == true)) && e['reversed'] != true)
-          ? TextButton(key: Key('reverse-${e['id']}'), onPressed: () => _reverse(s['party']['id'] as int, e),
-              child: Text(e['kind'] == 'PAYMENT' ? 'عكس الدفعة' : e['kind'] == 'PURCHASE' ? 'عكس البضاعة' : e['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ')) : null),
-      for (final x in (s['sales'] as List)) ListTile(dense: true,
-        leading: const Icon(Icons.receipt_long_outlined, size: 18, color: Brand.navy),
-        title: Text('فاتورة ${x['number']}  ${fmtMoney(x['totalPiasters'])}'),
-        subtitle: Text('آجل ${fmtMoney(x['creditPiasters'])}')),
+      const Divider(height: 24),
+      // المدة: اليوم اللي في «من» واليوم اللي في «إلى» داخلين، مش بره
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        OutlinedButton.icon(key: const Key('statementFrom'), onPressed: () => _pickStatementDate(true), icon: const Icon(Icons.event, size: 18),
+          label: Text(from == null ? 'من أول الحركات' : 'من ${_shownDate(from!)}')),
+        OutlinedButton.icon(key: const Key('statementTo'), onPressed: () => _pickStatementDate(false), icon: const Icon(Icons.event, size: 18),
+          label: Text(to == null ? 'لحد النهارده' : 'إلى ${_shownDate(to!)}')),
+        if (from != null || to != null)
+          TextButton.icon(key: const Key('statementClear'), onPressed: _clearPeriod, icon: const Icon(Icons.close, size: 18), label: const Text('كل المدة')),
+        FilledButton.icon(key: const Key('statementPrint'), onPressed: _printStatement, icon: const Icon(Icons.print_outlined, size: 18), label: const Text('طباعة PDF')),
+      ]),
+      const SizedBox(height: 10),
+      _balanceBanner('رصيد أول المدة', opening, supplier: supplier, keyName: 'openingBalance'),
+      const SizedBox(height: 6),
+      _ledgerTable(ledger, entries: entries, supplier: supplier, narrow: narrow),
+      if (ledger.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(
+        'مدين = زوّد اللي على الطرف، دائن = قلّله، والرصيد بيتجمع حركة ورا حركة من أول المدة. '
+        'الرصيد بالسالب يعني ${supplier ? 'فلوسنا عنده' : 'فلوسه عندنا'}.',
+        key: const Key('ledgerHint'), style: TextStyle(fontSize: 11, color: mutedText(context)))),
+      const SizedBox(height: 6),
+      _balanceBanner('رصيد آخر المدة', closing, supplier: supplier, keyName: 'closingBalance', strong: true),
+      if ((from != null || to != null) && closing != owed) Padding(padding: const EdgeInsets.only(top: 6), child: Text(
+        'المتبقي على الحساب النهارده: ${fmtMoney(owed.abs())} ${owed > 0 ? (supplier ? 'علينا' : 'عليه') : owed < 0 ? (supplier ? 'لينا عنده' : 'ليه عندنا') : ''}. '
+        'الفرق لأن الكشف واقف عند ${to == null ? 'النهارده' : _shownDate(to!)}، وفيه حركات بعد كده.',
+        key: const Key('currentRemaining'), style: TextStyle(fontSize: 12, color: mutedText(context)))),
+      if (ledger.isEmpty && opening == 0) Padding(padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text('مفيش حركات على الحساب ده في المدة دي.', style: TextStyle(color: mutedText(context)))),
       if (isSupplier) ...[
         const Divider(),
         Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('فواتير الشراء (${purchases.length})', style: const TextStyle(fontWeight: FontWeight.bold))),
@@ -523,6 +663,95 @@ class _PartiesScreenState extends State<PartiesScreen> {
           ])),
       ],
     ]));
+  }
+
+  /// كشف الحساب نفسه: الحركة وتاريخها، مدين، دائن، والرصيد بعدها. الأقدم فوق، والرصيد بيتجمع لتحت.
+  Widget _ledgerTable(List ledger, {required List entries, required bool supplier, required bool narrow}) {
+    final head = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: headFg(context));
+    Widget cell(String text, {double? width, int flex = 2, TextAlign align = TextAlign.center, TextStyle? style}) => width != null
+        ? SizedBox(width: width, child: Text(text, textAlign: align, maxLines: 2, overflow: TextOverflow.ellipsis, style: style))
+        : Expanded(flex: flex, child: Text(text, textAlign: align, maxLines: 2, overflow: TextOverflow.ellipsis, style: style));
+    Map? entryOf(int id) {
+      for (final e in entries) { if (e['id'] == id) return e as Map; }
+      return null;
+    }
+    // على الموبايل العمود الخمسة بيتزنق ويقطع الأرقام: الحركة بتتقرا سطرين - البيان والرصيد، وتحته التاريخ والمدين والدائن
+    if (narrow) {
+      return Container(
+        decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor), borderRadius: BorderRadius.circular(8)),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          Container(height: 34, color: headBg(context), padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(children: [Text('الحركات (${ledger.length})', style: head), const Spacer(),
+              Text('الرصيد بعد كل حركة', style: TextStyle(fontSize: 11, color: headFg(context)))])),
+          if (ledger.isEmpty)
+            Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text('مفيش حركات في المدة دي.', style: TextStyle(fontSize: 13, color: mutedText(context))))
+          else
+            for (var i = 0; i < ledger.length; i++) _ledgerRowNarrow(ledger[i], i, supplier, entryOf),
+        ]),
+      );
+    }
+    return Container(
+      decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor), borderRadius: BorderRadius.circular(8)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        Container(height: 38, color: headBg(context), padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [
+          const SizedBox(width: 28, child: Text('#', textAlign: TextAlign.center, style: TextStyle(fontSize: 12))),
+          cell('التاريخ', width: 74, style: head),
+          Expanded(flex: 7, child: Text('البيان', style: head)),
+          cell('مدين', style: head),
+          cell('دائن', style: head),
+          cell('الرصيد', style: head),
+          const SizedBox(width: 34),
+        ])),
+        if (ledger.isEmpty)
+          Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Text('مفيش حركات في المدة دي.', style: TextStyle(fontSize: 13, color: mutedText(context))))
+        else
+          for (var i = 0; i < ledger.length; i++) _ledgerRow(ledger[i], i, supplier, entryOf),
+      ]),
+    );
+  }
+
+  Widget _ledgerRow(dynamic m, int i, bool supplier, Map? Function(int) entryOf) {
+    final reversed = m['reversed'] == true;
+    final debit = ((m['debitPiasters'] as num?) ?? 0).toInt();
+    final credit = ((m['creditPiasters'] as num?) ?? 0).toInt();
+    final balance = ((m['balancePiasters'] as num?) ?? 0).toInt();
+    final strike = reversed ? const TextStyle(decoration: TextDecoration.lineThrough) : null;
+    final entry = m['source'] == 'ENTRY' ? entryOf(((m['entryId'] as num?) ?? 0).toInt()) : null;
+    final canReverse = entry != null && !reversed &&
+      (entry['kind'] == 'PAYMENT' || entry['kind'] == 'OPENING' || entry['kind'] == 'SUPPLIER_REFUND' || (entry['kind'] == 'PURCHASE' && entry['manual'] == true));
+    Widget moneyCell(int v, {Tone? tone}) => Expanded(flex: 2, child: Text(v == 0 ? '—' : fmtMoney(v), textAlign: TextAlign.center, maxLines: 1,
+      overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
+        color: v == 0 ? faintText(context) : toneColorOf(context, tone ?? Tone.mute), fontFeatures: const [FontFeature.tabularFigures()]).merge(strike)));
+    return Container(
+      key: Key('ledger-$i'),
+      color: rowBg(context, i),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        SizedBox(width: 28, child: Text('${i + 1}', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: faintText(context)))),
+        SizedBox(width: 74, child: Text(_shortWhen(m['at']), style: TextStyle(fontSize: 11, height: 1.25, color: mutedText(context), fontFeatures: const [FontFeature.tabularFigures()]))),
+        Expanded(flex: 7, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Flexible(child: Text('${m['label']}', maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600).merge(strike))),
+            if (reversed) ...[const SizedBox(width: 6), const StatusBadge('معكوسة', Tone.mute, dense: true)],
+          ]),
+          if ('${m['note'] ?? ''}'.trim().isNotEmpty)
+            Text('${m['note']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: mutedText(context))),
+        ])),
+        moneyCell(debit, tone: Tone.bad),
+        moneyCell(credit, tone: Tone.ok),
+        Expanded(flex: 2, child: Text(fmtMoney(balance), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()],
+            color: balance == 0 ? null : toneColorOf(context, balance > 0 ? (supplier ? Tone.warn : Tone.bad) : Tone.ok)))),
+        SizedBox(width: 34, child: canReverse
+          ? IconButton(key: Key('reverse-${entry['id']}'), tooltip: entry['kind'] == 'PAYMENT' ? 'عكس الدفعة' : entry['kind'] == 'PURCHASE' ? 'عكس البضاعة' : entry['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ',
+              padding: EdgeInsets.zero, constraints: const BoxConstraints(),
+              icon: const Icon(Icons.undo, size: 18), onPressed: () => _reverse(st!['party']['id'] as int, entry))
+          : null),
+      ]),
+    );
   }
 
   Widget _statementLine(String label, String value, {Tone? tone}) => Padding(
