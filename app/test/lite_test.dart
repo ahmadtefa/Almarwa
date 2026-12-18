@@ -290,6 +290,10 @@ void partyTests() {
         'entries': [
           {'id': 7, 'kind': 'PURCHASE', 'amountPiasters': 1000000, 'at': '2026-12-01T09:00:00.000Z', 'note': 'رصيد افتتاحي', 'drawerPiasters': 0, 'reversed': false, 'manual': true},
           {'id': 8, 'kind': 'PURCHASE', 'amountPiasters': 400000, 'at': '2026-12-02T09:00:00.000Z', 'note': 'فاتورة شراء 00000012', 'drawerPiasters': 0, 'reversed': false, 'manual': false}],
+        'openingBalancePiasters': 0, 'closingBalancePiasters': 1400000,
+        'ledger': [
+          {'at': '2026-12-01T09:00:00.000Z', 'source': 'ENTRY', 'kind': 'PURCHASE', 'refId': 7, 'label': 'بضاعة اتسلمت (آجل)', 'note': 'رصيد افتتاحي', 'debitPiasters': 1000000, 'creditPiasters': 0, 'reversed': false, 'entryId': 7, 'balancePiasters': 1000000},
+          {'at': '2026-12-02T09:00:00.000Z', 'source': 'INVOICE', 'kind': 'PURCHASE_INVOICE', 'refId': 12, 'label': 'فاتورة شراء (آجل)', 'note': 'فاتورة شراء 00000012', 'debitPiasters': 400000, 'creditPiasters': 0, 'reversed': false, 'balancePiasters': 1400000}],
         'sales': []}), 200, headers: j);
     }));
     await t.pumpWidget(MaterialApp(locale: const Locale('ar'), home: Scaffold(body: PartiesScreen(api: api))));
@@ -297,7 +301,7 @@ void partyTests() {
     await t.tap(find.byKey(const Key('party-1')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('reverse-7')), findsOneWidget);
-    expect(find.text('عكس البضاعة'), findsOneWidget);
+    expect(find.byTooltip('عكس البضاعة'), findsOneWidget);
     expect(find.byKey(const Key('reverse-8')), findsNothing); // an invoice line is corrected from the invoice
     await t.tap(find.byKey(const Key('reverse-7')));
     await t.pumpAndSettle();
