@@ -75,38 +75,58 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets('٣ خطط: بلوك لكل فاتورة، والإجمالي فوق = مجموع المتبقي فيهم', (t) async {
+  testWidgets('٣ خطط: تاب لكل فاتورة، أقساط الفاتورة بس، والإجمالي ثابت في كل التابات', (t) async {
     await pump(t, [planA, planB, planC]);
     expect(find.byKey(const Key('instalmentsBlock')), findsOneWidget);
 
-    // كل خطة بلوك لوحدها، برقم فاتورتها وتاريخها
+    // تاب لكل فاتورة، برقمها وحالتها
     for (var i = 0; i < 3; i++) {
-      expect(find.byKey(Key('instPlan-$i')), findsOneWidget);
+      expect(find.byKey(Key('instTab-$i')), findsOneWidget);
     }
     expect(find.textContaining('00000012'), findsWidgets);
     expect(find.textContaining('00000027'), findsWidgets);
     expect(find.textContaining('00000041'), findsWidgets);
-    expect(find.text('3 خطط'), findsOneWidget);
+    // الحالة على التاب: فاتورة ١٢ و٢٧ فيهم متأخر، وفاتورة ٤١ جاي
+    expect(find.text('فيه متأخر'), findsNWidgets(2));
+    expect(find.text('جاي'), findsWidgets);
 
-    // الإجمالي فوق: ٨١٢.٤٩ + ١٠٠٠.٠٠ + ٩٠٠.٠٠ = ٢٧١٢.٤٩
-    expect(t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data, contains('2,712.49'));
-    expect(t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data, contains('كل الخطط'));
-    // المتأخر: قسط ٤ من خطة أ + قسط ٣ من خطة ب (خطة ج كلها جاي) = ٢
-    expect(t.widget<Text>(find.byKey(const Key('instLateCount'))).data, contains('2'));
-    // فاضل ٨ أقساط (٣ + ٢ + ٣) وآخر قسط اتدفع ١٥/١١/٢٠٢٦
-    expect(t.widget<Text>(find.byKey(const Key('instRemainingMonths'))).data, contains('8'));
-    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains('2026-11-15'));
-
-    // كل بلوك بيعرض متبقيه لوحده
-    expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-0'))).data, contains('812.49'));
-    expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-1'))).data, contains('1,000.00'));
-    expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-2'))).data, contains('900.00'));
-    // ومفيش «القسط الشهري» واحد مضلّل لما الخطط متعددة
-    expect(find.byKey(const Key('instMonthly')), findsNothing);
-    // مفيش خطط مدمجة: صفوف كل خطة بمفتاحها
+    // الافتراضي: أول خطة فيها متأخر = فاتورة ١٢ → أقساطها بس هي الظاهرة
+    expect(find.byKey(const Key('instPlan-0')), findsOneWidget);
+    expect(find.byKey(const Key('instPlan-1')), findsNothing);
+    expect(find.byKey(const Key('instPlan-2')), findsNothing);
     expect(find.byKey(const Key('instRow-0-1')), findsOneWidget);
+    expect(find.byKey(const Key('instRow-1-1')), findsNothing);
+    expect(find.byKey(const Key('instRow-2-1')), findsNothing);
+
+    // الإجمالي فوق = مجموع كل الخطط، مش الخطة المعروضة
+    String total() => t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data!;
+    String late() => t.widget<Text>(find.byKey(const Key('instLateCount'))).data!;
+    String unpaidCount() => t.widget<Text>(find.byKey(const Key('instRemainingMonths'))).data!;
+    expect(total(), contains('2,712.49'));
+    expect(total(), contains('كل الخطط'));
+    expect(late(), contains('2'));
+    expect(unpaidCount(), contains('8'));
+    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains('2026-11-15'));
+    final before = [total(), late(), unpaidCount()];
+
+    // تاب فاتورة ٢٧: أقساطها بس، والإجمالي زي ما هو
+    await t.tap(find.byKey(const Key('instTab-1')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('instPlan-1')), findsOneWidget);
+    expect(find.byKey(const Key('instPlan-0')), findsNothing);
     expect(find.byKey(const Key('instRow-1-1')), findsOneWidget);
+    expect(find.byKey(const Key('instRow-0-1')), findsNothing);
+    expect([total(), late(), unpaidCount()], before);
+    expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-1'))).data, contains('1,000.00'));
+
+    // تاب فاتورة ٤١: جاي، مفيش مدفوع، والإجمالي لسه زي ما هو
+    await t.tap(find.byKey(const Key('instTab-2')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('instPlan-2')), findsOneWidget);
     expect(find.byKey(const Key('instRow-2-1')), findsOneWidget);
+    expect(find.byKey(const Key('instRow-1-1')), findsNothing);
+    expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-2'))).data, contains('900.00'));
+    expect([total(), late(), unpaidCount()], before);
   });
 
   testWidgets('خطة واحدة لسه زي الأول: القسط الشهري والمتبقي من التقسيط', (t) async {
@@ -115,5 +135,7 @@ void main() {
     expect(t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data, contains('812.49'));
     expect(find.byKey(const Key('instLateCount')), findsNothing);
     expect(find.byKey(const Key('instRow-1')), findsOneWidget);
+    // خطة واحدة = مفيش تابات
+    expect(find.byKey(const Key('instTab-0')), findsNothing);
   });
 }

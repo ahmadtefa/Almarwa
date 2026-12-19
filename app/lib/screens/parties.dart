@@ -47,6 +47,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   List<dynamic> purchases = [];
   /// خطة تقسيط العميل المفتوح بسطورها (بترجع من /installments?partyId=)، عشان الكشف يوضّح كل قسط.
   List<dynamic> stPlans = [];
+  /// التاب المختار في قسم التقسيط (خطة التقسيط اللي بتتعرض)
+  int? stPlanTab;
   Map<String, dynamic>? st;
   final search = TextEditingController();
   Map<int, int> balances = {}; // id -> remaining, from the balances screen's own numbers
@@ -196,6 +198,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (mounted && r != null) setState(() => st = r as Map<String, dynamic>);
     loyalty = null;
     stPlans = [];
+    stPlanTab = null;
     if (!isSupplier) { _loadLoyalty(id); _loadPlan(id); }
 
     purchases = [];
@@ -906,12 +909,45 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final paidDates = plans.map(paidAtOf).whereType<DateTime>().toList()..sort();
     final accountRemaining = ((st?['remainingPiasters'] as num?) ?? 0).toInt();
     final single = plans.length == 1;
+    // التاب الافتراضي: أول خطة فيها قسط متأخر، وإلا أحدث خطة (السيرفر بيرجعهم من الأحدث)
+    final firstLate = plans.indexWhere((p) => lateOf(p) > 0);
+    final fallback = firstLate >= 0 ? firstLate : 0;
+    final selectedPlan = (stPlanTab != null && stPlanTab! >= 0 && stPlanTab! < plans.length) ? stPlanTab! : fallback;
 
     String day(dynamic iso) { final d = DateTime.tryParse('${iso ?? ''}'); return d == null ? '—' : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}'; }
 
     Widget cell(String text, {int flex = 2, TextAlign align = TextAlign.center, Color? color, bool bold = false}) =>
         Expanded(flex: flex, child: Text(text, textAlign: align, maxLines: 1, overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 12, color: color, fontWeight: bold ? FontWeight.w700 : null, fontFeatures: const [FontFeature.tabularFigures()])));
+
+    // تاب الفاتورة: رقمها (٨ أرقام) وحالتها
+    Widget planTab(int i) {
+      final plan = plans[i];
+      final late = lateOf(plan);
+      final unpaid = unpaidRows(plan);
+      final sel = i == selectedPlan;
+      final status = unpaid == 0 ? 'مدفوع' : late > 0 ? 'فيه متأخر' : 'جاي';
+      final tone = unpaid == 0 ? Tone.ok : late > 0 ? Tone.bad : Tone.mute;
+      return InkWell(
+        key: Key('instTab-$i'),
+        onTap: () => setState(() => stPlanTab = i),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: sel ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.surface,
+            border: Border.all(color: sel ? Theme.of(context).colorScheme.primary : Theme.of(context).dividerColor),
+            borderRadius: BorderRadius.circular(8)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(plan['saleNumber'] == null ? 'خطة تقسيط' : 'فاتورة ${fmtInvNo((plan['saleNumber'] as num).toInt())}',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                color: sel ? Theme.of(context).colorScheme.onPrimary : null)),
+            const SizedBox(width: 6),
+            StatusBadge(status, tone, dense: true),
+          ]),
+        ),
+      );
+    }
 
     // بلوك خطة واحدة: فاتورتها وتاريخها وحالتها، وتحتها أقساطها
     Widget planBlock(Map plan, int index) {
@@ -1006,19 +1042,15 @@ class _PartiesScreenState extends State<PartiesScreen> {
           if (accountRemaining != totalRemaining)
             Text('الحساب كله ${fmtMoney(accountRemaining)}', key: const Key('instAccountRemaining'), style: TextStyle(fontSize: 11, color: mutedText(context))),
         ]),
-        // الخطط تحت بعض؛ لو أكتر من خطة، البلوكات بتتزحلق جوه ارتفاع محدود والإجمالي فوق بيفضل ظاهر
-        if (single)
-          planBlock(plans.first, 0)
-        else
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 430),
-            child: Scrollbar(child: SingleChildScrollView(child: Column(children: [
-              for (var i = 0; i < plans.length; i++) planBlock(plans[i], i),
-              Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-                'الخطط تحت بعض — نزّل جوه البلوك تشوف الـ${plans.length} خطط، والإجمالي فوق بيفضل زي ما هو.',
-                key: const Key('instPlansHint'), style: TextStyle(fontSize: 11, color: mutedText(context)))),
-            ]))),
-          ),
+        // تاب لكل فاتورة آجلة: رقمها وحالتها. اختيار تاب بيعرض أقساط الفاتورة دي بس،
+        // والإجمالي فوق ثابت ما بيتأثرش بالتاب المختار.
+        if (!single) ...[
+          SizedBox(height: 32, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            for (var i = 0; i < plans.length; i++) Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: planTab(i)),
+          ]))),
+          const SizedBox(height: 2),
+        ],
+        planBlock(plans[selectedPlan], selectedPlan),
       ]),
     );
   }
