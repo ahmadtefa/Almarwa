@@ -49,6 +49,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   List<dynamic> stPlans = [];
   /// التاب المختار في قسم التقسيط (خطة التقسيط اللي بتتعرض)
   int? stPlanTab;
+  /// فاتورة كل خطة كاملة (سطورها وخصم فاتورتها)، بمفتاح رقم الفاتورة — بتتجاب من نفس مسار الفاتورة
+  final Map<int, Map> stPlanSales = {};
   Map<String, dynamic>? st;
   final search = TextEditingController();
   Map<int, int> balances = {}; // id -> remaining, from the balances screen's own numbers
@@ -188,8 +190,25 @@ class _PartiesScreenState extends State<PartiesScreen> {
       final list = r is List ? r : const [];
       final mine = list.where((p) => p is Map && (p['partyId'] == id || p['party']?['id'] == id)).toList();
       setState(() => stPlans = mine.isEmpty && list.isNotEmpty ? list : mine);
+      for (final p in stPlans.whereType<Map>()) {
+        final n = (p['saleNumber'] as num?)?.toInt();
+        if (n != null) _loadPlanLines(n);
+      }
     } on ApiError {
       if (mounted) setState(() => stPlans = []);
+    }
+  }
+
+  /// فاتورة الخطة كاملة (سطورها وخصم فاتورتها) — من نفس مسار الفاتورة برقمها، مفيش حساب جديد.
+  Future<void> _loadPlanLines(int saleNumber) async {
+    if (stPlanSales.containsKey(saleNumber)) return;
+    try {
+      final r = await widget.api.get('/sales/$saleNumber');
+      if (!mounted) return;
+      setState(() => stPlanSales[saleNumber] = r is Map ? Map<String, dynamic>.from(r) : const <String, dynamic>{});
+    } on ApiError {
+      // صلاحية الأصناف مش متاحة (كاشير) — بنكمل بالخطط بس من غير ما نوقف الكشف
+      if (mounted) setState(() => stPlanSales[saleNumber] = const <String, dynamic>{});
     }
   }
 
@@ -199,6 +218,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     loyalty = null;
     stPlans = [];
     stPlanTab = null;
+    stPlanSales.clear();
     if (!isSupplier) { _loadLoyalty(id); _loadPlan(id); }
 
     purchases = [];
@@ -949,6 +969,87 @@ class _PartiesScreenState extends State<PartiesScreen> {
       );
     }
 
+    /// أصناف الفاتورة اللي الخطة اتعملت عليها: الصنف والكمية والسعر وإجمالي السطر.
+    /// من نفس بيانات الفاتورة، وبسكرول صغير لو الأصناف كتير عشان ما يزحمش الأقساط.
+    /// الحسبة هي حسبة البرنامج نفسها: الصنف الموزون سعره بالكيلو والكمية بالجرام،
+    /// وخصم الفاتورة بيتخصم من مجموع الأصناف — عشان الرقم يطابق إجمالي الفاتورة بالقرش.
+    Widget planItems(Map plan, int index) {
+      final saleNo = (plan['saleNumber'] as num).toInt();
+      final sale = stPlanSales[saleNo];
+      if (sale == null) {
+        return Padding(padding: const EdgeInsets.only(top: 4), child: Text('بيتحمّل أصناف الفاتورة…',
+          key: Key('instItemsLoading-$index'), style: TextStyle(fontSize: 11, color: mutedText(context))));
+      }
+      final lines = ((sale['lines'] as List?) ?? const []);
+      int lineTotal(Map l) {
+        final price = (l['unitPricePiasters'] as num?)?.toInt() ?? 0;
+        final qty = (l['qty'] as num?)?.toInt() ?? 0;
+        // الصنف الموزون نوعه على الصنف نفسه، والكمية بالجرام والسعر بالكيلو
+        final weighed = ((l['item'] as Map?)?['unitType'] ?? l['unitType']) == 'WEIGHT';
+        final gross = weighed ? ((price * qty) / 1000).round() : price * qty;
+        return gross - ((l['lineDiscountPiasters'] as num?)?.toInt() ?? 0);
+      }
+      final sum = lines.whereType<Map>().fold<int>(0, (a, l) => a + lineTotal(l));
+      final invoiceDiscount = ((sale['discountPiasters'] as num?)?.toInt() ?? 0);
+      final invoiceTotal = ((plan['totalPiasters'] as num?)?.toInt() ?? 0);
+      final net = sum - invoiceDiscount;
+      Widget cell(String text, {int flex = 2, TextAlign align = TextAlign.center, Color? color, bool bold = false}) =>
+          Expanded(flex: flex, child: Text(text, textAlign: align, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: color, fontWeight: bold ? FontWeight.w700 : null,
+              fontFeatures: const [FontFeature.tabularFigures()])));
+      return Container(
+        key: Key('instItems-$index'),
+        margin: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor), borderRadius: BorderRadius.circular(6)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Text('أصناف الفاتورة ${fmtInvNo(saleNo)} (${lines.length})', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+            const Spacer(),
+            Text('إجمالي الأصناف ${fmtMoney(sum)}', key: Key('instItemsTotal-$index'),
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
+                color: net == invoiceTotal ? Brand.ok : Brand.danger, fontFeatures: const [FontFeature.tabularFigures()])),
+          ]),
+          if (invoiceDiscount != 0)
+            Row(children: [
+              const Spacer(),
+              Text('خصم الفاتورة ${fmtMoney(invoiceDiscount)}', key: Key('instItemsDiscount-$index'),
+                style: TextStyle(fontSize: 11, color: mutedText(context), fontFeatures: const [FontFeature.tabularFigures()])),
+              const SizedBox(width: 6),
+              Text('= ${fmtMoney(net)}', key: Key('instItemsNet-$index'),
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
+                  color: net == invoiceTotal ? Brand.ok : Brand.danger, fontFeatures: const [FontFeature.tabularFigures()])),
+            ]),
+          if (lines.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Container(height: 20, color: headBg(context), padding: const EdgeInsets.symmetric(horizontal: 4), child: Row(children: [
+              cell('الصنف', flex: 5, align: TextAlign.start, color: headFg(context), bold: true),
+              cell('الكمية', flex: 2, color: headFg(context), bold: true),
+              cell('السعر', flex: 3, color: headFg(context), bold: true),
+              cell('الإجمالي', flex: 3, color: headFg(context), bold: true),
+            ])),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 66),
+              child: SingleChildScrollView(child: Column(children: [
+                for (var i = 0; i < lines.length; i++)
+                  Container(
+                    key: Key('instItem-$index-$i'),
+                    height: 22, padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.4)))),
+                    child: Row(children: [
+                      cell('${(lines[i] as Map)['item']?['name'] ?? 'صنف'}', flex: 5, align: TextAlign.start),
+                      cell('${(lines[i] as Map)['qty'] ?? 0}${(lines[i] as Map)['unitName'] == null ? '' : ' ${(lines[i] as Map)['unitName']}'}', flex: 2),
+                      cell(fmtMoney(((lines[i] as Map)['unitPricePiasters'] as num?)?.toInt() ?? 0), flex: 3),
+                      cell(fmtMoney(lineTotal(lines[i] as Map)), flex: 3, bold: true),
+                    ]),
+                  ),
+              ])),
+            ),
+          ],
+        ]),
+      );
+    }
+
     // بلوك خطة واحدة: فاتورتها وتاريخها وحالتها، وتحتها أقساطها
     Widget planBlock(Map plan, int index) {
       final rows = rowsOf(plan);
@@ -982,6 +1083,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: unpaidMoney(plan) > 0 ? Brand.danger : Brand.ok)),
             if (total > 0) Text('إجمالي الفاتورة ${fmtMoney(total)}', style: TextStyle(fontSize: 11, color: mutedText(context))),
           ]),
+          if ((plan['saleNumber'] as num?) != null) planItems(plan, index),
           const SizedBox(height: 4),
           Container(height: 24, padding: const EdgeInsets.symmetric(horizontal: 6), decoration: BoxDecoration(color: headBg(context), borderRadius: BorderRadius.circular(6)),
             child: Row(children: [

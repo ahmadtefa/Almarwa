@@ -100,6 +100,23 @@ void main() {
       if (p == '/installments') return _j(supplier ? [] : [planA, planB, planC]);
       if (p.startsWith('/loyalty')) return _j({'totalPiasters': 0, 'missingPhone': false, 'hasReset': false});
       if (p.startsWith('/purchases')) return _j([]);
+      // فاتورة كل خطة برقمها: أصنافها (وفيهم صنف موزون) وخصم فاتورتها لو فيه
+      if (p.startsWith('/sales/')) {
+        final n = int.tryParse(p.split('/').last) ?? 0;
+        if (n == 12) return _j({'number': 12, 'totalPiasters': 162498, 'discountPiasters': 0, 'lines': [
+          {'qty': 2, 'unitPricePiasters': 45000, 'lineDiscountPiasters': 0, 'item': {'name': 'زيت عافية ١ لتر'}},
+          {'qty': 1, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'سكر ١ كجم'}},
+          {'qty': 1, 'unitPricePiasters': 22498, 'lineDiscountPiasters': 0, 'item': {'name': 'شاي العروسة ٢٥٠ جم'}},
+        ]});
+        if (n == 27) return _j({'number': 27, 'totalPiasters': 200000, 'discountPiasters': 0, 'lines': [
+          {'qty': 4, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'أرز ٥ كجم'}},
+        ]});
+        return _j({'number': n, 'totalPiasters': 90000, 'discountPiasters': 20000, 'lines': [
+          {'qty': 1500, 'unitName': 'كجم', 'unitPricePiasters': 40000, 'lineDiscountPiasters': 0,
+           'item': {'name': 'لحمة بلدي', 'unitType': 'WEIGHT'}},
+          {'qty': 1, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'مكرونة ٤٠٠ جم'}},
+        ]});
+      }
       if (p == '/parties/1') {
         return _j({
           'party': {'id': 1, 'name': supplier ? 'مورد المراعي 38' : 'مروة عبد الرحيم على قاسم', 'kind': kind,
@@ -168,6 +185,16 @@ void main() {
     expect(find.byKey(const Key('instalmentsBlock')), findsOneWidget);
     expect(find.byKey(const Key('instPlan-2')), findsOneWidget);
     await capture(t, '$dir/customer-three-plans.png');
+  });
+
+  testWidgets('the plan tab carries the invoice items above the instalments', (t) async {
+    if (dir == null) return;
+    await loadFonts();
+    await pumpStatement(t, supplier: false);
+    // التاب الافتراضي = أول خطة فيها متأخر (فاتورة ١٢)، وفوق جدول أقساطها أصناف فاتورتها
+    expect(find.byKey(const Key('instItems-0')), findsOneWidget);
+    expect(find.text('زيت عافية ١ لتر'), findsOneWidget);
+    await capture(t, '$dir/customer-plan-items.png');
   });
 
   testWidgets('supplier statement with the single toolbar row', (t) async {

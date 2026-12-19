@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 
 import 'package:almarwa_lite/api.dart';
 import 'package:almarwa_lite/screens/parties.dart';
+import 'package:almarwa_lite/theme.dart';
 
 /// عميل عنده أكتر من خطة تقسيط: كل فاتورة بلوك لوحدها، والإجمالي فوق بيجمعهم كلهم.
 void main() {
@@ -15,6 +16,9 @@ void main() {
       http.Response(jsonEncode(o), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 
   // ٣ خطط بأقساط متداخلة الشهور (٩/٢٠٢٦ → ٣/٢٠٢٧)، والنهارده ١٩/١٢/٢٠٢٦
+  // الفواتير اللي الشاشة هتقراها برقمها — تست بيغيّرها عشان يورّي فاتورة مش متطابقة
+  final salesMock = <int, Map>{};
+
   final planA = {
     'id': 7, 'partyId': 1, 'saleNumber': 12, 'at': '2026-09-01T10:00:00.000Z', 'totalPiasters': 162498,
     'remainingPiasters': 81249, 'lateCount': 1,
@@ -47,6 +51,22 @@ void main() {
     ],
   };
 
+  salesMock.addAll({
+    12: {'number': 12, 'totalPiasters': 162498, 'discountPiasters': 0, 'lines': [
+      {'qty': 2, 'unitPricePiasters': 45000, 'lineDiscountPiasters': 0, 'item': {'name': 'زيت عافية ١ لتر'}},
+      {'qty': 1, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'سكر ١ كجم'}},
+      {'qty': 1, 'unitPricePiasters': 22498, 'lineDiscountPiasters': 0, 'item': {'name': 'شاي العروسة ٢٥٠ جم'}},
+    ]},
+    27: {'number': 27, 'totalPiasters': 200000, 'discountPiasters': 0, 'lines': [
+      {'qty': 4, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'أرز ٥ كجم'}},
+    ]},
+    // ٤١: صنف موزون (السعر بالكيلو والكمية بالجرام) + خصم فاتورة = إجمالي الفاتورة
+    41: {'number': 41, 'totalPiasters': 90000, 'discountPiasters': 20000, 'lines': [
+      {'qty': 1500, 'unitName': 'كجم', 'unitPricePiasters': 40000, 'lineDiscountPiasters': 0, 'item': {'name': 'لحمة بلدي', 'unitType': 'WEIGHT'}},
+      {'qty': 1, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'مكرونة ٤٠٠ جم'}},
+    ]},
+  });
+
   Future<void> pump(WidgetTester t, List<Map> plans) async {
     t.view.physicalSize = const Size(1366, 768);
     t.view.devicePixelRatio = 1;
@@ -60,6 +80,10 @@ void main() {
       if (p.startsWith('/loyalty/phones')) return js([{'phone': '01005539595', 'totalPiasters': 452498}]);
       if (p.startsWith('/loyalty')) return js({'totalPiasters': 452498, 'missingPhone': false, 'tier': {'name': 'فضي'}, 'hasReset': false});
       if (p.startsWith('/purchases')) return js([]);
+      if (p.startsWith('/sales/')) {
+        final n = int.tryParse(p.split('/').last) ?? 0;
+        return js(salesMock[n] ?? {});
+      }
       if (p == '/parties/1') return js({'party': {'id': 1, 'name': 'مروة عبد الرحيم على قاسم', 'kind': 'CUSTOMER', 'phone': '01005539595'},
         'entries': [], 'sales': [], 'openingBalancePiasters': 0, 'closingBalancePiasters': 271249, 'ledger': [],
         'boughtPiasters': 452498, 'paidPiasters': 81249, 'remainingPiasters': 271249});
@@ -98,6 +122,14 @@ void main() {
     expect(find.byKey(const Key('instRow-1-1')), findsNothing);
     expect(find.byKey(const Key('instRow-2-1')), findsNothing);
 
+    // أصناف الفاتورة المختارة فوق جدول الأقساط: ٩٠٠ + ٥٠٠ + ٢٢٤.٩٨ = ١,٦٢٤.٩٨ = إجمالي الفاتورة
+    expect(find.byKey(const Key('instItems-0')), findsOneWidget);
+    expect(find.text('زيت عافية ١ لتر'), findsOneWidget);
+    expect(find.text('سكر ١ كجم'), findsOneWidget);
+    expect(find.text('شاي العروسة ٢٥٠ جم'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('instItemsTotal-0'))).data, contains('1,624.98'));
+    expect(find.byKey(const Key('instItems-1')), findsNothing);
+
     // الإجمالي فوق = مجموع كل الخطط، مش الخطة المعروضة
     String total() => t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data!;
     String late() => t.widget<Text>(find.byKey(const Key('instLateCount'))).data!;
@@ -118,6 +150,12 @@ void main() {
     expect(find.byKey(const Key('instRow-0-1')), findsNothing);
     expect([total(), late(), unpaidCount()], before);
     expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-1'))).data, contains('1,000.00'));
+    // وأصناف الفاتورة اللي في التاب ده بس
+    expect(find.byKey(const Key('instItems-1')), findsOneWidget);
+    expect(find.byKey(const Key('instItems-0')), findsNothing);
+    expect(find.text('أرز ٥ كجم'), findsOneWidget);
+    expect(find.text('زيت عافية ١ لتر'), findsNothing);
+    expect(t.widget<Text>(find.byKey(const Key('instItemsTotal-1'))).data, contains('2,000.00'));
 
     // تاب فاتورة ٤١: جاي، مفيش مدفوع، والإجمالي لسه زي ما هو
     await t.tap(find.byKey(const Key('instTab-2')));
@@ -127,6 +165,26 @@ void main() {
     expect(find.byKey(const Key('instRow-1-1')), findsNothing);
     expect(t.widget<Text>(find.byKey(const Key('instPlanRemaining-2'))).data, contains('900.00'));
     expect([total(), late(), unpaidCount()], before);
+    // أصناف ٤١: الموزون ١.٥ كجم × ٤٠٠ = ٦٠٠ (مش ٦٠,٠٠٠) + ٥٠٠ = ١,١٠٠، ناقص خصم فاتورة ٢٠٠ = ٩٠٠ = إجمالي الفاتورة
+    expect(find.byKey(const Key('instItems-2')), findsOneWidget);
+    expect(find.text('لحمة بلدي'), findsOneWidget);
+    expect(t.widget<Text>(find.byKey(const Key('instItemsTotal-2'))).data, contains('1,100.00'));
+    expect(t.widget<Text>(find.byKey(const Key('instItemsDiscount-2'))).data, contains('200.00'));
+    expect(t.widget<Text>(find.byKey(const Key('instItemsNet-2'))).data, contains('900.00'));
+    expect(t.widget<Text>(find.byKey(const Key('instItemsNet-2'))).style?.color, Brand.ok);
+  });
+
+  testWidgets('فاتورة أصنافها مش مطابقة لإجماليها: الرقم بيتعلّم بالأحمر', (t) async {
+    // تاب فاتورة ٢٧ بأصناف ناقصة عن إجماليها — الحالة دي لازم تبان، ما تتخبّاش
+    salesMock[27] = {'number': 27, 'totalPiasters': 200000, 'discountPiasters': 0, 'lines': [
+      {'qty': 2, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'أرز ٥ كجم'}},
+    ]};
+    await pump(t, [planB]);
+    expect(t.widget<Text>(find.byKey(const Key('instItemsTotal-0'))).data, contains('1,000.00'));
+    expect(t.widget<Text>(find.byKey(const Key('instItemsTotal-0'))).style?.color, Brand.danger);
+    salesMock[27] = {'number': 27, 'totalPiasters': 200000, 'discountPiasters': 0, 'lines': [
+      {'qty': 4, 'unitPricePiasters': 50000, 'lineDiscountPiasters': 0, 'item': {'name': 'أرز ٥ كجم'}},
+    ]};
   });
 
   testWidgets('خطة واحدة لسه زي الأول: القسط الشهري والمتبقي من التقسيط', (t) async {
