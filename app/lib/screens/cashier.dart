@@ -234,12 +234,8 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   /// صيغة العدد بالعربي: فاتورة واحدة، فاتورتين، ٣ فواتير، ١١ فاتورة.
-  static String pendingWord(int n) {
-    if (n == 1) return 'فاتورة واحدة';
-    if (n == 2) return 'فاتورتين';
-    if (n >= 3 && n <= 10) return '$n فواتير';
-    return '$n فاتورة';
-  }
+  /// عدد صريح دايماً: «1 فاتورة مستنية» و«5 فواتير مستنية» — مش كلام من غير رقم.
+  static String pendingWord(int n) => n == 1 ? '1 فاتورة مستنية' : '$n فواتير مستنية';
 
   /// آخر مرة السيرفر استلم فيها فاتورة: بيتكتب في سطر «آخر مزامنة».
   DateTime? _lastSync;
@@ -1165,7 +1161,7 @@ class _CashierScreenState extends State<CashierScreen> {
         Icon(Icons.cloud_off, color: cs.onErrorContainer),
         const SizedBox(width: 8),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text('فيه ${pendingWord(_queue.length)} مستنية الترحيل',
+          Text('${pendingWord(_queue.length)} الترحيل',
             key: const Key('pendingCount'), style: TextStyle(fontWeight: FontWeight.bold, color: cs.onErrorContainer)),
           Text(_lastSyncText,
             key: const Key('lastSync'), style: TextStyle(fontSize: 12, color: cs.onErrorContainer.withValues(alpha: 0.85))),

@@ -73,7 +73,7 @@ void main() {
     await _pay(t);
     // الفاتورة اتحفظت في الطابور وخرجت من الشاشة
     expect(find.byKey(const Key('offlineBar')), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورة واحدة مستنية الترحيل');
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, '1 فاتورة مستنية الترحيل');
     // أول مرة: لسه مفيش مزامنة خالص
     expect(t.widget<Text>(find.byKey(const Key('lastSync'))).data, 'غير متصل · لسه مفيش مزامنة');
     expect(find.text('الفاتورة فاضية'), findsOneWidget);
@@ -99,14 +99,14 @@ void main() {
     await _pay(t);
     await _scan(t, '222');
     await _pay(t);
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورتين مستنية الترحيل');
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, '2 فواتير مستنية الترحيل');
     final keysBefore = [...keys];
     expect(keysBefore.toSet().length, 2); // كل فاتورة بمفتاحها
     // «قفلنا وفتحنا تاني»
     await t.pumpWidget(const SizedBox());
     await t.pumpWidget(app());
     await t.pumpAndSettle();
-    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, 'فيه فاتورتين مستنية الترحيل');
+    expect(t.widget<Text>(find.byKey(const Key('pendingCount'))).data, '2 فواتير مستنية الترحيل');
     online = true;
     await t.tap(find.byKey(const Key('retryNow')));
     await t.pumpAndSettle();
