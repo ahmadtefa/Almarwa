@@ -77,6 +77,37 @@ describe('instalments', () => {
     expect((await request(h).get('/alerts').set(A(owner)).expect(200)).body.counts.installment).toBe(0);
   });
 
+  it('the statement header and the plans are one number, and a collected instalment moves both together', async () => {
+    // A customer of his own, so the figures below are his alone: 300 sale, 100
+    // down at the door, 200 left on a four-instalment plan.
+    const c = (await request(h).post('/parties').set(A(owner)).send({ name: 'هدى كامل', kind: 'CUSTOMER', phone: '01000000009' })).body.id;
+    const sale = (await request(h).post('/sales').set(A(owner)).send({ lines: [{ itemId, qty: 1 }], cashPiasters: 10000, partyId: c,
+      installments: { count: 4, every: 'MONTH', firstDueAt: inDays(30) } })).body;
+    expect(sale.creditPiasters).toBe(20000);
+    const plansOf = async () => (await request(h).get(`/installments?partyId=${c}`).set(A(owner)).expect(200)).body;
+    const statement = async () => (await request(h).get(`/parties/${c}`).set(A(owner)).expect(200)).body;
+    const plansLeft = (plans: any[]) => plans.reduce((a: number, p: any) => a + p.remainingPiasters, 0);
+
+    const s1 = await statement();
+    // «المتبقي» at the top of the statement IS the sum of what the plans still
+    // have in them - the header is not a second calculation beside the plans.
+    expect(plansLeft(await plansOf())).toBe(s1.remainingPiasters);
+    expect(s1.boughtPiasters - s1.paidPiasters).toBe(s1.remainingPiasters);
+    // and the plans add back up to the credit the invoice wrote, to the piaster
+    const allInstalments = (await plansOf()).reduce((a: number, p: any) => a + p.installments.reduce((x: number, i: any) => x + i.amountPiasters, 0), 0);
+    expect(allInstalments).toBe(sale.creditPiasters);
+
+    // collecting one instalment moves the header and the plans together, never one without the other
+    const first = (await plansOf())[0].installments[0];
+    await request(h).post(`/installments/${first.id}/pay`).set(A(owner)).send({ method: 'CARD' }).expect(201);
+    const s2 = await statement();
+    const plans2 = await plansOf();
+    expect(plansLeft(plans2)).toBe(s1.remainingPiasters - first.amountPiasters);
+    expect(s2.remainingPiasters).toBe(plansLeft(plans2));
+    expect(s2.boughtPiasters - s2.paidPiasters).toBe(s2.remainingPiasters);
+    expect(s2.closingBalancePiasters).toBe(s2.remainingPiasters);
+  });
+
   it('a cash collection goes into the open shift drawer and is marked cash', async () => {
     const e = await request(h).post(`/parties/${partyId}/entry`).set(A(owner)).send({ kind: 'PAYMENT', amountPiasters: 5000, method: 'CASH', fromDrawer: true }).expect(201);
     expect(e.body.method).toBe('CASH');

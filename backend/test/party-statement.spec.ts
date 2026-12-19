@@ -77,11 +77,15 @@ describe('account statement: running balance, period, opening and closing', () =
     const expected = 100000 + 30000 - 10000 - dbReturn.creditOffsetPiasters;
 
     expect(s.remainingPiasters).toBe(expected);
-    // The three figures at the top of the screen are one arithmetic, and the
-    // screen shows them side by side: what he bought minus what he paid is what
-    // he still owes, once the balance carried over from the old books is counted.
-    // A screen that took «دفع» from anywhere else would break this line.
-    expect(s.boughtPiasters - s.paidPiasters).toBe(s.remainingPiasters - s.openingBalancePiasters);
+    // The figures at the top of the screen are one arithmetic, and the screen
+    // shows them side by side: what he bought, the balance carried over from the
+    // old books (its own line above «دفع»), and what he paid, add up to «المتبقي».
+    // A screen that took «دفع» from anywhere else, or dropped the opening line
+    // from the header, would break this line.
+    const headerOpening = s.entries.filter((e: any) => e.kind === 'OPENING' || e.kind === 'OPENING_REVERSAL')
+      .reduce((a: number, e: any) => a + (e.kind === 'OPENING' ? 1 : -1) * e.amountPiasters, 0);
+    expect(headerOpening).toBe(100000);
+    expect(s.boughtPiasters - s.paidPiasters + headerOpening).toBe(s.remainingPiasters - s.openingBalancePiasters);
     expect(s.closingBalancePiasters).toBe(expected); // the last figure of the statement IS «المتبقي»
     expect(s.openingBalancePiasters).toBe(0);
     expect(s.remainingPiasters).toBe(afterWrong + 4000); // the reversal put the 40 back: it counts once, never twice
@@ -149,6 +153,9 @@ describe('account statement: running balance, period, opening and closing', () =
     expect(s.remainingPiasters).toBe(320000);
     expect(s.closingBalancePiasters).toBe(320000);
     expect(s.boughtPiasters).toBe(900000);
+    // the supplier's header is the same arithmetic, with no opening line: what we
+    // bought after returns minus what we paid is what is still owed
+    expect(s.boughtPiasters - s.paidPiasters).toBe(s.remainingPiasters);
     expect(checkChain(s.ledger, s.openingBalancePiasters)).toBe(320000);
     expect(s.ledger.map((r: any) => r.kind)).toEqual(['PURCHASE_INVOICE', 'PURCHASE_RETURN', 'PAYMENT', 'SUPPLIER_REFUND_UNPAY']);
     expect(s.ledger[0].debitPiasters).toBe(400000); // the unpaid part of the invoice, not the whole 10,000
