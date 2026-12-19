@@ -77,6 +77,11 @@ describe('account statement: running balance, period, opening and closing', () =
     const expected = 100000 + 30000 - 10000 - dbReturn.creditOffsetPiasters;
 
     expect(s.remainingPiasters).toBe(expected);
+    // The three figures at the top of the screen are one arithmetic, and the
+    // screen shows them side by side: what he bought minus what he paid is what
+    // he still owes, once the balance carried over from the old books is counted.
+    // A screen that took «دفع» from anywhere else would break this line.
+    expect(s.boughtPiasters - s.paidPiasters).toBe(s.remainingPiasters - s.openingBalancePiasters);
     expect(s.closingBalancePiasters).toBe(expected); // the last figure of the statement IS «المتبقي»
     expect(s.openingBalancePiasters).toBe(0);
     expect(s.remainingPiasters).toBe(afterWrong + 4000); // the reversal put the 40 back: it counts once, never twice
