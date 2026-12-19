@@ -197,6 +197,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     loyalty = null;
     stPlans = [];
     if (!isSupplier) { _loadLoyalty(id); _loadPlan(id); }
+
     purchases = [];
     if (isSupplier) {
       // the supplier's own purchase invoices, so the list opens what he bought
@@ -538,6 +539,10 @@ class _PartiesScreenState extends State<PartiesScreen> {
   }
 
   static String _dayText(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  /// تاريخ الزرار: يوم/شهر، والسنة بس لو مش السنة الحالية — عشان شريط الأزرار يفضل سطر واحد.
+  static String _barDate(DateTime d) => d.year == DateTime.now().year
+      ? '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}'
+      : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${(d.year % 100).toString().padLeft(2, '0')}';
   static String _shownDate(DateTime d) => '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
   String get _periodQuery {
     final q = <String>[];
@@ -615,10 +620,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
           if (debit != 0) Text('مدين ${fmtMoney(debit)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: toneColorOf(context, Tone.bad)).merge(strike)),
           if (credit != 0) Text('دائن ${fmtMoney(credit)}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: toneColorOf(context, Tone.ok)).merge(strike)),
           if (canReverse) Tooltip(message: entry['kind'] == 'PAYMENT' ? 'عكس الدفعة' : entry['kind'] == 'PURCHASE' ? 'عكس البضاعة' : entry['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ',
-            child: InkWell(key: Key('reverse-${entry['id']}'), onTap: () => _reverse(st!['party']['id'] as int, entry),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.undo, size: 16), const SizedBox(width: 2),
-                Text(entry['kind'] == 'PAYMENT' ? 'عكس الدفعة' : entry['kind'] == 'PURCHASE' ? 'عكس البضاعة' : entry['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))]))),
+            child: TextButton.icon(key: Key('reverse-${entry['id']}'), onPressed: () => _reverse(st!['party']['id'] as int, entry),
+              style: _barText,
+              icon: const Icon(Icons.undo, size: 15),
+              label: Text(entry['kind'] == 'PAYMENT' ? 'عكس الدفعة' : entry['kind'] == 'PURCHASE' ? 'عكس البضاعة' : entry['kind'] == 'OPENING' ? 'عكس الرصيد' : 'عكس المبلغ',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)))),
         ]),
         if ('${m['note'] ?? ''}'.trim().isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2),
           child: Text('${m['note']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: mutedText(context)))),
@@ -670,7 +676,10 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final hasReturns = ledger.any((m) => m['kind'] == 'SALE_RETURN' || m['kind'] == 'PURCHASE_RETURN');
     final openingPiasters = (s['entries'] as List? ?? const []).where((e) => e['kind'] == 'OPENING' || e['kind'] == 'OPENING_REVERSAL')
       .fold<int>(0, (a, e) => a + (e['kind'] == 'OPENING' ? 1 : -1) * ((e['amountPiasters'] as num?) ?? 0).toInt());
-    return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    // الكشف صفحة لوحده على الشاشات المتوسطة: بنحدد عرضه عشان ما يتمطش على العرض كله
+    return Align(alignment: AlignmentDirectional.topStart, child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 980),
+      child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (narrow) Row(children: [
         IconButton(key: const Key('partyBack'), onPressed: () => setState(() => st = null), icon: const Icon(Icons.arrow_forward)),
         const Text('رجوع للقايمة', style: TextStyle(fontWeight: FontWeight.w600)),
@@ -689,29 +698,46 @@ class _PartiesScreenState extends State<PartiesScreen> {
         const SizedBox(width: 8),
         StatusBadge(owed > 0 ? (supplier ? 'لينا' : 'عليه') : owed < 0 ? (supplier ? 'لينا عنده' : 'عليه عندنا') : 'مسدد', owed > 0 ? Tone.bad : Tone.ok),
       ])),
+      // شريط أدوات واحد مضغوط: كل أزرار الكشف في سطر، وبيتزحلق أفقيًا على الشاشة الضيقة.
+      // نفس الشكل للعميل والمورّد — الفرق بس في اسم الزرار.
+      SizedBox(height: 34, child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+        FilledButton(key: const Key('payEntry'), onPressed: () => _entry('PAYMENT'), style: _barFilled,
+          child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
+        if (supplier) ...[
+          const SizedBox(width: 6),
+          OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry('PURCHASE'), style: _barOutlined, child: const Text('بضاعة اتسلمت (آجل)')),
+          const SizedBox(width: 6),
+          OutlinedButton(key: const Key('refundEntry'), onPressed: () => _entry('SUPPLIER_REFUND'), style: _barOutlined, child: const Text('مبلغ مسترد من المورّد')),
+        ],
+        if (!supplier) ...[
+          const SizedBox(width: 6),
+          OutlinedButton(key: const Key('openingEntry'), onPressed: () => _entry('OPENING'), style: _barOutlined, child: const Text('رصيد افتتاحي')),
+        ],
+        const SizedBox(width: 6),
+        OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, style: _barOutlined,
+          icon: const Icon(Icons.edit_outlined, size: 15), label: const Text('تعديل')),
+        const SizedBox(width: 10),
+        // المدة: اليوم اللي في «من» واليوم اللي في «إلى» داخلين، مش بره
+        OutlinedButton.icon(key: const Key('statementFrom'), onPressed: () => _pickStatementDate(true), style: _barOutlined,
+          icon: const Icon(Icons.event, size: 15), label: Text(from == null ? 'من أول الحركات' : 'من ${_barDate(from!)}')),
+        const SizedBox(width: 6),
+        OutlinedButton.icon(key: const Key('statementTo'), onPressed: () => _pickStatementDate(false), style: _barOutlined,
+          icon: const Icon(Icons.event, size: 15), label: Text(to == null ? 'لحد النهارده' : 'إلى ${_barDate(to!)}')),
+        if (from != null || to != null) ...[
+          const SizedBox(width: 6),
+          TextButton.icon(key: const Key('statementClear'), onPressed: _clearPeriod, style: _barText,
+            icon: const Icon(Icons.close, size: 15), label: const Text('كل المدة')),
+        ],
+        const SizedBox(width: 10),
+        FilledButton.icon(key: const Key('statementPrint'), onPressed: _printStatement, style: _barFilled,
+          icon: const Icon(Icons.print_outlined, size: 15), label: const Text('طباعة PDF')),
+      ]))),
+      const SizedBox(height: 8),
       if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
       if (!supplier) _loyaltyBlock(s),
       if (!supplier) _instalmentsBlock(),
       const SizedBox(height: 8),
-      Wrap(spacing: 8, children: [
-        FilledButton(key: const Key('payEntry'), onPressed: () => _entry('PAYMENT'), child: Text(supplier ? 'دفعنا للمورّد' : 'العميل دفع')),
-        if (supplier) OutlinedButton(key: const Key('purchaseEntry'), onPressed: () => _entry('PURCHASE'), child: const Text('بضاعة اتسلمت (آجل)')),
-        if (supplier) OutlinedButton(key: const Key('refundEntry'), onPressed: () => _entry('SUPPLIER_REFUND'), child: const Text('مبلغ مسترد من المورّد')),
-        if (!supplier) OutlinedButton(key: const Key('openingEntry'), onPressed: () => _entry('OPENING'), child: const Text('رصيد افتتاحي')),
-        OutlinedButton.icon(key: const Key('editParty'), onPressed: _edit, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('تعديل')),
-      ]),
-      const Divider(height: 24),
-      // المدة: اليوم اللي في «من» واليوم اللي في «إلى» داخلين، مش بره
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        OutlinedButton.icon(key: const Key('statementFrom'), onPressed: () => _pickStatementDate(true), icon: const Icon(Icons.event, size: 18),
-          label: Text(from == null ? 'من أول الحركات' : 'من ${_shownDate(from!)}')),
-        OutlinedButton.icon(key: const Key('statementTo'), onPressed: () => _pickStatementDate(false), icon: const Icon(Icons.event, size: 18),
-          label: Text(to == null ? 'لحد النهارده' : 'إلى ${_shownDate(to!)}')),
-        if (from != null || to != null)
-          TextButton.icon(key: const Key('statementClear'), onPressed: _clearPeriod, icon: const Icon(Icons.close, size: 18), label: const Text('كل المدة')),
-        FilledButton.icon(key: const Key('statementPrint'), onPressed: _printStatement, icon: const Icon(Icons.print_outlined, size: 18), label: const Text('طباعة PDF')),
-      ]),
-      const SizedBox(height: 10),
+
       _balanceBanner('رصيد أول المدة', opening, supplier: supplier, keyName: 'openingBalance'),
       const SizedBox(height: 6),
       _ledgerTable(ledger, entries: entries, supplier: supplier, narrow: narrow),
@@ -742,7 +768,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
             Text(fmtWhen(p['at']), style: const TextStyle(fontSize: 12)),
           ])),
       ],
-    ]));
+    ]))));
   }
 
   /// كشف الحساب نفسه: الحركة وتاريخها، مدين، دائن، والرصيد بعدها. الأقدم فوق، والرصيد بيتجمع لتحت.
@@ -834,26 +860,119 @@ class _PartiesScreenState extends State<PartiesScreen> {
     );
   }
 
+
+  /// أنماط شريط أدوات الكشف: أزرار صغيرة في سطر واحد.
+  static final _barFilled = FilledButton.styleFrom(
+    minimumSize: const Size(0, 30), padding: const EdgeInsets.symmetric(horizontal: 10), visualDensity: VisualDensity.compact,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+  static final _barOutlined = OutlinedButton.styleFrom(
+    minimumSize: const Size(0, 30), padding: const EdgeInsets.symmetric(horizontal: 10), visualDensity: VisualDensity.compact,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+  static final _barText = TextButton.styleFrom(
+    minimumSize: const Size(0, 30), padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+
   /// التقسيط في كشف العميل: كل قسط بمبلغه واستحقاقه وسداده وحالته، وفوقهم ملخص واحد.
   /// الأرقام بتيجي من نفس مسار شاشة التقسيط (/installments) — مفيش حساب تاني هنا.
+  /// قسم التقسيط: كل فاتورة آجلة بلوك لوحدها (بتاريخها وفاتورتها وأقساطها وحالتها)،
+  /// وفوقهم إجمالي واحد ثابت بيجمع كل الخطط — مهما كان عدد الخطط.
   Widget _instalmentsBlock() {
-    if (stPlans.isEmpty) return const SizedBox.shrink();
-    final plan = stPlans.first;
-    final rows = ((plan['installments'] as List?) ?? const []).cast<Map>().toList()
-      ..sort((a, b) => (a['seq'] as int? ?? 0).compareTo(b['seq'] as int? ?? 0));
-    if (rows.isEmpty) return const SizedBox.shrink();
-    final unpaid = rows.where((r) => r['paidAt'] == null).toList();
-    final paidDates = rows.where((r) => r['paidAt'] != null).map((r) => DateTime.tryParse('${r['paidAt']}')).whereType<DateTime>().toList()..sort();
-    final monthly = (rows.first['amountPiasters'] as num?)?.toInt() ?? 0;
-    final accountRemaining = ((st?['remainingPiasters'] as num?) ?? 0).toInt();
-    final remaining = unpaid.fold<int>(0, (a, r) => a + ((r['amountPiasters'] as num?)?.toInt() ?? 0));
+    final plans = stPlans.whereType<Map>().toList();
+    if (plans.isEmpty) return const SizedBox.shrink();
     final today = DateTime.now();
+
+    List<Map> rowsOf(Map plan) => ((plan['installments'] as List?) ?? const []).cast<Map>().toList()
+      ..sort((a, b) => (a['seq'] as int? ?? 0).compareTo(b['seq'] as int? ?? 0));
+
+    // المبلغ والمتأخر بيتحسبوا من سطور الخطة نفسها، عشان الرقم اللي فوق يطابق الجدول اللي تحته بالظبط
+    int unpaidMoney(Map plan) => rowsOf(plan).where((r) => r['paidAt'] == null)
+        .fold<int>(0, (a, r) => a + ((r['amountPiasters'] as num?)?.toInt() ?? 0));
+    int lateOf(Map plan) => rowsOf(plan).where((r) => r['paidAt'] == null && (r['late'] == true ||
+        (DateTime.tryParse('${r['dueAt']}')?.isBefore(today) ?? false))).length;
+    int unpaidRows(Map plan) => rowsOf(plan).where((r) => r['paidAt'] == null).length;
+    int monthlyOf(Map plan) {
+      final r = rowsOf(plan);
+      return r.isEmpty ? 0 : ((r.first['amountPiasters'] as num?)?.toInt() ?? 0);
+    }
+    DateTime? paidAtOf(Map plan) {
+      final ds = rowsOf(plan).where((r) => r['paidAt'] != null)
+        .map((r) => DateTime.tryParse('${r['paidAt']}')).whereType<DateTime>().toList()..sort();
+      return ds.isEmpty ? null : ds.last;
+    }
+
+    final totalRemaining = plans.fold<int>(0, (a, p) => a + unpaidMoney(p));
+    final totalLate = plans.fold<int>(0, (a, p) => a + lateOf(p));
+    final totalUnpaidRows = plans.fold<int>(0, (a, p) => a + unpaidRows(p));
+    final paidDates = plans.map(paidAtOf).whereType<DateTime>().toList()..sort();
+    final accountRemaining = ((st?['remainingPiasters'] as num?) ?? 0).toInt();
+    final single = plans.length == 1;
+
+    String day(dynamic iso) { final d = DateTime.tryParse('${iso ?? ''}'); return d == null ? '—' : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}'; }
 
     Widget cell(String text, {int flex = 2, TextAlign align = TextAlign.center, Color? color, bool bold = false}) =>
         Expanded(flex: flex, child: Text(text, textAlign: align, maxLines: 1, overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 12, color: color, fontWeight: bold ? FontWeight.w700 : null, fontFeatures: const [FontFeature.tabularFigures()])));
 
-    String day(dynamic iso) { final d = DateTime.tryParse('${iso ?? ''}'); return d == null ? '—' : '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}'; }
+    // بلوك خطة واحدة: فاتورتها وتاريخها وحالتها، وتحتها أقساطها
+    Widget planBlock(Map plan, int index) {
+      final rows = rowsOf(plan);
+      final late = lateOf(plan);
+      final unpaid = unpaidRows(plan);
+      final monthly = monthlyOf(plan);
+      final total = ((plan['totalPiasters'] as num?)?.toInt() ?? 0);
+      return Container(
+        key: Key('instPlan-$index'),
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, border: Border.all(color: Theme.of(context).dividerColor),
+          borderRadius: BorderRadius.circular(8)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Text(plan['saleNumber'] == null ? 'خطة تقسيط' : 'فاتورة ${fmtInvNo((plan['saleNumber'] as num).toInt())}',
+              key: Key('instPlanNo-$index'),
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+            if (plan['at'] != null) ...[
+              const SizedBox(width: 8),
+              Text(day(plan['at']), style: TextStyle(fontSize: 12, color: mutedText(context))),
+            ],
+            const Spacer(),
+            StatusBadge(unpaid == 0 ? 'خلصت' : late > 0 ? '$late متأخر' : 'منتظم', unpaid == 0 ? Tone.ok : late > 0 ? Tone.bad : Tone.ok, dense: true),
+          ]),
+          const SizedBox(height: 2),
+          Wrap(spacing: 12, runSpacing: 2, children: [
+            Text('القسط الشهري ${fmtMoney(monthly)}', key: Key('instPlanMonthly-$index'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            Text('فاضل ${unpaid} من ${rows.length}', style: TextStyle(fontSize: 12, color: mutedText(context))),
+            Text('المتبقي ${fmtMoney(unpaidMoney(plan))}', key: Key('instPlanRemaining-$index'),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: unpaidMoney(plan) > 0 ? Brand.danger : Brand.ok)),
+            if (total > 0) Text('إجمالي الفاتورة ${fmtMoney(total)}', style: TextStyle(fontSize: 11, color: mutedText(context))),
+          ]),
+          const SizedBox(height: 4),
+          Container(height: 24, padding: const EdgeInsets.symmetric(horizontal: 6), decoration: BoxDecoration(color: headBg(context), borderRadius: BorderRadius.circular(6)),
+            child: Row(children: [
+              cell('#', flex: 1, color: headFg(context), bold: true),
+              cell('المبلغ', flex: 3, color: headFg(context), bold: true),
+              cell('الاستحقاق', flex: 3, color: headFg(context), bold: true),
+              cell('اتدفع في', flex: 3, color: headFg(context), bold: true),
+              cell('الحالة', flex: 2, color: headFg(context), bold: true),
+            ])),
+          for (final r in rows) Container(
+            key: Key(single ? 'instRow-${r['seq']}' : 'instRow-$index-${r['seq']}'),
+            height: 26, padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.5)))),
+            child: Row(children: [
+              cell('${r['seq']}', flex: 1),
+              cell(fmtMoney((r['amountPiasters'] as num?)?.toInt() ?? 0), flex: 3, bold: true),
+              cell(day(r['dueAt']), flex: 3),
+              cell(day(r['paidAt']), flex: 3, color: r['paidAt'] == null ? mutedText(context) : Brand.ok),
+              Expanded(flex: 2, child: Center(child: r['paidAt'] != null
+                ? const StatusBadge('مدفوع', Tone.ok, dense: true)
+                : (r['late'] == true || (DateTime.tryParse('${r['dueAt']}')?.isBefore(today) ?? false))
+                  ? const StatusBadge('متأخر', Tone.bad, dense: true)
+                  : const StatusBadge('جاي', Tone.mute, dense: true))),
+            ])),
+        ]),
+      );
+    }
 
     return Container(
       key: const Key('instalmentsBlock'),
@@ -861,47 +980,45 @@ class _PartiesScreenState extends State<PartiesScreen> {
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(8)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // الإجمالي ثابت فوق: مش بيتحرك مع سكرول الخطط
         Row(children: [
           const Text('التقسيط', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
           const SizedBox(width: 8),
-          if (unpaid.isNotEmpty) StatusBadge((plan['lateCount'] as int? ?? 0) > 0 ? 'فيه قسط متأخر' : 'منتظم', (plan['lateCount'] as int? ?? 0) > 0 ? Tone.bad : Tone.ok, dense: true),
+          if (!single) StatusBadge('${plans.length} خطط', Tone.mute, dense: true),
+          const SizedBox(width: 6),
+          if (totalUnpaidRows > 0) StatusBadge(totalLate > 0 ? 'فيه $totalLate متأخر' : 'منتظم', totalLate > 0 ? Tone.bad : Tone.ok, dense: true)
+          else const StatusBadge('خلصت', Tone.ok, dense: true),
         ]),
         const SizedBox(height: 6),
         Wrap(spacing: 14, runSpacing: 4, children: [
-          Text('القسط الشهري ${fmtMoney(monthly)}', key: const Key('instMonthly'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          if (single) Text('القسط الشهري ${fmtMoney(monthlyOf(plans.first))}',
+            key: const Key('instMonthly'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           Text('آخر قسط اتدفع ${paidDates.isEmpty ? '—' : '${paidDates.last.year}-${paidDates.last.month.toString().padLeft(2, '0')}-${paidDates.last.day.toString().padLeft(2, '0')}'}',
             key: const Key('instLastPaid'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          Text('فاضل ${unpaid.length} ${unpaid.length == 1 ? 'شهر' : 'شهور'}', key: const Key('instRemainingMonths'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          Text('المتبقي من التقسيط ${fmtMoney(remaining)}', key: const Key('instRemainingMoney'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: remaining > 0 ? Brand.danger : Brand.ok)),
-          // لو حساب العميل فيه أكتر من خطة التقسيط (فواتير آجلة أو رصيد افتتاحي) بنقولها صريحة
-          // عشان مايقارنش رقم الخطة برقم الحساب كله ويحسبها غلطة.
-          if (accountRemaining != remaining)
+          Text('فاضل $totalUnpaidRows ${totalUnpaidRows == 1 ? 'قسط' : 'أقساط'}', key: const Key('instRemainingMonths'),
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(single ? 'المتبقي من التقسيط ${fmtMoney(totalRemaining)}' : 'إجمالي المتبقي في كل الخطط ${fmtMoney(totalRemaining)}',
+            key: const Key('instRemainingMoney'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800,
+              color: totalRemaining > 0 ? Brand.danger : Brand.ok)),
+          if (!single) Text('متأخر $totalLate', key: const Key('instLateCount'),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: totalLate > 0 ? Brand.danger : Brand.ok)),
+          // لو حساب العميل فيه أكتر من الخطط (رصيد افتتاحي أو فواتير نقدي) بنقولها صريحة
+          if (accountRemaining != totalRemaining)
             Text('الحساب كله ${fmtMoney(accountRemaining)}', key: const Key('instAccountRemaining'), style: TextStyle(fontSize: 11, color: mutedText(context))),
         ]),
-        const SizedBox(height: 6),
-        Container(height: 26, padding: const EdgeInsets.symmetric(horizontal: 6), decoration: BoxDecoration(color: headBg(context), borderRadius: BorderRadius.circular(6)),
-          child: Row(children: [
-            cell('#', flex: 1, color: headFg(context), bold: true),
-            cell('المبلغ', flex: 3, color: headFg(context), bold: true),
-            cell('الاستحقاق', flex: 3, color: headFg(context), bold: true),
-            cell('اتدفع في', flex: 3, color: headFg(context), bold: true),
-            cell('الحالة', flex: 2, color: headFg(context), bold: true),
-          ])),
-        for (final r in rows) Container(
-          key: Key('instRow-${r['seq']}'),
-          height: 28, padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.5)))),
-          child: Row(children: [
-            cell('${r['seq']}', flex: 1),
-            cell(fmtMoney((r['amountPiasters'] as num?)?.toInt() ?? 0), flex: 3, bold: true),
-            cell(day(r['dueAt']), flex: 3),
-            cell(day(r['paidAt']), flex: 3, color: r['paidAt'] == null ? mutedText(context) : Brand.ok),
-            Expanded(flex: 2, child: Center(child: r['paidAt'] != null
-              ? const StatusBadge('مدفوع', Tone.ok, dense: true)
-              : (r['late'] == true || (DateTime.tryParse('${r['dueAt']}')?.isBefore(today) ?? false))
-                ? const StatusBadge('متأخر', Tone.bad, dense: true)
-                : const StatusBadge('جاي', Tone.mute, dense: true))),
-          ])),
+        // الخطط تحت بعض؛ لو أكتر من خطة، البلوكات بتتزحلق جوه ارتفاع محدود والإجمالي فوق بيفضل ظاهر
+        if (single)
+          planBlock(plans.first, 0)
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 430),
+            child: Scrollbar(child: SingleChildScrollView(child: Column(children: [
+              for (var i = 0; i < plans.length; i++) planBlock(plans[i], i),
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text(
+                'الخطط تحت بعض — نزّل جوه البلوك تشوف الـ${plans.length} خطط، والإجمالي فوق بيفضل زي ما هو.',
+                key: const Key('instPlansHint'), style: TextStyle(fontSize: 11, color: mutedText(context)))),
+            ]))),
+          ),
       ]),
     );
   }
