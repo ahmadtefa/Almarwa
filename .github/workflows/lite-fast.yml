@@ -13,6 +13,11 @@ on:
       - 'backend/**'
       - '.github/workflows/lite-fast.yml'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the built Setup as a prerelease (off unless asked for)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -101,9 +106,10 @@ jobs:
           retention-days: 7
 
       - name: Publish the prerelease
-        # A fast build publishes itself so a small change reaches the shop without a manual step.
-        # It is still a prerelease, and its notes say it is not the proven Setup.
-        if: github.ref == 'refs/heads/instinct/lite-final' || github.event_name == 'workflow_dispatch'
+        # A fast build never publishes itself: the shop's download page must only ever hold a
+        # build the owner chose, and a leftover automatic prerelease reads as a second version
+        # of the program. It is published only when the dispatch asks for it by name.
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

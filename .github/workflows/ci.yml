@@ -1,5 +1,12 @@
 name: CI
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the built Setup as a prerelease (off unless asked for)'
+        type: boolean
+        default: false
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -573,9 +580,10 @@ jobs:
           retention-days: 7
 
       - name: Publish the prerelease
-        # Only a deliberate dispatch publishes from this workflow: a push already publishes the
-        # fast build, and two different binaries must never sit under one tag.
-        if: github.event_name == 'workflow_dispatch'
+        # Nothing publishes by itself: a run of CI proves the Setup, and publishing is a
+        # separate, deliberate decision made by the owner - the shop's download page must
+        # only ever hold a build that was chosen, never one that a green run left behind.
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
