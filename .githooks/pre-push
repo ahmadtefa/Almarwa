@@ -1,0 +1,54 @@
+#!/bin/sh
+# What a push has to pass before it leaves this machine.
+#
+# Each gate here exists because the thing it checks reached a build: English a
+# person could read with no Arabic beside it, and a mechanical-quality score that
+# had quietly fallen while everyone was looking at features. Both are cheap to
+# run and both fail loudly.
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+set -u
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+
+failed=0
+
+# 1) English text a person can read with no Arabic beside it.
+if [ -f tool/english_ui/bin/find_english_ui.dart ] && command -v dart >/dev/null 2>&1; then
+  echo "pre-push: looking for English text in the UI…"
+  if ! ( cd tool/english_ui && dart pub get >/dev/null 2>&1 && dart run bin/find_english_ui.dart ../../lib ); then
+    echo "pre-push: English a person can read has no Arabic beside it. Translate it, or put the Arabic beside it." >&2
+    failed=1
+  fi
+else
+  echo "pre-push: skipped the English-text check (no dart on PATH, or the finder is not in this repository)."
+fi
+
+# 2) desloppify's mechanical score must not fall below the floor.
+if command -v desloppify >/dev/null 2>&1 && [ -f tool/quality-floor.txt ] && command -v python3 >/dev/null 2>&1; then
+  echo "pre-push: desloppify…"
+  desloppify scan --no-badge >/dev/null 2>&1 || true
+  if ! python3 - "$root" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+state = root / '.desloppify' / 'query.json'
+floor_file = root / 'tool' / 'quality-floor.txt'
+if not state.exists():
+    print('pre-push: no desloppify state was written, so the score is unknown.', file=sys.stderr)
+    sys.exit(1)
+score = json.loads(state.read_text()).get('objective_score')
+floor = float(floor_file.read_text().strip())
+print(f'pre-push: desloppify objective {score} (floor {floor})')
+sys.exit(0 if score is not None and float(score) >= floor else 1)
+PY
+  then
+    echo "pre-push: the mechanical score fell below the floor in tool/quality-floor.txt." >&2
+    echo "pre-push: fix what fell, or lower the floor on purpose in a commit that says why." >&2
+    failed=1
+  fi
+else
+  echo "pre-push: skipped the desloppify check (no desloppify on PATH, or no floor file)."
+fi
+
+exit $failed
