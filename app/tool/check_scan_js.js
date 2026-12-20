@@ -92,5 +92,63 @@ check('إطار مش واضح', scan.decode(noise) === null);
 const bad = scan.decode(frame('6221077033018', 720, 182));
 check('باركود برقم تحقق غلط مايتقراش', bad === null, bad && bad.text);
 
+// ٦) الحتة اللي الكود فيها مش في نص الصورة: كل محاولة (فوق/وسط/تحت) بتقرا شريطها.
+// ده اللي كان بيوقع القراءة على الموبايل: الكود فوق الشاشة أو تحت، وقارئ ZXing بيعيّن نص الصورة.
+function frameAt(digits13, width, height, centerY, opts) {
+  const bits = ean13Bits(digits13);
+  const barWidth = (opts && opts.barWidth) || Math.round(width * 0.55);
+  const barHeight = (opts && opts.barHeight) || Math.round(height * 0.18);
+  const margin = Math.round(barWidth * 0.08);
+  const mod = Math.max(1, Math.floor((barWidth - margin * 2) / bits.length));
+  const data = new Uint8ClampedArray(width * height * 4).fill((opts && opts.inverted) ? 0 : 255);
+  for (let i = 3; i < data.length; i += 4) data[i] = 255;
+  const x0 = Math.round((width - barWidth) / 2);
+  const y0 = Math.round(centerY - barHeight / 2);
+  for (let x = 0; x < barWidth; x++) {
+    const index = Math.floor((x - margin) / mod);
+    const dark = index >= 0 && index < bits.length && bits[index] === '1';
+    if (!dark) continue;
+    for (let y = 0; y < barHeight; y++) {
+      const px = x0 + x, py = y0 + y;
+      if (px < 0 || py < 0 || px >= width || py >= height) continue;
+      const i = (py * width + px) * 4;
+      const v = (opts && opts.inverted) ? 255 : 0;
+      data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+    }
+  }
+  return { data: data, width: width, height: height };
+}
+
+const W = 720, H = 1280;
+const top = frameAt(ean, W, H, Math.round(H * 0.12));
+const bottom = frameAt(ean, W, H, Math.round(H * 0.88));
+const middle = frameAt(ean, W, H, Math.round(H * 0.5));
+const tiny = frameAt(ean, W, H, Math.round(H * 0.5), { barWidth: Math.round(W * 0.35) });
+const inverted = frameAt(ean, W, H, Math.round(H * 0.5), { inverted: true });
+
+const byAttempt = (frame, name) => {
+  for (let a = 0; a < scan.attempts.length; a++) {
+    const hit = scan.decode(frame, a);
+    if (hit && hit.text === ean) return hit.region;
+  }
+  return null;
+};
+
+check('كود فوق الشاشة بيتقرا', byAttempt(top, 'top') !== null, byAttempt(top, 'top'));
+check('كود تحت الشاشة بيتقرا', byAttempt(bottom, 'bottom') !== null, byAttempt(bottom, 'bottom'));
+check('كود في النص بيتقرا', byAttempt(middle, 'middle') !== null, byAttempt(middle, 'middle'));
+check('كود صغير (٣٥٪ من العرض) بيتقرا', byAttempt(tiny, 'tiny') !== null, byAttempt(tiny, 'tiny'));
+check('كود أبيض على أسود بيتقرا', byAttempt(inverted, 'inverted') !== null, byAttempt(inverted, 'inverted'));
+check('كل محاولة لوحدها رخيصة (أقل من ١٥٠ مللي)', (function () {
+  const t0 = Date.now();
+  for (let a = 0; a < scan.attempts.length; a++) scan.decode(middle, a);
+  const per = (Date.now() - t0) / scan.attempts.length;
+  return per < 150;
+})(), 'متوسط ' + (function () {
+  const t0 = Date.now();
+  for (let a = 0; a < scan.attempts.length; a++) scan.decode(middle, a);
+  return ((Date.now() - t0) / scan.attempts.length).toFixed(1) + ' مللي/إطار';
+})());
+
 console.log(failures === 0 ? 'كل الفحوصات نجحت' : failures + ' فحص فشل');
 process.exit(failures === 0 ? 0 : 1);

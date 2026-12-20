@@ -33,7 +33,7 @@ extension type _Detected._(JSObject _) implements JSObject {
 @JS('almarwaScan')
 extension type _JsScan._(JSObject _) implements JSObject {
   external static bool available();
-  external static JSAny? decode(JSObject imageData);
+  external static JSAny? decode(JSObject imageData, int attempt);
 }
 
 /// اسم خطأ المتصفح كما هو (NotAllowedError, NotFoundError, NotReadableError…) عشان الرسالة تقول السبب الحقيقي.
@@ -127,7 +127,12 @@ class WebCameraEngine implements CameraEngine {
       ..setAttribute('playsinline', 'true')
       ..style.width = '100%'
       ..style.height = '100%'
-      ..style.objectFit = 'cover';
+      ..style.objectFit = 'cover'
+      // Flutter بتحط العنصر جوه حاوية من غير مقاس في بعض الحالات، والفيديو بيطلع أسود:
+      // التثبيت المطلق ده بيخلي الصورة تملأ الشاشة على الموبايل.
+      ..style.position = 'absolute'
+      ..style.left = '0'
+      ..style.top = '0';
     if (!_registered) {
       ui_web.platformViewRegistry.registerViewFactory(_viewType, (int _) => video);
       _registered = true;
@@ -172,6 +177,11 @@ class WebCameraEngine implements CameraEngine {
     var reader = native != null ? 'video' : 'js';
     var busy = false;
     var frames = 0, reads = 0, notReady = 0;
+    // كل إطار بيجرّب حتة واحدة من الصورة (نص/فوق/وسط/تحت/مدوّر/معكوس): الإطار يفضل رخيص،
+    // والدورة كلها بتخلص في أقل من ثانية ونص.
+    var attempt = 0;
+    var region = '';
+    var frameSize = '';
     var throwsInARow = 0, emptyInARow = 0;
     String? lastError;
     var found = false;
@@ -200,11 +210,16 @@ class WebCameraEngine implements CameraEngine {
           canvas.height = box[5];
           ctx!.drawImage(video, box[0], box[1], box[2], box[3], 0, 0, box[4], box[5]);
           final frame = ctx.getImageData(0, 0, box[4], box[5]);
-          final hit = _JsScan.decode(frame);
+          frameSize = '${box[4]}×${box[5]}';
+          region = const ['نص', 'فوق', 'وسط', 'تحت', 'مدوّر', 'معكوس'][attempt % 6];
+          final hit = _JsScan.decode(frame, attempt);
+          attempt++;
           reads++;
           throwsInARow = 0;
           if (hit != null && !hit.isUndefinedOrNull) {
-            final text = (hit as JSObject).getProperty('text'.toJS);
+            final where = (hit as JSObject).getProperty('region'.toJS);
+            if (where.isDefinedAndNotNull) region = (where as JSString).toDart;
+            final text = hit.getProperty('text'.toJS);
             if (text.isDefinedAndNotNull) code = (text as JSString).toDart.trim();
           }
         } else {
@@ -260,6 +275,8 @@ class WebCameraEngine implements CameraEngine {
             notReady: notReady,
             reads: reads,
             reader: _readerLabel(reader),
+            frame: frameSize,
+            region: region,
             lastError: lastError,
             found: found,
           ));

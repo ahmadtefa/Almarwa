@@ -245,20 +245,25 @@ void main() {
 
     test('قص الإطار: نص الصورة وبعرض ٧٢٠ بالكتير، وما بيكبرش صورة صغيرة', () {
       // 1920×1080: عرض 720، الشريط 45% من الارتفاع في النص
-      expect(cameraCaptureBox(1920, 1080), [0, 297, 1920, 486, 720, 182]);
-      // 640×480 أصغر من 720 فمش بيتكبر
-      expect(cameraCaptureBox(640, 480), [0, 132, 640, 216, 640, 216]);
+      // الإطار كامل بدقته (مش شريط ٤٥٪ من النص زي الأول)، والتصغير لحد ١٢٨٠ بس
+      expect(cameraCaptureBox(1920, 1080), [0, 0, 1920, 1080, 1280, 720]);
+      expect(cameraCaptureBox(640, 480), [0, 0, 640, 480, 640, 480]);
       // لسه من غير مقاس: مفيش إطار
       expect(cameraCaptureBox(0, 0), [0, 0, 0, 0, 0, 0]);
-      expect(cameraCaptureBox(720, 1280), [0, 352, 720, 576, 720, 576]);
+      expect(cameraCaptureBox(720, 1280), [0, 0, 720, 1280, 720, 1280]);
     });
 
-    test('سطر التشخيص بيقول الأنواع اللي المتصفح قبلها وعدد المحاولات وآخر خطأ', () {
-      const d = ScanDiagnostics(formats: 'ean_13, code_128', attempts: 12, notReady: 3, reads: 0, lastError: 'InvalidStateError');
+    test('سطر التشخيص بيقول الأنواع ومقاس الإطار والمحاولة والحتة وآخر خطأ', () {
+      const d = ScanDiagnostics(formats: 'ean_13, code_128', attempts: 12, notReady: 3, reads: 0,
+        frame: '1280×720', region: 'فوق', lastError: 'InvalidStateError');
       expect(d.line, contains('ean_13, code_128'));
       expect(d.line, contains('12'));
       expect(d.line, contains('InvalidStateError'));
-      expect(d.line, isNot(contains('— ·')));   // فيه خطأ: مفيش شرطة فاضية مكانه
+      // مقاس الإطار اللي بيتقرا فعلاً والحتة اللي بتتجرّب: من غيرهم أي شكوى من الموبايل
+      // كانت بتخلينا نخمّن
+      expect(d.line, contains('1280×720'));
+      expect(d.line, contains('فوق'));
+      expect(d.line, isNot(contains('إطار: —')));
       // من غير خطأ ومن الكانفس
       const ok = ScanDiagnostics(formats: 'ean_13', attempts: 5, reads: 5, reader: 'canvas');
       expect(ok.line, contains('canvas'));

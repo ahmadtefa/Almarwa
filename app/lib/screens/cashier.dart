@@ -319,9 +319,17 @@ class _CashierScreenState extends State<CashierScreen> {
     _refocus();
   }
 
-  /// Adds an item; weight items ask for the weight in kg first.
+  /// بيرجّع المؤشر لخانة المسح — على الديسكتوب بس.
+  /// على الموبايل الخانة ماسكة الفوكس معناها كيبورد مفتوح بيغطي نص الشاشة، وكان بيرجع لوحده
+  /// بعد كل صنف حتى لو الكاشير قفله. فالفوكس على الموبايل بيتفتح بس لما الكاشير يلمس الخانة.
   void _refocus() {
-    if (mounted) focus.requestFocus();
+    if (mounted && !_narrow) focus.requestFocus();
+  }
+
+  /// بيقفل الكيبورد من غير ما يلمس حاجة تانية (زرار تصغير الكيبورد أو لمسة بره الخانة).
+  void _dismissKeyboard() {
+    if (focus.hasFocus) focus.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
   }
 
   Future<void> _addItem(Map<String, dynamic> i) async {
@@ -543,6 +551,8 @@ class _CashierScreenState extends State<CashierScreen> {
       await _manualCode('قراءة الباركود بالكاميرا شغالة في نسخة الويب بس. امسح بالماسح أو اكتب الكود في الخانة.');
       return;
     }
+    // الكيبورد بيتقفل قبل ما الكاميرا تفتح: الكاميرا على كامل الشاشة، والكيبورد كان بيفضل مفتوح تحتها
+    _dismissKeyboard();
     // الكاميرا شغالة على كامل الشاشة، وبتفضل شغالة بعد كل صنف: الكاشير بيمسح صنف ورا صنف ويقفلها بنفسه
     final unknown = await Navigator.of(context).push<String>(MaterialPageRoute<String>(fullscreenDialog: true, builder: (_) => CameraScanPage(
       makeEngine: () async => available,
@@ -1045,7 +1055,12 @@ class _CashierScreenState extends State<CashierScreen> {
         const SingleActivator(LogicalKeyboardKey.numpadSubtract, control: true): () => _stepLast(-1),
         const SingleActivator(LogicalKeyboardKey.delete, control: true): _removeLast,
       },
-      child: LayoutBuilder(builder: (context, box) {
+      // لمسة في أي حتة برّه خانة المسح بتقفل الكيبورد (وزرار تصغير الكيبورد بيرجّع الفوكس للخانة
+      // على الموبايل، فمن غير ده كان بيفضل مفتوح مهما عمل).
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissKeyboard,
+        child: LayoutBuilder(builder: (context, box) {
         const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
         _narrow = box.maxWidth < 700; // phone: one column, nothing wider than the screen
         if (_narrow) return Container(
@@ -1087,6 +1102,7 @@ class _CashierScreenState extends State<CashierScreen> {
         if (box.maxWidth >= minW) return body;
         return SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: minW, height: box.maxHeight, child: body));
       }),
+      ),
     );
   }
 
@@ -1218,7 +1234,7 @@ class _CashierScreenState extends State<CashierScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Row(children: [
               Expanded(child: TextField(
-                key: const Key('scan'), controller: scan, focusNode: focus, autofocus: true,
+                key: const Key('scan'), controller: scan, focusNode: focus, autofocus: !_narrow,
                 style: const TextStyle(fontSize: 22),
                 decoration: InputDecoration(
                   hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',

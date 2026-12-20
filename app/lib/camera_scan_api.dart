@@ -19,21 +19,19 @@ List<String> cameraFormatsToAsk(Iterable<String> supported) {
   return [for (final f in cameraScanFormats) if (have.contains(f)) f];
 }
 
-/// إطار القراءة: نص الصورة بعرض ٧٢٠ بيكسل بالكتير، أسرع وأثبت من الإطار الكامل.
+/// إطار القراءة: الصورة كلها، بعرض ١٢٨٠ بيكسل بالكتير.
+///
+/// قبل كده كنا بناخد شريط ٤٥٪ من نص الصورة ونصغّره لعرض ٧٢٠، والاتنين كانوا بيضيّعوا الكود:
+/// الكود اللي فوق أو تحت الشريط ماكانش بيتشاف خالص، والتصغير كان بيخلّي الوحدة الواحدة في الباركود
+/// أقل من بيكسل. دلوقتي الشاشة بتبعت الإطار كامل بدقته (لحد ١٢٨٠)، والبحث عن مكان الكود بيتعمل
+/// في الجافاسكريبت (نص/فوق/وسط/تحت/مدوّر/معكوس) إطار ورا إطار.
 /// بيرجّع [sx, sy, sw, sh, dw, dh]، وكله أصفار لو الفيديو لسه من غير مقاس.
 List<int> cameraCaptureBox(int videoWidth, int videoHeight) {
   if (videoWidth <= 0 || videoHeight <= 0) return const [0, 0, 0, 0, 0, 0];
-  const maxWidth = 720;
+  const maxWidth = 1280;
   final dw = videoWidth > maxWidth ? maxWidth : videoWidth;
-  final scale = dw / videoWidth;
-  var sh = (videoHeight * 0.45).round();
-  if (sh < 1) sh = 1;
-  if (sh > videoHeight) sh = videoHeight;
-  var dh = (sh * scale).round();
-  if (dh < 1) dh = 1;
-  if (dh > sh) dh = sh;
-  final sy = ((videoHeight - sh) / 2).round();
-  return [0, sy, videoWidth, sh, dw, dh];
+  final dh = (videoHeight * dw / videoWidth).round().clamp(1, videoHeight);
+  return [0, 0, videoWidth, videoHeight, dw, dh];
 }
 
 /// حالة مسار القراءة كما هي على الشاشة: بتظهر في شريط صغير لو لسه مفيش قراءة بعد ٥ ثواني،
@@ -45,6 +43,8 @@ class ScanDiagnostics {
     this.notReady = 0,
     this.reads = 0,
     this.reader = 'فيديو',
+    this.frame = '',
+    this.region = '',
     this.lastError,
     this.found = false,
   });
@@ -59,13 +59,18 @@ class ScanDiagnostics {
   final int reads;
   /// من فين بنقرا: «فيديو» أو «canvas».
   final String reader;
+  /// مقاس الإطار اللي بيتقرا فعلاً (عرض×ارتفاع) — رقم حقيقي من الجهاز، مش تقدير.
+  final String frame;
+  /// الحتة اللي بتتجرّب في الإطار ده: نص/فوق/وسط/تحت/مدوّر/معكوس.
+  final String region;
   /// آخر اسم خطأ من المتصفح، زي NotSupportedError أو InvalidStateError.
   final String? lastError;
   /// اتقرا باركود خلاص: الشريط بيختفي.
   final bool found;
 
   /// السطر اللي بيتعرض على الشاشة.
-  String get line => 'أنواع: ${formats.isEmpty ? '—' : formats} · محاولات: $attempts · قارئ: $reader · آخر خطأ: ${lastError ?? '—'}';
+  String get line => 'أنواع: ${formats.isEmpty ? '—' : formats} · إطار: ${frame.isEmpty ? '—' : frame}'
+      ' · محاولات: $attempts · قارئ: $reader${region.isEmpty ? '' : ' ($region)'} · آخر خطأ: ${lastError ?? '—'}';
 }
 
 /// آخر حالة من محرك الكاميرا، وبتتعرض في شريط التشخيص على شاشة الكاميرا.

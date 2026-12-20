@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: backend/package-lock.json }
       - run: node ../installer/check-coexist.mjs
+      # قارئ الباركود بالجافاسكريبت (ZXing) اللي شاشة الكاميرا بتستخدمه: بيتفحص هنا على
+      # باركود حقيقي مولّد، في النص وفوق وتحت وصغير ومعكوس — مش على صورة مثالية بس.
+      - name: Camera barcode decoder (ZXing) on a real generated barcode
+        run: node ../app/tool/check_scan_js.js
       - run: npm ci
       - run: npx prisma db push --skip-generate
       - run: npm run build
