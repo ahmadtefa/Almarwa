@@ -28,13 +28,14 @@ Color toneColor(Tone t, {bool dark = false}) => dark
         Tone.ok => const Color(0xFF4ADE80),
         Tone.bad => const Color(0xFFF87171),
         Tone.warn => const Color(0xFFFBBF24),
-        Tone.mute => const Color(0xFF9CA3AF),
+        Tone.mute => const Color(0xFFC7D3E3),
       }
     : switch (t) {
         Tone.ok => Brand.ok,
         Tone.bad => Brand.danger,
         Tone.warn => Brand.warn,
-        Tone.mute => Brand.mute,
+        // الرمادي الفاتح كان بيتقرا بصعوبة على الشاشة وعلى الطبعات؛ بقى أغمق وبيتحسب في تست التباين
+        Tone.mute => const Color(0xFF4B5563),
       };
 
 /// The same, decided from the widget's own theme.
@@ -44,7 +45,7 @@ Color toneColorOf(BuildContext c, Tone t) => toneColor(t, dark: _isDark(c));
 Color mutedText(BuildContext c) => _isDark(c) ? const Color(0xFFB9C6D8) : Brand.textSecondary;
 
 /// Even smaller print: row numbers, hints.
-Color faintText(BuildContext c) => _isDark(c) ? const Color(0xFFA3B2C7) : const Color(0xFF5B6472);
+Color faintText(BuildContext c) => _isDark(c) ? const Color(0xFFB9C6D8) : const Color(0xFF4B5563);
 
 /// The header strip of a table.
 Color headBg(BuildContext c) => _isDark(c) ? const Color(0xFF1F3A5C) : Brand.soft;
