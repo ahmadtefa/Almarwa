@@ -12,6 +12,9 @@ import 'table.dart';
 class InvoicesScreen extends StatefulWidget {
   const InvoicesScreen({super.key, required this.api});
   final Api api;
+  /// The table sizes its columns to the window; the invoice's status is the leftmost
+  /// column, so a page wider than the window would hide it.
+  static const double minPageWidth = 760;
   @override
   State<InvoicesScreen> createState() => _InvoicesScreenState();
 }

@@ -31,6 +31,15 @@ import 'kayan.dart' show KayanScreen, KayanStatusChip;
 import 'stores.dart';
 import 'ui.dart';
 
+/// The minimum width a screen asks for. A screen that lays itself out for the window it is
+/// given asks for little, so its leftmost column (the statement's numbers, the invoice's
+/// status) stays on screen; every other screen keeps the 900 it was built around.
+double pageMinWidth(Widget page) {
+  if (page is PartiesScreen) return PartiesScreen.minPageWidth;
+  if (page is InvoicesScreen) return InvoicesScreen.minPageWidth;
+  return 900;
+}
+
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.api, required this.onLogout, this.prefs});
   final Api api;
@@ -407,7 +416,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           if (!topMode) const MenuHandle(),
           if (!topMode && menuPrefs.hidden && alertsIdx >= 0) Container(color: Brand.navy, child: bell()),
           // keyed on the activity: switching rebuilds every screen from nothing, so no old row or total can stay
-          Expanded(child: KeyedSubtree(key: ValueKey('activity-${api.activityId}'), child: MinSizeScroll(child: pages[i].$3))),
+          // A page asks for the minimum width it actually needs: the statement and the
+          // invoice table lay themselves out for the window they are given, and asking for
+          // 900 in an ~810-wide body cut their left column (the numbers, the status) off.
+          Expanded(child: KeyedSubtree(key: ValueKey('activity-${api.activityId}'),
+            child: MinSizeScroll(minW: pageMinWidth(pages[i].$3), child: pages[i].$3))),
       ])),
       ]),
     );

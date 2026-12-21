@@ -38,6 +38,10 @@ class PartiesScreen extends StatefulWidget {
   const PartiesScreen({super.key, required this.api, this.kind = 'CUSTOMER'});
   final Api api;
   final String kind;
+  /// The page lays itself out for the window it is given, so it asks for little: the
+  /// statement's own numbers sit at the left edge, and a page wider than the window
+  /// pushes them off the screen.
+  static const double minPageWidth = 760;
   @override
   State<PartiesScreen> createState() => _PartiesScreenState();
 }
