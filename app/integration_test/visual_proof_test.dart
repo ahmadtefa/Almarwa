@@ -151,13 +151,22 @@ void main() {
       await tester.tap(customerRow.first);
       await tester.pumpAndSettle(const Duration(seconds: 2));
     }
+    // The schedule sits below the customer's header: scroll the statement so the
+    // instalments themselves are on the shot, not only the plan's summary line.
+    final planTab = find.byKey(const Key('instTab-0'));
+    if (planTab.evaluate().isNotEmpty) {
+      await tester.drag(planTab.first, const Offset(0, -260));
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+    }
     await _shot(tester, 'customer-instalments');
     await closeDialog();
 
     await openPage('فواتير البيع', Icons.receipt_long, find.byKey(const Key('qNumber')));
     // The sale that came back says so on the invoice itself: open it, so the shot
     // shows the return against the invoice and not only the list row.
-    final saleRow = find.byKey(const Key('sale-1'));
+    // The seed writes the instalment sale first and the sale that comes back second,
+    // so the returned invoice is 2.
+    final saleRow = find.byKey(const Key('sale-2'));
     if (await _waitFor(tester, saleRow, seconds: 10)) {
       await tester.tap(saleRow.first);
       await tester.pumpAndSettle(const Duration(seconds: 2));
