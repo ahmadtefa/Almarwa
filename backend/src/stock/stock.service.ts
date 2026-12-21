@@ -42,12 +42,16 @@ export class StockService {
   }
 
   /**
-   * Goods coming back from a customer re-enter at the shelf's CURRENT average cost, so the average does not move:
-   * the return is worth what the goods are worth today, not what they cost on the day of the sale. Buying since then
-   * may have raised or lowered the average, and the return must not quietly re-price the whole shelf.
+   * Goods coming back from a customer re-enter at the cost they LEFT with (the sale line's snapshot), not at today's average,
+   * and the item's average is recalculated with them. [unitCostBase] is per base unit (per kg for weighed items).
    */
-  async returnFromSale(tx: Prisma.TransactionClient, itemId: number, qty: number, userId: number, note: string, refSaleId: number) {
+  async returnFromSale(tx: Prisma.TransactionClient, itemId: number, qty: number, unitCostBase: number, userId: number, note: string, refSaleId: number) {
+    const rows = await tx.$queryRaw<{ stock: number; costPiasters: number }[]>`SELECT stock, "costPiasters" FROM "Item" WHERE id = ${itemId} AND "activityId" = ${act()} FOR UPDATE`;
+    const cur = rows[0];
     await this.move(tx, itemId, 'RETURN', qty, userId, note, refSaleId);
+    if (!cur) return;
+    const newCost = cur.stock + qty > 0 ? Math.round((cur.stock * cur.costPiasters + qty * unitCostBase) / (cur.stock + qty)) : Math.round(unitCostBase);
+    if (newCost !== cur.costPiasters) await tx.item.update({ where: { id: itemId }, data: { costPiasters: newCost } });
   }
 
   /** FEFO: the batch expiring first is sold first. Stock older than batch tracking has no batch and is skipped. */
