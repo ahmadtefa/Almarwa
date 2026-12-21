@@ -151,12 +151,17 @@ void main() {
       await tester.tap(customerRow.first);
       await tester.pumpAndSettle(const Duration(seconds: 2));
     }
-    // The schedule sits below the customer's header: scroll the statement so the
-    // instalments themselves are on the shot, not only the plan's summary line.
-    final planTab = find.byKey(const Key('instTab-0'));
-    if (planTab.evaluate().isNotEmpty) {
-      await tester.drag(planTab.first, const Offset(0, -260));
-      await tester.pumpAndSettle(const Duration(seconds: 2));
+    // The schedule sits below the customer's header: scroll the statement itself so the
+    // instalments are on the shot, not only the plan's summary line. Moving the statement's
+    // own scroll position is exact, where a drag over the block could land on a chip.
+    final block = find.byKey(const Key('instalmentsBlock'));
+    if (block.evaluate().isNotEmpty) {
+      final scrollable = find.ancestor(of: block, matching: find.byType(Scrollable));
+      if (scrollable.evaluate().isNotEmpty) {
+        final position = tester.state<ScrollableState>(scrollable.first).position;
+        position.jumpTo((position.pixels + 150).clamp(0, position.maxScrollExtent));
+        await tester.pumpAndSettle(const Duration(seconds: 1));
+      }
     }
     await _shot(tester, 'customer-instalments');
     await closeDialog();
