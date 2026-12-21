@@ -381,11 +381,12 @@ jobs:
           # data on them: a customer paying by instalments, and a sale that came back.
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/shift/open -Headers $h -ContentType 'application/json' -Body '{"floatPiasters":0}' | Out-Null
           # A down payment smaller than the invoice: instalments need a remainder to split.
+          # The item sells at 65 and its instalment price is 65 x 1.30 = 84.50, so 20 down leaves 64.50 to split.
           try {
             $instSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
               partyId = $cust.id
               installmentMonths = 6
-              cashPiasters = 10000
+              cashPiasters = 2000
               lines = @(@{ itemId = $ids[0]; qty = 1; priceList = 'INSTALMENT' })
               installments = @{ count = 6; every = 'MONTH'; firstDueAt = (Get-Date).AddDays(30).ToString('yyyy-MM-dd') }
             } | ConvertTo-Json -Depth 8)
