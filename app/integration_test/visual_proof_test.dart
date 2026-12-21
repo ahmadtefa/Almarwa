@@ -135,6 +135,28 @@ void main() {
 
     await fourScreens('');
 
+    // ---- the two screens the owner asked to see with data on them: a customer
+    // paying by instalments, and a sale that came back.
+    await openPage('العملاء', Icons.people_alt_outlined, find.byKey(const Key('addParty')));
+    final installmentTab = find.byKey(const Key('tabInstallment'));
+    if (installmentTab.evaluate().isNotEmpty) {
+      await tester.tap(installmentTab.first);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+    }
+    final customerRow = find.byWidgetPredicate((w) {
+      final k = w.key;
+      return k is ValueKey<String> && k.value.startsWith('party-');
+    });
+    if (customerRow.evaluate().isNotEmpty) {
+      await tester.tap(customerRow.first);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+    }
+    await _shot(tester, 'customer-instalments');
+    await closeDialog();
+
+    await openPage('فواتير البيع', Icons.receipt_long, find.byKey(const Key('qNumber')));
+    await _shot(tester, 'sale-with-return');
+
     // ---- the same four in the dark theme
     final themeBtn = find.byKey(const Key('themeBtn'));
     expect(themeBtn.evaluate().isNotEmpty, isTrue, reason: 'the theme switch is not on screen');

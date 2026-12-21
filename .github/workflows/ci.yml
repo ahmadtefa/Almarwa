@@ -373,11 +373,32 @@ jobs:
           foreach ($i in $items) { $ids += (Invoke-RestMethod -Method Post -Uri http://localhost:3100/items -Headers $h -ContentType 'application/json' -Body ($i | ConvertTo-Json)).id }
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[0]; qty = 40 } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[1]; qty = 4 } | ConvertTo-Json) | Out-Null
-          Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'أحمد عبد الرحمن'; phone = '01001234567'; kind = 'CUSTOMER' } | ConvertTo-Json) | Out-Null
+          $cust = Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'أحمد عبد الرحمن'; phone = '01001234567'; kind = 'CUSTOMER' } | ConvertTo-Json)
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/users -Headers $h -ContentType 'application/json' -Body (@{ username = 'mohamed'; password = 'Cashier-2026!'; fullName = 'محمد سيد'; role = 'CASHIER' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Put -Uri http://localhost:3100/setup/shop -Headers $h -ContentType 'application/json' -Body (@{ shopName = 'سوبر ماركت المروه'; shopAddress = 'شارع الجمهورية، المنيا'; shopPhone = '01001234567' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/setup/finish -Headers $h -ContentType 'application/json' -Body '{}' | Out-Null
-          Write-Host "seeded 3 items, a customer and a cashier"
+          # The two screens the owner asked to see are only worth photographing with
+          # data on them: a customer paying by instalments, and a sale that came back.
+          Invoke-RestMethod -Method Post -Uri http://localhost:3100/shift/open -Headers $h -ContentType 'application/json' -Body '{"floatPiasters":0}' | Out-Null
+          $instSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
+            partyId = $cust.id
+            installmentMonths = 6
+            lines = @(@{ itemId = $ids[0]; qty = 1; priceList = 'INSTALMENT' })
+            installments = @{ count = 6; every = 'MONTH'; firstDueAt = (Get-Date).AddDays(30).ToString('yyyy-MM-dd') }
+          } | ConvertTo-Json -Depth 8)
+          Write-Host "ok  instalment sale $($instSale.number)"
+          $cashSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
+            lines = @(@{ itemId = $ids[1]; qty = 1 })
+            cashPiasters = 3800
+          } | ConvertTo-Json -Depth 8)
+          $lineId = @($cashSale.lines)[0].id
+          $back = Invoke-RestMethod -Method Post -Uri "http://localhost:3100/sales/$($cashSale.number)/return" -Headers $h -ContentType 'application/json' -Body (@{
+            lines = @(@{ saleLineId = $lineId; qty = 1 })
+            reason = 'عيب صناعة'
+            method = 'CASH'
+          } | ConvertTo-Json -Depth 8)
+          Write-Host "ok  sale $($cashSale.number) returned"
+          Write-Host "seeded 3 items, a customer, an instalment sale and a return, and a cashier"
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
         working-directory: app
