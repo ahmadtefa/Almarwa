@@ -380,24 +380,30 @@ jobs:
           # The two screens the owner asked to see are only worth photographing with
           # data on them: a customer paying by instalments, and a sale that came back.
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/shift/open -Headers $h -ContentType 'application/json' -Body '{"floatPiasters":0}' | Out-Null
-          $instSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
-            partyId = $cust.id
-            installmentMonths = 6
-            lines = @(@{ itemId = $ids[0]; qty = 1; priceList = 'INSTALMENT' })
-            installments = @{ count = 6; every = 'MONTH'; firstDueAt = (Get-Date).AddDays(30).ToString('yyyy-MM-dd') }
-          } | ConvertTo-Json -Depth 8)
-          Write-Host "ok  instalment sale $($instSale.number)"
-          $cashSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
-            lines = @(@{ itemId = $ids[1]; qty = 1 })
-            cashPiasters = 3800
-          } | ConvertTo-Json -Depth 8)
-          $lineId = @($cashSale.lines)[0].id
-          $back = Invoke-RestMethod -Method Post -Uri "http://localhost:3100/sales/$($cashSale.number)/return" -Headers $h -ContentType 'application/json' -Body (@{
-            lines = @(@{ saleLineId = $lineId; qty = 1 })
-            reason = 'عيب صناعة'
-            method = 'CASH'
-          } | ConvertTo-Json -Depth 8)
-          Write-Host "ok  sale $($cashSale.number) returned"
+          # A down payment smaller than the invoice: instalments need a remainder to split.
+          try {
+            $instSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
+              partyId = $cust.id
+              installmentMonths = 6
+              cashPiasters = 10000
+              lines = @(@{ itemId = $ids[0]; qty = 1; priceList = 'INSTALMENT' })
+              installments = @{ count = 6; every = 'MONTH'; firstDueAt = (Get-Date).AddDays(30).ToString('yyyy-MM-dd') }
+            } | ConvertTo-Json -Depth 8)
+            Write-Host "ok  instalment sale $($instSale.number)"
+          } catch { Write-Host "instalment sale failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
+          try {
+            $cashSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
+              lines = @(@{ itemId = $ids[1]; qty = 1 })
+              cashPiasters = 3800
+            } | ConvertTo-Json -Depth 8)
+            $lineId = @($cashSale.lines)[0].id
+            $back = Invoke-RestMethod -Method Post -Uri "http://localhost:3100/sales/$($cashSale.number)/return" -Headers $h -ContentType 'application/json' -Body (@{
+              lines = @(@{ saleLineId = $lineId; qty = 1 })
+              reason = 'عيب صناعة'
+              method = 'CASH'
+            } | ConvertTo-Json -Depth 8)
+            Write-Host "ok  sale $($cashSale.number) returned"
+          } catch { Write-Host "sale and return failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
           Write-Host "seeded 3 items, a customer, an instalment sale and a return, and a cashier"
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
