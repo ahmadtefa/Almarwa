@@ -155,7 +155,20 @@ void main() {
     await closeDialog();
 
     await openPage('فواتير البيع', Icons.receipt_long, find.byKey(const Key('qNumber')));
+    // The sale that came back says so on the invoice itself: open it, so the shot
+    // shows the return against the invoice and not only the list row.
+    final saleRow = find.byKey(const Key('sale-1'));
+    if (await _waitFor(tester, saleRow, seconds: 10)) {
+      await tester.tap(saleRow.first);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      await _waitFor(tester, find.textContaining('فاتورة بيع'), seconds: 5);
+    }
     await _shot(tester, 'sale-with-return');
+    final saleDone = find.text('تم');
+    if (saleDone.evaluate().isNotEmpty) {
+      await tester.tap(saleDone.last);
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+    }
 
     // ---- the same four in the dark theme
     final themeBtn = find.byKey(const Key('themeBtn'));
