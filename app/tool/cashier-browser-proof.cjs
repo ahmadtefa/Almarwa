@@ -22,12 +22,34 @@ async function shot(page, suffix) {
   await page.screenshot({ path: path.join(output, `${variant}-${suffix}.png`) });
 }
 
+// Flutter's semantic textbox can be a proxy before the canvas field is focused.
+// Tap the painted field, then type into the real active editor.
+async function typeIntoField(page, name, value) {
+  const field = page.getByRole('textbox', { name, exact: true });
+  const box = await field.boundingBox();
+  assert(box && box.width && box.height, `Could not locate the login field: ${name}`);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const editor = page.locator('input:focus, textarea:focus');
+  await editor.waitFor({state: 'attached', timeout: 3000});
+  await page.keyboard.insertText(value);
+  assert(await editor.inputValue() === value, `Browser did not enter the ${name} field.`);
+}
+
 async function login(page) {
   await page.goto(base);
   await page.locator('flt-semantics-placeholder').first().evaluate(el => el.click());
-  await page.getByRole('textbox', {name: 'اسم المستخدم'}).fill(username);
-  await page.getByRole('textbox', {name: 'كلمة المرور'}).fill(password);
-  await page.getByRole('button', {name: 'دخول', exact: true}).click();
+  await typeIntoField(page, 'اسم المستخدم', username);
+  await typeIntoField(page, 'كلمة المرور', password);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/login' && r.request().method() === 'POST', {timeout: 8000}),
+    page.getByRole('button', {name: 'دخول', exact: true}).click(),
+  ]);
+  const submitted = response.request().postDataJSON();
+  assert(submitted?.username === username, 'Flutter did not submit the seeded username.');
+  assert(submitted?.password === password, 'Flutter did not submit the seeded password.');
+  assert(response.ok(), `Server refused the credentials recorded by the seed (HTTP ${response.status()}).`);
+  const session = await response.json();
+  assert(session.token && session.mustChangePassword !== true, 'Seed did not leave a usable owner login.');
   await page.getByRole('button', {name: 'بيع جديد', exact: true}).click();
 }
 

@@ -350,13 +350,19 @@ jobs:
             netstat -ano | Select-String 'LISTEN' | Select-String ':31|:54'
             throw "server did not answer on 3100"
           }
-          $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"admin1234"}'
+          $proofUser = 'admin'
+          $proofPass = 'admin1234'
+          $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body (@{ username = $proofUser; password = $proofPass } | ConvertTo-Json -Compress)
           $h = @{ Authorization = "Bearer $($login.token)" }
-          if ($login.mustChangePassword) {
-            Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/change-password -Headers $h -ContentType 'application/json' -Body '{"oldPassword":"admin1234","newPassword":"Shop-Pass-2026!"}' | Out-Null
-            $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body '{"username":"admin","password":"Shop-Pass-2026!"}'
+          if ($login.mustChangePassword -eq $true) {
+            $newProofPass = 'Shop-Pass-2026!'
+            Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/change-password -Headers $h -ContentType 'application/json' -Body (@{ oldPassword = $proofPass; newPassword = $newProofPass } | ConvertTo-Json -Compress) | Out-Null
+            $proofPass = $newProofPass
+            $login = Invoke-RestMethod -Method Post -Uri http://localhost:3100/auth/login -ContentType 'application/json' -Body (@{ username = $proofUser; password = $proofPass } | ConvertTo-Json -Compress)
             $h = @{ Authorization = "Bearer $($login.token)" }
+            Write-Host 'ok  seed owner password rotated and checked'
           }
+          if (-not $login.token -or $login.mustChangePassword -eq $true) { throw 'Seed did not establish a usable owner login' }
           # every shop call names its activity; a fresh shop has none, so create the first one
           $acts = @((Invoke-RestMethod http://localhost:3100/activities -Headers $h).activities)
           if ($acts.Count -eq 0) {
@@ -454,6 +460,8 @@ jobs:
             $cashOnCust = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{ partyId = $cust.id; lines = @(@{ itemId = $ids[2]; qty = 1 }); cashPiasters = 4200 } | ConvertTo-Json -Depth 8)
             Write-Host "ok  cash invoice $($cashOnCust.number) on the instalment customer"
           } catch { Write-Host "cash invoice on customer failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
+          # Both proof steps use the exact credentials that succeeded in this test shop.
+          @("PROOF_USER=$proofUser", "PROOF_PASS=$proofPass") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "seeded 3 items, two customers with a code and an address, an instalment sale, a credit sale, payments and a return, and a cashier"
       - name: Verify cashier at mobile and desktop sizes against the installed server
         shell: pwsh
@@ -463,8 +471,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_MODULE = Join-Path $scratch 'node_modules/playwright-core'
           $env:PROOF_OUTPUT = 'C:/ProgramData/AlmarwaLite/shots'
-          $env:PROOF_USER = 'admin'
-          $env:PROOF_PASS = 'Shop-Pass-2026!'
           node app/tool/cashier-browser-proof.cjs
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
@@ -473,7 +479,7 @@ jobs:
         run: |
           $env:SHOT_OUT = "C:\ProgramData\AlmarwaLite\shots"
           flutter pub get
-          flutter test integration_test/visual_proof_test.dart -d windows --reporter expanded --dart-define=SHOT_USER=admin --dart-define=SHOT_PASS=Shop-Pass-2026!
+          flutter test integration_test/visual_proof_test.dart -d windows --reporter expanded "--dart-define=SHOT_USER=$env:PROOF_USER" "--dart-define=SHOT_PASS=$env:PROOF_PASS"
           Get-ChildItem $env:SHOT_OUT -ErrorAction SilentlyContinue | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         if: always()
