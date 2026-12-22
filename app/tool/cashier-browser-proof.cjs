@@ -1,0 +1,69 @@
+// Run against the web client served by a seeded Almarwa Lite installation.
+// Install playwright-core in a scratch directory and supply PLAYWRIGHT_MODULE
+// if it is outside normal Node resolution. This test adds draft lines only.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+
+const base = process.env.PROOF_URL || 'http://localhost:3100';
+const output = process.env.PROOF_OUTPUT || 'proof';
+const before = process.env.PROOF_BEFORE === '1';
+const variant = before ? 'before' : 'after';
+const item = process.env.PROOF_ITEM || 'زيت عافية ٨٠٠ مل';
+const username = process.env.PROOF_USER;
+const password = process.env.PROOF_PASS;
+assert(username && password, 'Set credentials for the isolated, seeded test shop.');
+fs.mkdirSync(output, { recursive: true });
+
+async function shot(page, suffix) {
+  await page.screenshot({ path: path.join(output, `${variant}-${suffix}.png`) });
+}
+
+async function login(page) {
+  await page.goto(base);
+  await page.locator('flt-semantics-placeholder').first().evaluate(el => el.click());
+  await page.getByRole('textbox', {name: 'اسم المستخدم'}).fill(username);
+  await page.getByRole('textbox', {name: 'كلمة المرور'}).fill(password);
+  await page.getByRole('button', {name: 'دخول', exact: true}).click();
+  await page.getByRole('button', {name: 'بيع جديد', exact: true}).click();
+}
+
+async function addQuickProduct(page) {
+  await page.getByRole('button', {name: new RegExp(item)}).first().click();
+  await page.getByRole('button', {name: /فاتورة 1.*•/}).waitFor();
+}
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--no-sandbox'] });
+  try {
+    for (const [width, height] of [[390, 844], [1366, 768]]) {
+      const phone = width === 390;
+      const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: 1, hasTouch: phone, isMobile: phone});
+      page.setDefaultTimeout(15000);
+      try {
+        await login(page);
+        if (phone && !before) {
+          await page.getByRole('button', {name: 'الأصناف', exact: true}).click();
+          const product = page.getByRole('button', {name: new RegExp(item)}).first();
+          await product.waitFor();
+          const box = await product.boundingBox();
+          assert(box && box.x >= 0 && box.x + box.width <= width && box.width > width * .9, `item bounds: ${JSON.stringify(box)}`);
+          await product.click();
+          await shot(page, '390-products');
+          await page.getByRole('button', {name: /الفاتورة \(1\)/}).click();
+          await page.getByRole('button', {name: 'دفع', exact: true}).waitFor();
+          await page.getByRole('button', {name: 'حذف الصنف', exact: true}).waitFor();
+        } else {
+          await addQuickProduct(page);
+        }
+        await shot(page, `${width}-invoice`);
+      } catch (error) {
+        await shot(page, `${width}-debug`);
+        console.error((await page.locator('body').ariaSnapshot()).replaceAll(username, '[test user]').replaceAll(password, '[test password]').slice(0, 4000));
+        throw error;
+      } finally { await page.close(); }
+    }
+  } finally { await browser.close(); }
+})().catch(error => {console.error(error); process.exitCode = 1;});

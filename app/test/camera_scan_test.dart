@@ -158,7 +158,7 @@ void main() {
     await t.pump();
     expect(t.widget<Text>(find.byKey(const Key('cameraCount'))).data, '1');
     // وبعد ما يبعد ويرجعله بعد أكتر من المهلة، بيتحسب عادي (الكمية بتبقى ٢ على نفس الصنف)
-    await t.pump(const Duration(milliseconds: 1300));
+    await t.pump(const Duration(milliseconds: 2600));
     cam.scan('6223001234567');
     await t.pump(const Duration(milliseconds: 60));
     await t.pump();
@@ -210,27 +210,34 @@ void main() {
     expect(find.byKey(const Key('cameraScan')), findsNothing);
   });
 
-  testWidgets('شريط التشخيص بيظهر بعد ٥ ثواني من غير قراءة، وبيختفي أول ما يقرا', (t) async {
+  testWidgets('scan diagnostics stay visible while scanning and disappear on exit', (t) async {
     addTearDown(() => scanDiagnostics.value = null);
     await open(t);
-    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13, code_128', attempts: 12, reads: 0, lastError: 'NotSupportedError');
-    await t.pump();
-    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing); // لسه بدري: أول ٥ ثواني مفيش شريط
-    await t.pump(const Duration(seconds: 5));
     final line = find.byKey(const Key('cameraDiagnostics'));
     expect(line, findsOneWidget);
-    expect(t.widget<Text>(line).data, contains('NotSupportedError'));
-    expect(t.widget<Text>(line).data, contains('ean_13'));
-    expect(t.widget<Text>(line).data, contains('12'));
-    // أول قراءة: بنقول ٣ ثواني بمين اتقرا، وبعدها الشريط بيختفي خالص
-    scanDiagnostics.value = const ScanDiagnostics(formats: 'ean_13', attempts: 20, reads: 20, reader: 'ZXing (JS)', found: true);
+    expect(t.widget<Text>(line).data, contains('قرأ 0 فريم'));
+    scanDiagnostics.value = const ScanDiagnostics(reads: 20, resolution: '1920×1080',
+      browser: 'Chrome 140 Android', lastResult: '012345', reader: 'ZXing (JS)', found: true);
     await t.pump();
-    expect(find.byKey(const Key('cameraDiagnostics')), findsOneWidget);
-    expect(t.widget<Text>(find.byKey(const Key('cameraDiagnostics'))).data, contains('ZXing (JS)'));
-    await t.pump(const Duration(seconds: 3));
+    final text = t.widget<Text>(line).data!;
+    for (final value in ['1920×1080', '20', 'Chrome 140 Android', '012345']) {
+      expect(text, contains(value));
+    }
+    await t.tap(find.byKey(const Key('cameraClose')));
+    await t.pumpAndSettle();
+    expect(line, findsNothing);
+  });
+
+  testWidgets('different detected codes reset confirmation, a second matching frame is required', (t) async {
+    final cam = await open(t);
+    cam.read('7001234567890');
+    cam.read('6223001234567');
     await t.pump();
-    expect(find.byKey(const Key('cameraDiagnostics')), findsNothing);
-    expect(t.takeException(), isNull);
+    expect(t.widget<Text>(find.byKey(const Key('cameraCount'))).data, '0');
+    cam.read('6223001234567');
+    await t.pump();
+    await t.pump();
+    expect(t.widget<Text>(find.byKey(const Key('cameraCount'))).data, '1');
   });
 
   group('مسار القراءة: قواعد صغيرة بتتأكد من غير متصفح', () {
@@ -239,14 +246,14 @@ void main() {
       expect(cameraFormatsToAsk(['qr_code', 'ean_13']), ['ean_13', 'qr_code']);
       expect(cameraFormatsToAsk(['codabar']), ['codabar']);
       // نوع مش في قايمتنا أصلاً مايتطلبش
-      expect(cameraFormatsToAsk(['pdf417', 'aztec']), isEmpty);
+      expect(cameraFormatsToAsk(['pdf417', 'aztec']), ['pdf417']);
       expect(cameraFormatsToAsk(const []), isEmpty);
     });
 
-    test('قص الإطار: نص الصورة وبعرض ٧٢٠ بالكتير، وما بيكبرش صورة صغيرة', () {
-      // 1920×1080: عرض 720، الشريط 45% من الارتفاع في النص
-      // الإطار كامل بدقته (مش شريط ٤٥٪ من النص زي الأول)، والتصغير لحد ١٢٨٠ بس
-      expect(cameraCaptureBox(1920, 1080), [0, 0, 1920, 1080, 1280, 720]);
+    test('capture preserves the complete frame up to 1920 px in both orientations', () {
+      expect(cameraCaptureBox(1920, 1080), [0, 0, 1920, 1080, 1920, 1080]);
+      expect(cameraCaptureBox(3840, 2160), [0, 0, 3840, 2160, 1920, 1080]);
+      expect(cameraCaptureBox(2160, 3840), [0, 0, 2160, 3840, 1080, 1920]);
       expect(cameraCaptureBox(640, 480), [0, 0, 640, 480, 640, 480]);
       // لسه من غير مقاس: مفيش إطار
       expect(cameraCaptureBox(0, 0), [0, 0, 0, 0, 0, 0]);

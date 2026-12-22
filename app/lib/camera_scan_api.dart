@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// الأنواع اللي بنطلبها من المتصفح: هو اللي بيفك الباركود، ومش كل جهاز بيدعم كل نوع.
-const cameraScanFormats = <String>['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar', 'qr_code'];
+const cameraScanFormats = <String>['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'codabar', 'qr_code', 'code_93', 'data_matrix', 'pdf417'];
 
 /// نوع واحد مش مدعوم على الجهاز بيخلي المتصفح يرفض الـ BarcodeDetector كله، فبننزل بالطلب
 /// لحد ما يقبل: كل الأنواع، وبعدها أنواع العلب والملصقات، وبعدها EAN وCode128، وأخيرًا EAN-13 لوحده.
@@ -19,26 +19,26 @@ List<String> cameraFormatsToAsk(Iterable<String> supported) {
   return [for (final f in cameraScanFormats) if (have.contains(f)) f];
 }
 
-/// إطار القراءة: الصورة كلها، بعرض ١٢٨٠ بيكسل بالكتير.
-///
-/// قبل كده كنا بناخد شريط ٤٥٪ من نص الصورة ونصغّره لعرض ٧٢٠، والاتنين كانوا بيضيّعوا الكود:
-/// الكود اللي فوق أو تحت الشريط ماكانش بيتشاف خالص، والتصغير كان بيخلّي الوحدة الواحدة في الباركود
-/// أقل من بيكسل. دلوقتي الشاشة بتبعت الإطار كامل بدقته (لحد ١٢٨٠)، والبحث عن مكان الكود بيتعمل
-/// في الجافاسكريبت (نص/فوق/وسط/تحت/مدوّر/معكوس) إطار ورا إطار.
-/// بيرجّع [sx, sy, sw, sh, dw, dh]، وكله أصفار لو الفيديو لسه من غير مقاس.
+/// Use the full frame, preserving aspect ratio and detail up to a 1920px long side.
+/// The JS reader tries different regions of that frame, not just the centre.
 List<int> cameraCaptureBox(int videoWidth, int videoHeight) {
   if (videoWidth <= 0 || videoHeight <= 0) return const [0, 0, 0, 0, 0, 0];
-  const maxWidth = 1280;
-  final dw = videoWidth > maxWidth ? maxWidth : videoWidth;
-  final dh = (videoHeight * dw / videoWidth).round().clamp(1, videoHeight);
-  return [0, 0, videoWidth, videoHeight, dw, dh];
+  final longest = videoWidth > videoHeight ? videoWidth : videoHeight;
+  final scale = longest > 1920 ? 1920 / longest : 1.0;
+  return [0, 0, videoWidth, videoHeight, (videoWidth * scale).round().clamp(1, videoWidth),
+    (videoHeight * scale).round().clamp(1, videoHeight)];
 }
 
-/// حالة مسار القراءة كما هي على الشاشة: بتظهر في شريط صغير لو لسه مفيش قراءة بعد ٥ ثواني،
-/// وبتختفي أول ما يقرا. من غيرها أي فشل في القراءة كان بيتبلع في صمت.
+const cameraConfirmWithin = Duration(milliseconds: 900);
+
+/// Live diagnostics, only shown while the scan page is open.
 class ScanDiagnostics {
   const ScanDiagnostics({
     this.formats = '',
+    this.resolution = '',
+    this.browser = '',
+    this.lastResult,
+    this.focus = '',
     this.attempts = 0,
     this.notReady = 0,
     this.reads = 0,
@@ -51,6 +51,8 @@ class ScanDiagnostics {
 
   /// الأنواع اللي المتصفح قبلها بالفعل (مش اللي طلبناها).
   final String formats;
+  final String resolution, browser, focus;
+  final String? lastResult;
   /// محاولات القراءة اللي اتنفذت.
   final int attempts;
   /// إطارات لسه مش جاهزة (الكاميرا بتفتح أو اتقفلت): مش خطأ.
@@ -65,10 +67,13 @@ class ScanDiagnostics {
   final String region;
   /// آخر اسم خطأ من المتصفح، زي NotSupportedError أو InvalidStateError.
   final String? lastError;
-  /// اتقرا باركود خلاص: الشريط بيختفي.
+  /// The detector returned a value (not necessarily a confirmed sale line).
   final bool found;
 
-  /// السطر اللي بيتعرض على الشاشة.
+  String get summary => 'الكاميرا ${resolution.isEmpty ? '—' : resolution} · قرأ $reads فريم'
+      ' · آخر نتيجة: ${lastResult ?? '—'}${browser.isEmpty ? '' : ' · $browser'}';
+
+  /// Extra information in the diagnostics tooltip.
   String get line => 'أنواع: ${formats.isEmpty ? '—' : formats} · إطار: ${frame.isEmpty ? '—' : frame}'
       ' · محاولات: $attempts · قارئ: $reader${region.isEmpty ? '' : ' ($region)'} · آخر خطأ: ${lastError ?? '—'}';
 }

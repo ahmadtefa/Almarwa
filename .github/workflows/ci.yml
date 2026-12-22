@@ -455,6 +455,17 @@ jobs:
             Write-Host "ok  cash invoice $($cashOnCust.number) on the instalment customer"
           } catch { Write-Host "cash invoice on customer failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
           Write-Host "seeded 3 items, two customers with a code and an address, an instalment sale, a credit sale, payments and a return, and a cashier"
+      - name: Verify cashier at mobile and desktop sizes against the installed server
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'almarwa-browser-proof'
+          npm install --prefix $scratch --no-save playwright-core@1.58.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_MODULE = Join-Path $scratch 'node_modules/playwright-core'
+          $env:PROOF_OUTPUT = 'C:/ProgramData/AlmarwaLite/shots'
+          $env:PROOF_USER = 'admin'
+          $env:PROOF_PASS = 'Shop-Pass-2026!'
+          node app/tool/cashier-browser-proof.cjs
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
         working-directory: app

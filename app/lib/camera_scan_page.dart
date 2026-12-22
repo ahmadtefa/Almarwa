@@ -38,17 +38,15 @@ class _CameraScanPageState extends State<CameraScanPage> {
   int _count = 0;
   bool _flash = false;
   /// القراءة لازم تتأكد من أكتر من إطار: نفس الكود مرتين ورا بعض، ومهلة قصيرة جداً بينهم.
-  String? _pending, _lastAdded;
-  Timer? _pendingExpiry, _cooling;
-  /// نفس الملصق اللي لسه اتضاف مايتحسبش تاني لو فضل قدام الكاميرا.
-  static const _sameCodeAgain = Duration(milliseconds: 1200);
-  static const _confirmWithin = Duration(milliseconds: 900);
+  String? _pending;
+  Timer? _pendingExpiry;
+  // Rearm only after a label has gone unseen for longer than a full ZXing sweep.
+  // Repeated detections of a label held in view cannot keep adding copies.
+  final _recentlyAdded = <String, Timer>{};
+  static const _rearmAfter = Duration(milliseconds: 2500);
   bool _hint = false;
-  /// شريط التشخيص: بيظهر بس لو لسه مفيش قراءة بعد ٥ ثواني، وبيختفي أول ما يقرا.
-  bool _showDiag = false;
-  /// بعد أول قراءة بنقول ٣ ثواني بمين اتقرا (BarcodeDetector ولا ZXing)، وبعدها الشريط بيختفي.
-  bool _foundNotice = false;
-  Timer? _flashOff, _stopOff, _hintTimer, _diagTimer, _foundOff;
+  Timer? _flashOff, _stopOff, _hintTimer;
+  bool _adding = false;
 
   static const _shadow = [Shadow(blurRadius: 10, color: Colors.black87), Shadow(blurRadius: 3, color: Colors.black)];
 
@@ -57,18 +55,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
     super.initState();
     _count = widget.itemCount();
     scanDiagnostics.value = null;
-    scanDiagnostics.addListener(_onDiagnostics);
     _start();
-  }
-
-  /// أول قراءة: بنقول المسار اللي قرا، وبعد ٣ ثواني الشريط بيختفي خالص.
-  void _onDiagnostics() {
-    final d = scanDiagnostics.value;
-    if (d == null || !d.found || _foundNotice || !mounted) return;
-    // اتقرا: شريط الأعطال بيقفل، وبيحل مكانه سطر «اتقرأ بواسطة» ٣ ثواني
-    setState(() { _foundNotice = true; _showDiag = false; });
-    _foundOff?.cancel();
-    _foundOff = Timer(const Duration(seconds: 3), () { if (mounted) setState(() => _foundNotice = false); });
   }
 
   Future<void> _start() async {
@@ -80,8 +67,6 @@ class _CameraScanPageState extends State<CameraScanPage> {
     if (!mounted) return;
     if (problem != null) { setState(() => _problem = problem); return; }
     _armHint();
-    _diagTimer?.cancel();
-    _diagTimer = Timer(const Duration(seconds: 5), () { if (mounted) setState(() => _showDiag = true); });
   }
 
   /// صورة مش واضحة: مفيش قراءة لثواني، فبنقول «قرّب أو ثبّت الكاميرا» بدل أي تخمين.
@@ -94,20 +79,30 @@ class _CameraScanPageState extends State<CameraScanPage> {
   void _frame(String raw) {
     final code = raw.trim();
     if (code.isEmpty) return;
-    // إطار تاني بنفس الكود جوه المهلة = قراءة مؤكدة
-    if (code == _pending) { _pending = null; _pendingExpiry?.cancel(); _add(code); return; }
+    if (_recentlyAdded.containsKey(code)) {
+      _pending = null;
+      _pendingExpiry?.cancel();
+      _remember(code);
+      return;
+    }
+    if (code == _pending) {
+      _pending = null;
+      _pendingExpiry?.cancel();
+      if (_adding) return;
+      _remember(code);
+      _adding = true;
+      _confirm(code).whenComplete(() => _adding = false);
+      return;
+    }
+    // A different result starts a new pair. One frame alone never adds a line.
     _pending = code;
     _pendingExpiry?.cancel();
-    _pendingExpiry = Timer(_confirmWithin, () { _pending = null; });
+    _pendingExpiry = Timer(cameraConfirmWithin, () { _pending = null; });
   }
 
-  void _add(String code) {
-    // نفس الملصق اللي لسه اتضاف: مش بيتحسب مرتين لو فضل قدام الكاميرا
-    if (code == _lastAdded) return;
-    _lastAdded = code;
-    _cooling?.cancel();
-    _cooling = Timer(_sameCodeAgain, () { _lastAdded = null; });
-    _confirm(code);
+  void _remember(String code) {
+    _recentlyAdded[code]?.cancel();
+    _recentlyAdded[code] = Timer(_rearmAfter, () => _recentlyAdded.remove(code));
   }
 
   Future<void> _confirm(String code) async {
@@ -132,7 +127,7 @@ class _CameraScanPageState extends State<CameraScanPage> {
   }
 
   @override
-  void dispose() { scanDiagnostics.removeListener(_onDiagnostics); _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _diagTimer?.cancel(); _foundOff?.cancel(); _pendingExpiry?.cancel(); _cooling?.cancel(); _engine?.stop(); super.dispose(); }
+  void dispose() { _flashOff?.cancel(); _stopOff?.cancel(); _hintTimer?.cancel(); _pendingExpiry?.cancel(); for (final timer in _recentlyAdded.values) { timer.cancel(); } _engine?.stop(); super.dispose(); }
 
   /// قائمة الأصناف كاملة: مراجعة وتعديل من غير ما يسيب الكاميرا.
   Future<void> _openCart() async {
@@ -185,16 +180,19 @@ class _CameraScanPageState extends State<CameraScanPage> {
             if (_stop != null) Align(alignment: const Alignment(0, 0.72), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(_stop!, key: const Key('cameraStop'), textAlign: TextAlign.center,
                     style: const TextStyle(color: Color(0xFFFFD54F), fontSize: 18, fontWeight: FontWeight.bold, shadows: _shadow)))),
-            // شريط التشخيص: تحت، وبيبان بس لو لسه مفيش قراءة بعد ٥ ثواني. بيقول الأنواع اللي
-            // المتصفح قبلها وعدد المحاولات وآخر خطأ باسمه، وبيختفي أول ما يقرا.
-            if (_engine != null && _problem == null && (_showDiag || _foundNotice))
+            if (_engine != null && _problem == null)
               Align(alignment: AlignmentDirectional.bottomCenter, child: Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 78),
                   child: ValueListenableBuilder<ScanDiagnostics?>(
                     valueListenable: scanDiagnostics,
-                    builder: (_, d, __) => d == null ? const SizedBox.shrink()
-                        : Text(d.found ? 'اتقرأ بواسطة: ${d.reader}' : d.line, key: const Key('cameraDiagnostics'),
-                            textAlign: TextAlign.center, maxLines: 3,
-                            style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 11, shadows: _shadow)),
+                    builder: (_, value, __) {
+                      final d = value ?? const ScanDiagnostics();
+                      return Tooltip(message: '${d.line}${d.focus.isEmpty ? '' : ' · فوكس: ${d.focus}'}',
+                        child: DecoratedBox(decoration: BoxDecoration(color: Colors.black.withValues(alpha: .7), borderRadius: BorderRadius.circular(6)),
+                          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            child: Text(d.summary, key: const Key('cameraDiagnostics'), textAlign: TextAlign.center,
+                              maxLines: 3, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 11)))));
+                    },
                   ))),
             Align(alignment: AlignmentDirectional.topStart, child: Padding(padding: const EdgeInsets.all(8),
                 child: IconButton.filledTonal(key: const Key('cameraClose'), tooltip: 'إغلاق الكاميرا', iconSize: 30,

@@ -531,6 +531,7 @@ class _CashierScreenState extends State<CashierScreen> {
 
   /// Shows every item of the chosen category so the cashier taps the one she wants (null = back to the cart).
   Future<void> _pickCategory(int? id) async {
+    if (_narrow) { await _phoneCategory(id); return; }
     setState(() { catId = id; if (id == null) results = []; });
     if (id == null) { _refocus(); return; }
     final r = await guard(context, () => widget.api.get('/items?limit=500&categoryId=$id'));
@@ -599,7 +600,7 @@ class _CashierScreenState extends State<CashierScreen> {
     // A barcode is looked up exactly first (USB scanners type the digits then Enter), then by name.
     try {
       final i = await widget.api.get('/items/barcode/${Uri.encodeComponent(q)}');
-      setState(() => results = []);
+      if (!_narrow) setState(() => results = []);
       await _addItem(i as Map<String, dynamic>);
       _refocus();
       return null;
@@ -622,9 +623,19 @@ class _CashierScreenState extends State<CashierScreen> {
         _refocus();
         return null;
       } else {
+        final request = ++_catalogRequest;
         final r = await guard(context, () => widget.api.get('/items?limit=100&q=${Uri.encodeComponent(q)}${catId != null ? '&categoryId=$catId' : ''}'));
         if (r != null) {
-          setState(() => results = r as List);
+          if (!mounted || request != _catalogRequest) return null;
+          setState(() {
+            results = r as List;
+            if (_narrow) {
+              _phoneProducts = true;
+              _phoneLoading = false;
+              _phoneHasCatalog = true;
+              _phoneCatalogError = false;
+            }
+          });
           if (r.isEmpty && mounted) toast(context, 'مفيش صنف بالاسم ده. اكتب جزء تاني من الاسم أو أضف الصنف من شاشة الأصناف.', error: true);
         }
         _refocus();
@@ -1063,20 +1074,7 @@ class _CashierScreenState extends State<CashierScreen> {
         child: LayoutBuilder(builder: (context, box) {
         const minW = 980.0; // below this the screen scrolls sideways instead of overflowing
         _narrow = box.maxWidth < 700; // phone: one column, nothing wider than the screen
-        if (_narrow) return Container(
-          key: const Key('phoneSell'), color: cs.surfaceContainerLowest, padding: const EdgeInsets.all(8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (_queue.isNotEmpty) _offlineBar(),
-            _topBar(cs), const SizedBox(height: 6),
-            _catBar(),
-            Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias, child: results.isNotEmpty ? _resultsList() : _cartTable(cs))),
-            const SizedBox(height: 6),
-            _quickBar(cs),
-            _addBar(cs),
-            const SizedBox(height: 6),
-            SizedBox(height: 230, child: _summary(cs)),
-          ]),
-        );
+        if (_narrow) return _phoneTill(cs);
         final body = Container(
         color: cs.surfaceContainerLowest,
         padding: const EdgeInsets.all(16),
@@ -1103,6 +1101,144 @@ class _CashierScreenState extends State<CashierScreen> {
         return SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: minW, height: box.maxHeight, child: body));
       }),
       ),
+    );
+  }
+
+  bool _phoneProducts = false;
+  bool _phoneLoading = false;
+  bool _phoneHasCatalog = false;
+  bool _phoneCatalogError = false;
+  int _catalogRequest = 0;
+
+  Future<void> _phoneCategory(int? id) async {
+    final request = ++_catalogRequest;
+    setState(() {
+      _phoneProducts = true;
+      _phoneLoading = true;
+      _phoneCatalogError = false;
+      catId = id;
+      results = [];
+    });
+    _dismissKeyboard();
+    final rows = await guard(context, () => widget.api.get('/items?limit=500${id == null ? '' : '&categoryId=$id'}'));
+    if (!mounted || request != _catalogRequest) return;
+    setState(() {
+      _phoneLoading = false;
+      _phoneCatalogError = rows == null;
+      _phoneHasCatalog = rows != null;
+      if (rows is List) results = rows;
+    });
+  }
+
+  Widget _phoneTill(ColorScheme cs) => Container(
+    key: const Key('phoneSell'), color: cs.surfaceContainerLowest,
+    padding: const EdgeInsets.all(8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (_queue.isNotEmpty) _offlineBar(),
+      _topBar(cs),
+      _addBar(cs),
+      const SizedBox(height: 4),
+      Row(children: [
+        Expanded(child: _phoneTab('phoneProducts', 'الأصناف', Icons.inventory_2_outlined, _phoneProducts, () {
+          if (!_phoneHasCatalog && !_phoneLoading) { _phoneCategory(catId); }
+          else { _dismissKeyboard(); setState(() => _phoneProducts = true); }
+        })),
+        const SizedBox(width: 8),
+        Expanded(child: _phoneTab('phoneInvoice', 'الفاتورة (${cart.lines.length})', Icons.receipt_long, !_phoneProducts,
+          () { _dismissKeyboard(); setState(() => _phoneProducts = false); })),
+      ]),
+      if (_phoneProducts && cats.isNotEmpty) _phoneCategoryPicker(),
+      Expanded(child: Card(margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias,
+        child: _phoneProducts ? _phoneCatalog() : _cartTable(cs))),
+      const SizedBox(height: 6),
+      Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          const Text('الإجمالي', style: TextStyle(fontSize: 12)),
+          FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart,
+            child: Text(fmtMoney(cart.total), key: const Key('total'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
+        ])),
+        IconButton(tooltip: 'خيارات الفاتورة', key: const Key('phoneSaleOptions'), icon: const Icon(Icons.more_horiz),
+          onPressed: () => _phoneOptions(cs)),
+        FilledButton.icon(key: const Key('payBtn'), onPressed: cart.isEmpty ? null : () async {
+          setState(() => _phoneProducts = false);
+          await _pay();
+          if (mounted && _saleError != null) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$_saleError')));
+          }
+        }, icon: const Icon(Icons.payments_outlined), label: const Text('دفع')),
+      ]),
+    ]),
+  );
+
+  Widget _phoneTab(String key, String label, IconData icon, bool selected, VoidCallback onTap) => Semantics(
+    selected: selected,
+    child: (selected ? FilledButton.tonalIcon : OutlinedButton.icon)(
+      key: Key(key), onPressed: onTap, icon: Icon(icon, size: 18), label: Text(label),
+    ),
+  );
+
+  Widget _phoneCategoryPicker() => Align(alignment: AlignmentDirectional.centerStart, child: PopupMenuButton<int>(
+    key: const Key('phoneCategory'), tooltip: 'اختار تصنيف الأصناف',
+    onSelected: (id) => _phoneCategory(id == -1 ? null : id),
+    itemBuilder: (_) => [
+      CheckedPopupMenuItem(key: const Key('cat-all'), value: -1, checked: catId == null, child: const Text('كل الأصناف')),
+      for (final c in cats) CheckedPopupMenuItem(key: Key('cat-${c['id']}'), value: c['id'] as int,
+        checked: catId == c['id'], child: Text('${c['name']}')),
+    ],
+    child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(child: Text('${cats.where((c) => c['id'] == catId).firstOrNull?['name'] ?? 'كل الأصناف'}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+      const Icon(Icons.arrow_drop_down),
+    ])),
+  ));
+
+  Future<void> _phoneOptions(ColorScheme cs) async {
+    _dismissKeyboard();
+    final has = !cart.isEmpty;
+    await showModalBottomSheet<void>(context: context, useSafeArea: true, isScrollControlled: true,
+      builder: (sheet) {
+        Widget option(IconData icon, String label, VoidCallback? go, {Key? key}) => ListTile(
+          key: key, leading: Icon(icon), title: Text(label),
+          onTap: go == null ? null : () { Navigator.pop(sheet); go(); });
+        return SafeArea(child: FractionallySizedBox(heightFactor: .72, child: ListView(padding: const EdgeInsets.all(8), children: [
+          const ListTile(title: Text('خيارات الفاتورة', style: TextStyle(fontWeight: FontWeight.bold))),
+          if (_saleError != null) ListTile(leading: Icon(Icons.error_outline, color: cs.error), title: Text('$_saleError')),
+          if (widget.api.can('cost') && has) option(Icons.privacy_tip_outlined, 'تكلفة الفاتورة', () => showDialog<void>(context: context,
+            builder: (ctx) => AlertDialog(title: const Text('تكلفة الفاتورة'), content: Text(_cartCost == null
+              ? 'غير معروفة لصنف في الفاتورة' : 'التكلفة: ${fmtMoney(_cartCost!)}\nالربح: ${fmtMoney(cart.total - _cartCost!)}'),
+              actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق'))]))),
+          option(Icons.percent, 'خصم', has ? _discount : null),
+          option(Icons.pause_circle_outline, 'تعليق', has ? _hold : null),
+          option(Icons.unarchive_outlined, 'استدعاء معلّقة (${held.length})', held.isNotEmpty && !has ? _resume : null),
+          option(Icons.delete_sweep_outlined, 'تفريغ', has ? () => setState(cart.clear) : null),
+          option(Icons.undo, 'مرتجع بالرقم', _return, key: const Key('returnBtn')),
+          option(Icons.print, 'إعادة طباعة آخر فاتورة', _reprintLast, key: const Key('reprintLast')),
+          option(Icons.tv, _tvOn ? 'شاشة العرض: شغالة' : 'شاشة العرض للعميل', _tvDialog, key: const Key('tvBtn')),
+          if (widget.kayan?.state.configured == true) option(Icons.menu_book_outlined, 'دليل المروه (قراءة فقط)',
+            () => showKayanDirectory(context, widget.api), key: const Key('kayanDirBtn')),
+        ])));
+      });
+  }
+
+  Widget _phoneCatalog() {
+    if (_phoneLoading) return const Center(child: CircularProgressIndicator());
+    if (_phoneCatalogError) return Center(child: TextButton.icon(onPressed: () => _phoneCategory(catId),
+      icon: const Icon(Icons.refresh), label: const Text('تعذر تحميل الأصناف. جرّب تاني')));
+    if (results.isEmpty) return const Center(child: Text('مفيش أصناف هنا'));
+    return ListView.separated(
+      key: const Key('phoneCatalog'),
+      itemCount: results.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, index) {
+        final i = results[index] as Map<String, dynamic>;
+        return ListTile(
+          key: ValueKey('phoneProduct-${i['id']}'),
+          leading: ItemThumb(api: widget.api, itemId: i['id'], version: i['imageV'] as int?, size: 44),
+          title: Tooltip(message: '${i['name']}', child: Text('${i['name']}', maxLines: 2, overflow: TextOverflow.ellipsis)),
+          subtitle: Text('${fmtMoney(i['pricePiasters'])} جنيه · رصيد ${i['stock']}'),
+          trailing: const Icon(Icons.add_shopping_cart),
+          onTap: () => _addItem(i),
+        );
+      },
     );
   }
 
@@ -1189,11 +1325,9 @@ class _CashierScreenState extends State<CashierScreen> {
   }
 
   /// فوق الجدول: تابات الفواتير، و«جملة»، واسم السيرفر.
-  Widget _topBar(ColorScheme cs) => Row(children: [
-        Expanded(child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: _tabsBar(cs),
-        )),
+  Widget _topBar(ColorScheme cs) {
+    final bills = SingleChildScrollView(scrollDirection: Axis.horizontal, child: _tabsBar(cs));
+    final controls = <Widget>[
         if (widget.api.can('credit_sale')) ...[
           const SizedBox(width: 6),
           Tooltip(message: installmentsOn ? 'الفاتورة هتتقسم أقساط على العميل' : 'فعّل التقسيط لو الباقي هيتقسم أقساط',
@@ -1222,7 +1356,11 @@ class _CashierScreenState extends State<CashierScreen> {
           const SizedBox(width: 8),
           Tooltip(message: 'السيرفر اللي الجهاز ده بيشتغل عليه', child: Text('السيرفر: ${serverLabel(widget.api.baseUrl)}', key: const Key('serverLabel'), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))),
         ],
-      ]);
+      ];
+    return _narrow
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [bills, Wrap(spacing: 4, children: controls)])
+        : Row(children: [Expanded(child: bills), ...controls]);
+  }
 
   /// الشريط الثابت أسفل الجدول: خانة الصنف وزرار الإضافة. بيفضل ظاهر مهما طالت الفاتورة،
   /// فالتركيز بيرجع له بعد كل صنف من غير ما حد يطلع لفوق.
@@ -1237,7 +1375,7 @@ class _CashierScreenState extends State<CashierScreen> {
                 key: const Key('scan'), controller: scan, focusNode: focus, autofocus: !_narrow,
                 style: const TextStyle(fontSize: 22),
                 decoration: InputDecoration(
-                  hintText: 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
+                  hintText: _narrow ? 'باركود أو اسم الصنف' : 'امسح الباركود أو اكتب اسم الصنف ثم Enter',
                   prefixIcon: const Icon(Icons.qr_code_scanner, size: 30),
                   filled: true, fillColor: cs.surfaceContainerLowest,
                   contentPadding: const EdgeInsets.symmetric(vertical: 16),
@@ -1249,7 +1387,7 @@ class _CashierScreenState extends State<CashierScreen> {
                 const SizedBox(width: 8),
                 Tooltip(message: 'امسح الباركود بكاميرا الموبايل', child: SizedBox(height: 58, width: 58,
                   child: OutlinedButton(key: const Key('cameraScan'), style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
-                    onPressed: _openCamera, child: const Icon(Icons.photo_camera_outlined, size: 26)))),
+                    onPressed: _openCamera, child: const Icon(Icons.photo_camera_outlined, size: 26, semanticLabel: 'مسح بكاميرا الموبايل')))),
               ],
               const SizedBox(width: 8),
               if (_narrow)
@@ -1266,7 +1404,7 @@ class _CashierScreenState extends State<CashierScreen> {
             ]),
             const SizedBox(height: 6),
             Align(alignment: AlignmentDirectional.centerStart, child: _lastScan == null
-              ? Text('Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
+              ? Text(_narrow ? 'اكتب اسم الصنف أو امسح الباركود' : 'Enter يضيف • Ctrl+1..9 صنف سريع • Ctrl+= / Ctrl+- كمية آخر صنف • Ctrl+Del حذفه',
                   key: const Key('addHint'), style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))
               : Row(children: [
                   Icon(Icons.check_circle, size: 16, color: Brand.ok),
@@ -1296,13 +1434,13 @@ class _CashierScreenState extends State<CashierScreen> {
             style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), alignment: AlignmentDirectional.centerStart),
             onPressed: () => _quickItem(n),
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
+              Flexible(child: Row(children: [
                 Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(6)),
                   child: Text('${n + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
                 const SizedBox(width: 6),
                 Expanded(child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15))),
-              ]),
+              ])),
               const SizedBox(height: 2),
               Text(fmtMoney(i['pricePiasters'] ?? 0), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
             ]),
@@ -1386,19 +1524,23 @@ class _CashierScreenState extends State<CashierScreen> {
             child: Text('من ملصق الميزان', key: ValueKey('lineScale-${l.itemId}-${l.unitId}'), style: const TextStyle(fontSize: 11, color: Brand.textSecondary))),
           Row(children: [
             IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
-            SizedBox(width: 48, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            SizedBox(width: 56, child: FittedBox(fit: BoxFit.scaleDown, child: Text(fmtQty(l.isWeight, l.qty), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)))),
             IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
-            if (l.overridePricePiasters != null)
-              Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
-            InkWell(onTap: () => _priceTap(l),
-              child: Text(fmtMoney(l.effectivePricePiasters), style: TextStyle(fontSize: 14, decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null))),
             const Spacer(),
-            InkWell(onTap: () => _lineDiscount(l), child: Column(mainAxisSize: MainAxisSize.min, children: [
+            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
+          ]),
+          Row(children: [
+            Expanded(child: InkWell(onTap: () => _priceTap(l), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (l.overridePricePiasters != null)
+                Text(fmtMoney(l.pricePiasters), style: const TextStyle(fontSize: 12, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
+              Text('السعر: ${fmtMoney(l.effectivePricePiasters)}', style: TextStyle(fontSize: 13, decoration: widget.api.can('price_edit') && l.overridePricePiasters == null ? TextDecoration.underline : null)),
+            ]))),
+            const SizedBox(width: 8),
+            Expanded(child: InkWell(onTap: () => _lineDiscount(l), child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               if (l.lineDiscountPiasters > 0)
                 Text(fmtMoney(lineAmount(l.isWeight, l.effectivePricePiasters, l.qty)), style: const TextStyle(fontSize: 11, decoration: TextDecoration.lineThrough, color: Brand.textSecondary)),
-              Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            ])),
-            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
+              FittedBox(fit: BoxFit.scaleDown, child: Text(fmtMoney(l.total), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ]))),
           ]),
         ]),
       ));
@@ -1423,12 +1565,12 @@ class _CashierScreenState extends State<CashierScreen> {
         header,
         Expanded(
           child: Center(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.shopping_cart_outlined, size: 64, color: cs.outline),
               const SizedBox(height: 8),
               Text('الفاتورة فاضية', style: TextStyle(fontSize: 20, color: cs.onSurfaceVariant)),
               Text('امسح باركود صنف للبدء', style: TextStyle(color: cs.onSurfaceVariant)),
-            ]),
+            ])),
           ),
         ),
       ]);
@@ -1608,7 +1750,7 @@ class _CashierScreenState extends State<CashierScreen> {
     final has = !cart.isEmpty;
     Widget row(String k, String v) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(k), Text(v, style: const TextStyle(fontWeight: FontWeight.w600))]),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(k)), const SizedBox(width: 8), Flexible(child: Text(v, textAlign: TextAlign.end, style: const TextStyle(fontWeight: FontWeight.w600)))]),
         );
     return SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       // رفض البيع بيفضل مكتوب هنا بنص المنتج وحلّه، لحد ما الكاشير يقفله

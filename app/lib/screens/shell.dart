@@ -420,7 +420,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           // invoice table lay themselves out for the window they are given, and asking for
           // 900 in an ~810-wide body cut their left column (the numbers, the status) off.
           Expanded(child: KeyedSubtree(key: ValueKey('activity-${api.activityId}'),
-            child: MinSizeScroll(minW: pageMinWidth(pages[i].$3), child: pages[i].$3))),
+            child: narrow && pages[i].$3 is CashierScreen
+              ? pages[i].$3
+              : MinSizeScroll(minW: pageMinWidth(pages[i].$3), child: pages[i].$3))),
       ])),
       ]),
     );

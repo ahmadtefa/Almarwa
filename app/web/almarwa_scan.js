@@ -22,7 +22,7 @@
   var reader = null;
 
   // الأنواع اللي المحل بيحتاجها: علب (EAN/UPC)، ملصقات (Code128/Code39/ITF)، وQR لو حب.
-  var FORMATS = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'ITF', 'CODABAR', 'QR_CODE'];
+  var FORMATS = ['EAN_13', 'EAN_8', 'UPC_A', 'UPC_E', 'CODE_128', 'CODE_39', 'ITF', 'CODABAR', 'QR_CODE', 'CODE_93', 'DATA_MATRIX', 'PDF_417'];
 
   /** أسماء المحاولات بالترتيب اللي بيتلف عليه كل إطار. */
   var ATTEMPTS = ['full', 'top', 'middle', 'bottom', 'rotated', 'inverted'];
