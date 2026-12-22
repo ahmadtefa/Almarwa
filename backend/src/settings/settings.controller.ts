@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Put, Query } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';

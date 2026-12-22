@@ -68,6 +68,21 @@ void main() {
     expect(rows[1][4], 'متأخر');
   });
 
+  test('the paper reads chronologically: the oldest invoice first, whatever order the server sent', () {
+    // السيرفر بيرجّع الأحدث الأول (زي الشاشة)؛ الورق لازم يطلع الأقدم الأول
+    final newestFirst = [
+      {'number': 124, 'at': '2026-12-07T12:40:00.000Z', 'totalPiasters': 30000, 'paidPiasters': 10000, 'remainingPiasters': 20000},
+      {'number': 118, 'at': '2026-12-02T10:15:00.000Z', 'totalPiasters': 50000, 'paidPiasters': 20000, 'remainingPiasters': 30000},
+    ];
+    expect(invoiceRows(newestFirst).map((r) => r[0]).toList(), ['00000118', '00000124']);
+    // ونفس الترتيب لخطط التقسيط: خطة الفاتورة الأقدم الأول
+    final plans = [
+      {'saleNumber': 124, 'count': 2, 'installments': [{'seq': 1, 'dueAt': '2026-12-20T00:00:00.000Z', 'amountPiasters': 5000, 'paidAt': null}]},
+      {'saleNumber': 118, 'count': 2, 'installments': [{'seq': 1, 'dueAt': '2026-12-10T00:00:00.000Z', 'amountPiasters': 5000, 'paidAt': null}]},
+    ];
+    expect(installmentRows(plans, today).map((r) => r[0]).toList(), ['00000118', '00000124']);
+  });
+
   test('an instalment that is not due yet is neither paid nor late', () {
     final plan = [
       {'saleNumber': 5, 'count': 2, 'installments': [{'seq': 2, 'dueAt': '2026-04-07T00:00:00.000Z', 'amountPiasters': 5000, 'paidAt': null}]},

@@ -35,9 +35,23 @@ String instalmentStatus(Map i, DateTime today) {
   return 'مستحق';
 }
 
+/// ترتيب الورق: تسلسل تاريخي، الأقدم الأول. الشاشة بترتّب الأحدث الأول (زي كل قوايم البرنامج)،
+/// لكن الكشف المطبوع بيتقري ورا بعضه زي كشف البنك، فالفواتير بتترتب بالتاريخ هنا مش بترتيب السيرفر.
+/// الترتيب عرض بس: مفيش رقم بيتغيّر، واللي مش عارف تاريخه بيروح الآخر بالترتيب اللي جه بيه.
+List<dynamic> paperOrder(List<dynamic> invoices) {
+  int when(dynamic s) => DateTime.tryParse('${s['at'] ?? ''}')?.millisecondsSinceEpoch ?? 0;
+  int no(dynamic s) => ((s['number'] as num?) ?? 0).toInt();
+  final out = [...invoices];
+  out.sort((a, b) {
+    final c = when(a).compareTo(when(b));
+    return c != 0 ? c : no(a).compareTo(no(b));
+  });
+  return out;
+}
+
 /// صفوف جدول الفواتير: رقم الفاتورة، التاريخ، الإجمالي، المدفوع، الباقي.
 List<List<String>> invoiceRows(List<dynamic> invoices) => [
-      for (final s in invoices) [
+      for (final s in paperOrder(invoices)) [
         fmtInvNo(((s['number'] as num?) ?? 0).toInt()),
         _paperDay(s['at']),
         fmtMoney(((s['totalPiasters'] as num?) ?? 0).toInt()),
@@ -59,7 +73,9 @@ List<List<String>> paymentRows(List<dynamic> payments) => [
 /// صفوف جدول الأقساط: الفاتورة، رقم القسط، الاستحقاق، المبلغ، الحالة.
 List<List<String>> installmentRows(List<dynamic> plans, DateTime today) {
   final out = <List<String>>[];
-  for (final plan in plans) {
+  // خطط التقسيط بنفس ترتيب الفواتير اللي فوقها: الأقدم فاتورة الأول
+  final ordered = [...plans]..sort((a, b) => (((a['saleNumber'] as num?) ?? 0).toInt()).compareTo((((b['saleNumber'] as num?) ?? 0).toInt())));
+  for (final plan in ordered) {
     final number = fmtInvNo(((plan['saleNumber'] as num?) ?? 0).toInt());
     for (final i in ((plan['installments'] as List?) ?? const [])) {
       out.add([
