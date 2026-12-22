@@ -13,6 +13,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:almarwa_lite/api.dart';
 import 'package:almarwa_lite/customer_statements.dart';
 import 'package:almarwa_lite/main.dart' as app;
+import 'package:almarwa_lite/printing_pdf.dart';
+import 'package:almarwa_lite/receipts.dart';
 import 'package:printing/printing.dart';
 
 const _user = String.fromEnvironment('SHOT_USER', defaultValue: 'admin');
@@ -57,6 +59,46 @@ Future<void> _customerStatementPaper() async {
     stdout.writeln('[pdf] rastered ${n - 1} pages');
   } catch (e) {
     stdout.writeln('[pdf] raster failed, the PDF itself is saved: $e');
+  }
+}
+
+
+/// فاتورة في قسمين مختلفين: كل قسم بيطبع اسمه ولوجوه هو، من نفس السيرفر المثبّت ونفس بياناته.
+/// الفاتورة بتاخد براندها من نسختها وقت الإصدار، مش من القسم المفتوح وقت الطباعة.
+Future<void> _invoiceBrandsPaper() async {
+  final api = Api('http://localhost:3100');
+  await api.login(_user, _pass);
+  final acts = await api.get('/activities');
+  final list = acts is Map ? ((acts['activities'] as List?) ?? const []) : (acts as List);
+  Directory(_out).createSync(recursive: true);
+  for (final a in list.take(2)) {
+    final id = ((a as Map)['id'] as num).toInt();
+    api.activityId = id;
+    final settings = await api.get('/settings');
+    final shop = ShopInfo.fromSettings(settings is Map ? Map<String, dynamic>.from(settings) : null);
+    final sales = await api.get('/sales?limit=1');
+    if (sales is! List || sales.isEmpty) { stdout.writeln('[invoice] no sale in activity $id'); continue; }
+    final number = ((sales.first as Map)['number'] as num).toInt();
+    final full = await api.get('/sales/$number');
+    if (full is! Map) continue;
+    final r = receiptFromSale(Map<String, dynamic>.from(full), shop);
+    // ورقة A5: الرأس باين فيها (الاسم واللوجو) زي ما بيطلع على الفاتورة المطبوعة
+    final paper = ReceiptData(shopName: r.shopName, footer: r.footer, address: r.address, phone: r.phone, logo: r.logo,
+      number: r.number, at: r.at, lines: r.lines, subtotal: r.subtotal, discount: r.discount, total: r.total,
+      cash: r.cash, card: r.card, change: r.change, cashier: r.cashier, vatPct: r.vatPct, vatPiasters: r.vatPiasters,
+      paperKind: 'A5');
+    final pdf = await buildReceiptPdf(paper);
+    File('$_out/invoice-activity-$id.pdf').writeAsBytesSync(pdf);
+    stdout.writeln('[invoice] activity $id, sale $number, brand «${paper.shopName}», logo ${paper.logo == null ? 'none' : '${paper.logo!.length} bytes'}');
+    try {
+      var n = 1;
+      await for (final page in Printing.raster(pdf, dpi: 110)) {
+        File('$_out/invoice-activity-$id-$n.png').writeAsBytesSync(await page.toPng());
+        n++;
+      }
+    } catch (e) {
+      stdout.writeln('[invoice] raster failed for activity $id, the PDF is saved: $e');
+    }
   }
 }
 
@@ -167,6 +209,8 @@ void main() {
 
     // ---- كشف حساب العملاء على الورق، من نفس البيانات اللي على الشاشة
     await _customerStatementPaper();
+    // ---- فاتورة في قسمين ببراندين مختلفين
+    await _invoiceBrandsPaper();
 
     // ---- the two screens the owner asked to see with data on them: a customer
     // paying by instalments, and a sale that came back.
@@ -217,6 +261,28 @@ void main() {
     if (saleDone.evaluate().isNotEmpty) {
       await tester.tap(saleDone.last);
       await tester.pumpAndSettle(const Duration(seconds: 1));
+    }
+
+    // ---- كشف الحساب من جوه الفاتورة: الفاتورة اللي على عميل (صاحبة الأقساط) فيها الزرار
+    final custRow = find.byKey(const Key('sale-1'));
+    if (await _waitFor(tester, custRow, seconds: 10)) {
+      await tester.tap(custRow.first);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      final stmtBtn = find.byKey(const Key('invoiceStatement'));
+      if (await _waitFor(tester, stmtBtn, seconds: 10)) {
+        await tester.tap(stmtBtn.first);
+        await tester.pumpAndSettle(const Duration(seconds: 3));
+        final table = find.byKey(const Key('statementInvoices'));
+        final shown = await _waitFor(tester, table, seconds: 25);
+        await _shot(tester, 'statement-from-invoice');
+        stdout.writeln('[shot] statement from invoice: table on screen = $shown');
+        final back = find.byTooltip('Back');
+        if (back.evaluate().isNotEmpty) { await tester.tap(back.first); await tester.pumpAndSettle(const Duration(seconds: 2)); }
+        final close = find.text('تم');
+        if (close.evaluate().isNotEmpty) { await tester.tap(close.last); await tester.pumpAndSettle(const Duration(seconds: 1)); }
+      } else {
+        stdout.writeln('[shot] no statement button on the invoice');
+      }
     }
 
     // ---- the same four in the dark theme
