@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../scroll_area.dart';
 import '../theme.dart';
 
 /// One look for every list in the program: a real header row, numbered rows, zebra lines, money in one place,
@@ -164,31 +165,54 @@ class AlTable extends StatelessWidget {
   final String? emptyText;
   final double rowHeight;
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(children: [
-      _head(context),
-      Expanded(child: rows.isEmpty
-        ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(emptyText ?? 'مفيش حاجة هنا.', textAlign: TextAlign.center, style: TextStyle(color: mutedText(context)))))
-        : ListView.builder(itemCount: rows.length, itemBuilder: (_, i) => _row(context, i))),
-      if (footer != null) _footerRow(context),
-    ]);
+  // أقل عرض مقروء للعمود المرن، وأعمدة الأرقام والحواف
+  static const double _numW = 36, _pad = 8, _minFlex = 96;
+
+  /// عرض كل عمود: الأعمدة الثابتة بعرضها، والباقي بيتقسم على المساحة. لو المساحة مش كفاية،
+  /// كل عمود مرن ياخد أقل عرض مقروء والجدول بيتسحب أفقي — بدل ما العمود الأخير على الشمال يتقصّ.
+  List<double> _widths(double avail) {
+    final minFlex = avail < 600 ? 72.0 : _minFlex; // على الموبايل العمود بيقبل يبقى أضيق
+    final fixed = cols.where((c) => c.width != null).fold<double>(0, (a, c) => a + c.width!);
+    final flexCols = cols.where((c) => c.width == null).toList();
+    final room = avail - (numbered ? _numW : 0) - _pad * 2 - fixed;
+    final flexSum = flexCols.fold<int>(0, (a, c) => a + c.flex);
+    if (flexCols.isEmpty) return [for (final c in cols) c.width ?? minFlex];
+    if (room >= flexCols.length * minFlex && flexSum > 0) return [for (final c in cols) c.width ?? (room * c.flex / flexSum)];
+    return [for (final c in cols) c.width ?? minFlex];
   }
 
-  Widget _cell(AlCol c, Widget child) => c.width != null ? SizedBox(width: c.width, child: child) : Expanded(flex: c.flex, child: child);
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      final avail = box.maxWidth.isFinite ? box.maxWidth : 1200.0;
+      final w = _widths(avail);
+      final total = w.fold<double>(0, (a, b) => a + b) + (numbered ? _numW : 0) + _pad * 2;
+      final table = Column(children: [
+        _head(context, w),
+        Expanded(child: rows.isEmpty
+          ? Center(child: Padding(padding: const EdgeInsets.all(16), child: Text(emptyText ?? 'مفيش حاجة هنا.', textAlign: TextAlign.center, style: TextStyle(color: mutedText(context)))))
+          : ListView.builder(itemCount: rows.length, itemBuilder: (_, i) => _row(context, i, w))),
+        if (footer != null) _footerRow(context, w),
+      ]);
+      if (total <= avail + 0.5) return table;
+      return HScroll(child: SizedBox(width: total, child: table));
+    });
+  }
 
-  Widget _head(BuildContext context) => Container(
+  Widget _cell(double width, Widget child) => SizedBox(width: width, child: child);
+
+  Widget _head(BuildContext context, List<double> w) => Container(
         height: 40,
         color: headBg(context),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(children: [
-          if (numbered) SizedBox(width: 36, child: Text('#', textAlign: TextAlign.center, style: _headStyle(context))),
-          for (final c in cols) _cell(c, FittedBox(fit: BoxFit.scaleDown, alignment: c.align == TextAlign.center ? Alignment.center : AlignmentDirectional.centerStart,
-            child: Text(c.title, textAlign: c.align, maxLines: 1, style: _headStyle(context)))),
+          if (numbered) SizedBox(width: _numW, child: Text('#', textAlign: TextAlign.center, style: _headStyle(context))),
+          for (var k = 0; k < cols.length; k++) _cell(w[k], FittedBox(fit: BoxFit.scaleDown, alignment: cols[k].align == TextAlign.center ? Alignment.center : AlignmentDirectional.centerStart,
+            child: Text(cols[k].title, textAlign: cols[k].align, maxLines: 1, style: _headStyle(context)))),
         ]),
       );
 
-  Widget _row(BuildContext context, int i) {
+  Widget _row(BuildContext context, int i, List<double> w) {
     final selected = i == selectedIndex;
     final sel = Theme.of(context).colorScheme.primaryContainer;
     return Material(
@@ -204,22 +228,22 @@ class AlTable extends StatelessWidget {
             border: Border(bottom: BorderSide(color: Theme.of(context).dividerColor.withValues(alpha: 0.6))),
           ),
           child: Row(children: [
-            if (numbered) SizedBox(width: 36, child: Text('${i + 1}', textAlign: TextAlign.center,
+            if (numbered) SizedBox(width: _numW, child: Text('${i + 1}', textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13, color: faintText(context), fontFeatures: const [FontFeature.tabularFigures()]))),
-            for (var k = 0; k < cols.length; k++) _cell(cols[k], rows[i][k]),
+            for (var k = 0; k < cols.length; k++) _cell(w[k], rows[i][k]),
           ]),
         ),
       ),
     );
   }
 
-  Widget _footerRow(BuildContext context) => Container(
+  Widget _footerRow(BuildContext context, List<double> w) => Container(
         height: 44,
         color: headBg(context),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         child: Row(children: [
-          if (numbered) const SizedBox(width: 36),
-          for (var k = 0; k < cols.length; k++) _cell(cols[k], footer![k]),
+          if (numbered) const SizedBox(width: _numW),
+          for (var k = 0; k < cols.length; k++) _cell(w[k], footer![k]),
         ]),
       );
 

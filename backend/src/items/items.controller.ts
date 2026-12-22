@@ -10,7 +10,8 @@ import { audit } from '../common/audit';
 import { digitsLatin, idsByNameKey, searchKey } from '../common/search';
 import { KayanService } from '../kayan/kayan.service';
 import { LABEL_CODE_LENS, labelCode } from './label-code';
-import { PRICE_DEFAULTS, instalmentPrice, pctOf } from '../common/pricing';
+import { PRICE_DEFAULTS, costPrefixes, instalmentPrice, pctOf, priceFromCost } from '../common/pricing';
+import { marginSettings } from '../common/reprice';
 
 // `noReceiptOrValue`: the item was never received (or its cost was never typed), so a sale of it carries no real cost.
 // A cashier must never receive cost, so the till gets this one flag instead of the number behind it.
@@ -411,6 +412,49 @@ export class ItemsController {
     });
     if (changed.length) await audit(this.db, { userId: r.user.sub, action: 'item_price', detail: `تعديل أسعار جماعي: ${changed.length} صنف (التفاصيل في سجل السعر بتاع كل صنف)` });
     return { preview: false, count: changed.length, unitsNotChanged: unitsNote, rows: view };
+  }
+
+  /**
+   * أسعار الجملة اللي البرنامج كان بيحسبها لوحده. شاشة الصنف كانت بتكتب في خانة «سعر الجملة»
+   * التكلفة × نسبة الجملة أول ما التكلفة تتكتب. وأسوأ من كده: خانة التكلفة كانت بتعتبر الخانة
+   * «متلمستش» بمجرد إنها بقت مليانة، فأول رقم يتكتب في التكلفة بيثبّت السعر عليه — يعني تكلفة
+   * 500 (بتتكتب 5 ثم 0 ثم 0) بتسيب سعر جملة 5.75، وهو 5 × 1.15. النتيجة: الصنف بيتخزن له سعر
+   * جملة محدش طلبه، والبيع بالجملة بيستخدمه بدل ما يرجع لسعر القطاعي.
+   *
+   * الأداة دي بتلاقي الصنف اللي سعر جملته = التكلفة × النسبة (اتكتبت مرة واحدة)، أو = أول جزء من
+   * أرقام التكلفة × النسبة (اتكتبت رقم رقم) — مش رقم مكتوب بإيد. بترجّع القايمة للمراجعة الأول
+   * (بالقديم والصح)، والقرار للمستخدم: apply='clear' يرجّعه صفر («مفيش سعر جملة» فيرجع للقطاعي
+   * وقت البيع)، أو apply='fix' يكتب السعر الصح (التكلفة × نسبة الجملة الحالية).
+   * مفيش أي خانة تانية بتتلمس، ومفيش حاجة بتتنفذ لوحدها: التنفيذ محتاج apply صريح.
+   */
+  @Need('items_edit') @Post('wholesale-auto') async wholesaleAuto(@Body() b: { apply?: 'clear' | 'fix' }, @Req() r: any) {
+    await this.locked('priceEdit');
+    const settings = await marginSettings(this.db);
+    const rows = await this.db.item.findMany({ where: { wholesalePricePiasters: { gt: 0 } },
+      select: { id: true, name: true, costPiasters: true, wholesalePricePiasters: true, marginWholesalePct: true }, orderBy: { name: 'asc' } });
+    const auto = rows.flatMap(i => {
+      if (i.costPiasters <= 0) return [];
+      const pct = pctOf(i.marginWholesalePct, settings.wholesale, PRICE_DEFAULTS.marginWholesalePct);
+      const suggested = priceFromCost(i.costPiasters, pct);
+      const full = suggested === i.wholesalePricePiasters;
+      // نفس العيب وقت الكتابة رقم رقم: القيمة اتثبتت على أول جزء من التكلفة
+      const partial = !full && costPrefixes(i.costPiasters).some(p => priceFromCost(p, pct) === i.wholesalePricePiasters);
+      if (!full && !partial) return [];
+      return [{ id: i.id, name: i.name, costPiasters: i.costPiasters, wholesalePiasters: i.wholesalePricePiasters,
+        suggestedPiasters: suggested, from: full ? 'full' : 'partial' }];
+    });
+    const view = () => auto.slice(0, 500);
+    // الحذف أو التصحيح محتاجين apply صريح؛ أي حاجة تانية بترجّع القايمة بس
+    if (b?.apply !== 'clear' && b?.apply !== 'fix')
+      return { applied: false, count: auto.length, items: view(), truncated: auto.length > 500 };
+    if (!auto.length) return { applied: true, action: b.apply, count: 0, changed: 0, items: [] };
+    await this.db.$transaction(async tx => {
+      for (const i of auto)
+        await tx.item.update({ where: { id: i.id }, data: { wholesalePricePiasters: b.apply === 'clear' ? 0 : i.suggestedPiasters } });
+    });
+    const what = b.apply === 'clear' ? 'مسح سعر الجملة المحسوب تلقائياً من' : 'كتب سعر الجملة الصح (التكلفة × نسبة الجملة) لـ';
+    await audit(this.db, { userId: r.user.sub, action: 'item_price', detail: `${what} ${auto.length} صنف` });
+    return { applied: true, action: b.apply, count: auto.length, changed: auto.length, items: view(), truncated: auto.length > 500 };
   }
 
   /** المورد المعتاد: فاضي = من غير مورد، وإلا لازم مورد موجود ومش موقوف. */

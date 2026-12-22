@@ -283,7 +283,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _view(ReportTable t) {
     if (t.rows.isEmpty && t.totals == null && t.notes.isEmpty) return const Center(child: Text('مفيش بيانات في الفترة دي. غيّر التاريخ.', key: Key('emptyReport')));
-    return SingleChildScrollView(child: HScroll(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    // السحب الأفقي بره والسحب الرأسي جوه: كده شريط السحب الأفقي بيقعد تحت الشاشة على طول
+    // (مش تحت آخر صف). وعجلة الماوس مع شيفت بتحرّكه أفقي، عشان العمود الأخير على الشمال يوصل له.
+    return HScroll.builder(builder: (ctx, hc) => SingleChildScrollView(child: ShiftWheelHorizontal(controller: hc, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       for (final n in t.notes) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(n)),
       DataTable(
         key: const Key('reportTable'),
@@ -295,6 +297,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
           if (t.totals != null) DataRow(color: WidgetStatePropertyAll(Theme.of(context).colorScheme.primaryContainer), cells: [for (final c in t.totals!) DataCell(Text(c, style: const TextStyle(fontWeight: FontWeight.bold)))]),
         ],
       ),
-    ])));
+    ]))));
   }
 }

@@ -161,7 +161,11 @@ class _ItemsScreenState extends State<ItemsScreen> {
     int wsNow() => priceFromCost(costNow(), _pctOf(mWholesale.text, setWholesale));
     // سعر التقسيط على سعر البيع (الكاش) اللي في الخانة، مش على التكلفة
     int instNow() => instalmentPrice(parseMoney(price.text.isEmpty ? '0' : price.text) ?? 0, _pctOf(mInst.text, setInst), setMonths);
-    // السعر اللي صاحب المحل كتبه بإيده مايتغيّرش لما يعدّل نسبة: بيتحسب لوحده بس لو هو ما لمسهوش
+    // السعر اللي صاحب المحل كتبه بإيده مايتغيّرش لما يعدّل نسبة أو تكلفة: بيتحسب لوحده بس لو هو ما كتبش فيه.
+    // الخطر اللي كان موجود: التعبئة البرمجية للخانة كانت بتتقرا كأنها كتابة من المستخدم (لأن الخانة بقت
+    // مليانة)، فيتجمد سعر الجملة على أول رقم في التكلفة: تكلفة 500 بتتكتب 5 ثم 0 ثم 0، فيقف عند 5.75.
+    // الحل: العلم بيتحدد من onChanged بتاع الخانة نفسها — ودي بتتنادى على كتابة المستخدم بس،
+    // مش على تغيير الـcontroller من الكود.
     var priceTouched = false, wsTouched = false;
     void recalc([void Function()? refresh]) {
       final c = parseMoney(cost.text.isEmpty ? '0' : cost.text) ?? 0;
@@ -233,8 +237,9 @@ class _ItemsScreenState extends State<ItemsScreen> {
             onChanged: (_) { priceTouched = true; setD(() {}); }), // تعديل السعر بإيدك بيغيّر سعر التقسيط المعروض فورًا
           TextField(key: const Key('wholesaleField'), controller: ws, keyboardType: TextInputType.number,
             decoration: InputDecoration(labelText: weight ? 'سعر الكيلو للجملة (اختياري)' : 'سعر الجملة (اختياري)',
-              helperText: 'سيبها فاضية لو الصنف مالوش سعر جملة: البيع بالجملة يرجع لسعر القطاعي.'),
-            onChanged: (_) => setD(() { wsTouched = ws.text.trim().isNotEmpty; })),
+              helperText: 'بتتحسب لوحدها من التكلفة × نسبة الجملة. لو كتبت فيها بإيدك، البرنامج مابيغيّرهاش. سيبها فاضية لو الصنف مالوش سعر جملة: البيع بالجملة يرجع لسعر القطاعي.'),
+            // كتابة المستخدم بإيده — حتى لو مسح الخانة — بتوقف الحساب التلقائي. التعبئة من الكود مش بتوصل هنا.
+            onChanged: (_) => setD(() => wsTouched = true)),
           if (!weight) ListTile(
             key: const Key('unitsTile'),
             contentPadding: EdgeInsets.zero,
@@ -247,7 +252,7 @@ class _ItemsScreenState extends State<ItemsScreen> {
           ),
           TextField(controller: cost, keyboardType: TextInputType.number,
             decoration: InputDecoration(labelText: weight ? 'تكلفة الكيلو' : 'سعر التكلفة', helperText: 'أول ما تكتبها، البرنامج بيحسب سعر البيع والجملة والتقسيط من النسب.'),
-            onChanged: (_) { priceTouched = false; wsTouched = ws.text.trim().isNotEmpty; recalc(() => setD(() {})); }),
+            onChanged: (_) { priceTouched = false; recalc(() => setD(() {})); }),
           if (widget.api.can('cost')) ...[
             const SizedBox(height: 10),
             Container(key: const Key('marginBox'), padding: const EdgeInsets.all(8),

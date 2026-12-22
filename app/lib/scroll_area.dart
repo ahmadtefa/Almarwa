@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 /// Lets the mouse and the touchpad drag-scroll like a finger (Windows/web default is wheel only).
@@ -40,8 +41,11 @@ class _MinSizeScrollState extends State<MinSizeScroll> {
 
 /// A wide table or row: scrolls sideways with a visible bar, and with the mouse.
 class HScroll extends StatefulWidget {
-  const HScroll({super.key, required this.child});
-  final Widget child;
+  const HScroll({super.key, required this.child}) : builder = null;
+  /// نفس الشكل، بس بيدّي السكرولر للمحتوى: اللي جوه بيحتاج يحرّكه بعجلة الماوس مع شيفت.
+  const HScroll.builder({super.key, required Widget Function(BuildContext, ScrollController) this.builder}) : child = null;
+  final Widget? child;
+  final Widget Function(BuildContext, ScrollController)? builder;
   @override
   State<HScroll> createState() => _HScrollState();
 }
@@ -51,5 +55,38 @@ class _HScrollState extends State<HScroll> {
   @override
   void dispose() { c.dispose(); super.dispose(); }
   @override
-  Widget build(BuildContext context) => Scrollbar(controller: c, thumbVisibility: true, child: SingleChildScrollView(controller: c, scrollDirection: Axis.horizontal, padding: const EdgeInsets.only(bottom: 14), child: widget.child));
+  Widget build(BuildContext context) => Scrollbar(
+        controller: c,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: c,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(bottom: 14),
+          child: widget.builder != null ? widget.builder!(context, c) : widget.child,
+        ),
+      );
+}
+
+/// عجلة الماوس + شيفت بتحرّك جدول عريض أفقي. من غير شيفت العجلة تفضل سكرول رأسي زي ما هي،
+/// عشان التقارير الطويلة ما تتلخبطش. بيتحط جوه السكرول الرأسي (أعمق حاجة) عشان ياخد الإشارة
+/// قبل أي سكرولر تاني.
+class ShiftWheelHorizontal extends StatelessWidget {
+  const ShiftWheelHorizontal({super.key, required this.controller, required this.child});
+  final ScrollController controller;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerSignal: (e) {
+          if (e is! PointerScrollEvent || !controller.hasClients) return;
+          if (e.scrollDelta.dx.abs() > 0.01) return; // أفقي أصلاً: السكرول فيو بيتصرف
+          if (!HardwareKeyboard.instance.isShiftPressed) return; // عجلة عادية = رأسي
+          final d = e.scrollDelta.dy;
+          if (d == 0) return;
+          GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+            controller.jumpTo((controller.offset + d).clamp(0.0, controller.position.maxScrollExtent));
+          });
+        },
+        child: child,
+      );
 }

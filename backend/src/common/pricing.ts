@@ -45,6 +45,22 @@ export function splitInstalments(totalPiasters: number, months: number): number[
   return rows;
 }
 
+/** أول أجزاء التكلفة زي ما بتتكتب رقم رقم: "500" → 5، 50. شاشة الصنف القديمة كانت بتثبّت
+ *  سعر الجملة على أول رقم من التكلفة (5 × النسبة بدل 500 × النسبة)، فأداة الإصلاح بتحتاج تطابق
+ *  القيم دي كمان. المخرجات بالقروش، وبتستثني التكلفة كاملة (الحالة دي بتتحسب لوحدها). */
+export function costPrefixes(costPiasters: number): number[] {
+  if (!Number.isInteger(costPiasters) || costPiasters <= 0) return [];
+  const egp = (costPiasters / 100).toString(); // 50000 → "500"، 130 → "1.3"
+  const out: number[] = [];
+  for (let n = 1; n < egp.length; n++) {
+    const part = egp.slice(0, n);
+    if (part.endsWith('.')) continue; // "1." مش رقم
+    const v = Math.round(Number(part) * 100);
+    if (Number.isFinite(v) && v > 0 && v < costPiasters && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
 /** هل الصنف سعره محسوب من النسبة؟ الأصناف اللي سعرها اتحدد بإيد مبتتلمسش. */
 export interface PriceSourceItem {
   priceSource?: string | null;
