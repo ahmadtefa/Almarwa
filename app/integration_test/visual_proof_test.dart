@@ -159,7 +159,9 @@ void main() {
       final scrollable = find.ancestor(of: block, matching: find.byType(Scrollable));
       if (scrollable.evaluate().isNotEmpty) {
         final position = tester.state<ScrollableState>(scrollable.first).position;
-        position.jumpTo((position.pixels + 150).clamp(0, position.maxScrollExtent));
+        // Enough to bring the schedule up under the numbers, not so much that the
+        // numbers scroll away: the shot has to show what he owes and the instalments.
+        position.jumpTo((position.pixels + 70).clamp(0, position.maxScrollExtent));
         await tester.pumpAndSettle(const Duration(seconds: 1));
       }
     }
