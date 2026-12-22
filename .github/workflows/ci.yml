@@ -379,6 +379,22 @@ jobs:
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/users -Headers $h -ContentType 'application/json' -Body (@{ username = 'mohamed'; password = 'Cashier-2026!'; fullName = 'محمد سيد'; role = 'CASHIER' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Put -Uri http://localhost:3100/setup/shop -Headers $h -ContentType 'application/json' -Body (@{ shopName = 'سوبر ماركت المروه'; shopAddress = 'شارع الجمهورية، المنيا'; shopPhone = '01001234567' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/setup/finish -Headers $h -ContentType 'application/json' -Body '{}' | Out-Null
+          # براند القسم الأول بيتظبط قبل أي فاتورة: الفاتورة بتاخد نسخة وقت الإصدار، فلو اتظبط بعدها
+          # الفاتورة بتفضل باسم المحل العام (وده الصح) واللقطة هتوريك الاسم العام مش اسم القسم.
+          function Make-Logo([string]$hex) {
+            Add-Type -AssemblyName System.Drawing
+            $bmp = New-Object System.Drawing.Bitmap 240,80
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.Clear([System.Drawing.ColorTranslator]::FromHtml($hex))
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            [Convert]::ToBase64String($ms.ToArray())
+          }
+          try {
+            Invoke-RestMethod -Method Put -Uri http://localhost:3100/settings/branding -Headers $h -ContentType 'application/json' -Body (@{ activityId = $acts[0].id; name = 'مروه لايت للملابس'; logo = (Make-Logo '#1f3a5f') } | ConvertTo-Json) | Out-Null
+            Write-Host "ok  activity $($acts[0].id) brand set before the first invoice"
+          } catch { Write-Host "activity 1 brand failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
           # The two screens the owner asked to see are only worth photographing with
           # data on them: a customer paying by instalments, and a sale that came back.
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/shift/open -Headers $h -ContentType 'application/json' -Body '{"floatPiasters":0}' | Out-Null
@@ -421,21 +437,9 @@ jobs:
               Invoke-RestMethod -Method Post -Uri "http://localhost:3100/parties/$($c.id)/entry" -Headers $h -ContentType 'application/json' -Body (@{ kind = 'PAYMENT'; amountPiasters = 1500; method = 'CASH'; note = 'دفعة على الحساب' } | ConvertTo-Json) | Out-Null
             } catch { Write-Host "payment for $($c.name) failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
           }
-          # ---- قسم تاني ببراند مختلف: فاتورة في «ملابس» وفاتورة في «شنط»، كل واحدة باسمها ولوجوها
-          function Make-Logo([string]$hex) {
-            Add-Type -AssemblyName System.Drawing
-            $bmp = New-Object System.Drawing.Bitmap 240,80
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.Clear([System.Drawing.ColorTranslator]::FromHtml($hex))
-            $ms = New-Object System.IO.MemoryStream
-            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $g.Dispose(); $bmp.Dispose()
-            [Convert]::ToBase64String($ms.ToArray())
-          }
+          # ---- قسم تاني ببراند مختلف: فاتورة في «شنط» باسمها ولوجوها، والفاتورة اللي في «ملابس» اتعملت فوق
           try {
-            $logoClothes = Make-Logo '#1f3a5f'
             $logoBags = Make-Logo '#7a2f2f'
-            Invoke-RestMethod -Method Put -Uri http://localhost:3100/settings/branding -Headers $h -ContentType 'application/json' -Body (@{ activityId = $acts[0].id; name = 'مروه لايت للملابس'; logo = $logoClothes } | ConvertTo-Json) | Out-Null
             $act2 = (Invoke-RestMethod -Method Post -Uri http://localhost:3100/activities -Headers $h -ContentType 'application/json' -Body '{"name":"شنط"}').activity
             $h2 = @{ Authorization = $h.Authorization; 'x-activity' = "$($act2.id)" }
             Invoke-RestMethod -Method Put -Uri http://localhost:3100/settings/branding -Headers $h2 -ContentType 'application/json' -Body (@{ activityId = $act2.id; name = 'مروه للشنط'; logo = $logoBags } | ConvertTo-Json) | Out-Null
