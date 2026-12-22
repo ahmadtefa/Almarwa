@@ -78,8 +78,10 @@ describe('customer statements: one call, every customer, the numbers the screen 
     expect(row.boughtPiasters).toBe(50000 + 30000); // ٨٠٠ جنيه فواتير
 
     // الفواتير: الإجمالي، المدفوع عندها، والباقي منها
-    expect(row.invoices.map((i: any) => i.number)).toEqual([cash.number, inst.number]);
-    const first = row.invoices[0], second = row.invoices[1];
+    // الفواتير بتيجي من balanceOf زي الشاشة (الأحدث الأول)، فبنقراها برقمها مش بترتيبها
+    expect(row.invoices.map((i: any) => i.number).sort()).toEqual([cash.number, inst.number].sort());
+    const byNo = new Map(row.invoices.map((i: any) => [i.number, i]));
+    const first = byNo.get(cash.number)!, second = byNo.get(inst.number)!;
     expect(first.totalPiasters).toBe(50000);
     expect(first.paidPiasters).toBe(20000);
     expect(first.remainingPiasters).toBe(30000);
