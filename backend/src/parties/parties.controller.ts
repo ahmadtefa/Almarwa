@@ -6,6 +6,8 @@ import { normalisePhone } from '../common/phone';
 import { fail } from '../common/errors';
 import { digitsLatin, idsByNameKey } from '../common/search';
 import { audit } from '../common/audit';
+// «النهارده» بيوم القاهرة: قسط مستحق النهارده «مستحق» مش «متأخر»، ولو السيرفر ساعته على توقيت تاني
+import { businessDate, businessDayWindow } from '../kayan/kayan-map';
 
 const fmtDate = (d: Date) => d.toISOString().slice(0, 10);
 // a line that cancels another line: the statement keeps both, and the cancelled one is marked «اتعكست»
@@ -199,7 +201,10 @@ export class PartiesController {
       manual: e.kind === 'PURCHASE' && !invoiceNotes.has(e.note ?? '') }));
     const sum = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
     const supplier = p!.kind === 'SUPPLIER';
-    const sales = supplier ? [] : await this.db.sale.findMany({ where: { partyId: id, status: { not: 'VOID' } }, include: { returns: true }, orderBy: { number: 'desc' } });
+    // خطة التقسيط بتيجي مع الفاتورة نفسها: الكشف والشاشة والورق بيقروا من مكان واحد
+    const sales = supplier ? [] : await this.db.sale.findMany({ where: { partyId: id, status: { not: 'VOID' } },
+      include: { returns: true, installmentPlan: { include: { installments: { orderBy: { seq: 'asc' } } } } },
+      orderBy: { number: 'desc' } });
     const money = (v: number) => (v / 100).toFixed(2);
 
     // ---- the lines: what raised the balance (debit) and what lowered it (credit) ----
@@ -298,8 +303,42 @@ export class PartiesController {
     // a balance carried over from the shop's old books (a customer who already owed money before he moved to the
     // program): typed once by the owner with its reason, and it raises what he owes exactly like an unpaid invoice
     const openingBalance = sum('OPENING') - sum('OPENING_REVERSAL');
+    // ---- الفواتير: كل فاتورة بسطرها، مدفوعة كانت ولا آجلة ----
+    // الفاتورة الكاش مش على الحساب، فمكانها هنا مش في دفتر الحركات: عميل دفع كاش لازم يلاقي فاتورته
+    // في كشفه برضه. المدفوع والباقي بيتحسبوا بنفس قاعدة الورق من زمان، مش بحساب تاني.
+    const todayStart = businessDayWindow(businessDate(new Date())).start;
+    const stateOf = (i: { paidAt: Date | null; dueAt: Date }) => i.paidAt != null ? 'PAID' : (i.dueAt.getTime() < todayStart.getTime() ? 'LATE' : 'DUE');
+    const invoices = sales.map(s => {
+      const plan = s.installmentPlan;
+      const rows = plan ? plan.installments.map(i => ({ seq: i.seq, dueAt: i.dueAt, amountPiasters: i.amountPiasters, paidAt: i.paidAt, status: stateOf(i) })) : [];
+      const open = rows.filter(r => r.paidAt == null);
+      return {
+        number: s.number, at: s.at, totalPiasters: s.totalPiasters,
+        // المدفوع عند الفاتورة = إجماليها ناقص اللي اتحول على الحساب
+        paidPiasters: s.totalPiasters - s.creditPiasters,
+        // الباقي من الفاتورة: الآجل بعد ما المرتجع اللي اتخصم منها شاله
+        remainingPiasters: s.creditPiasters - s.returns.reduce((a, r) => a + r.creditOffsetPiasters, 0),
+        returnedPiasters: s.returns.reduce((a, r) => a + r.refundTotalPiasters, 0),
+        plan: plan ? {
+          count: plan.count, every: plan.every, downPiasters: plan.downPiasters, totalPiasters: plan.totalPiasters,
+          paidPiasters: rows.filter(r => r.paidAt != null).reduce((a, r) => a + r.amountPiasters, 0),
+          remainingPiasters: open.reduce((a, r) => a + r.amountPiasters, 0),
+          nextDueAt: open.length ? open[0].dueAt : null,
+          nextPiasters: open.length ? open[0].amountPiasters : 0,
+          lateCount: rows.filter(r => r.status === 'LATE').length,
+          installments: rows,
+        } : null,
+      };
+    });
+    // أقرب قسط جاي على الحساب كله والمتأخرات: اللي بيتكتب فوق الكشف
+    const openRows = invoices.flatMap(inv => (inv.plan?.installments ?? []).filter(r => r.paidAt == null).map(r => ({ ...r, saleNumber: inv.number })));
+    const next = openRows.slice().sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.saleNumber - b.saleNumber)[0] ?? null;
+    const lateRows = openRows.filter(r => r.status === 'LATE');
     return { party: p, entries, boughtPiasters: bought - returned, paidPiasters: bought - returned + openingBalance - remainingPiasters,
       sales: sales.map(s => ({ number: s.number, at: s.at, totalPiasters: s.totalPiasters, creditPiasters: s.creditPiasters })),
+      invoices,
+      nextDueAt: next?.dueAt ?? null, nextPiasters: next?.amountPiasters ?? 0, nextSaleNumber: next?.saleNumber ?? null,
+      lateCount: lateRows.length, latePiasters: lateRows.reduce((a, r) => a + r.amountPiasters, 0),
       ...statement };
   }
 
@@ -332,35 +371,25 @@ export class PartiesController {
     const parties = await this.db.party.findMany({ where: { active: true, kind: 'CUSTOMER', ...(wanted.length ? { id: { in: wanted } } : {}) }, orderBy: { name: 'asc' } });
     const rows: any[] = [];
     for (const p of parties) {
-      const st = await this.balanceOf(p.id);
-      const sales = await this.db.sale.findMany({ where: { partyId: p.id, status: { not: 'VOID' } },
-        include: { returns: { select: { creditOffsetPiasters: true, refundTotalPiasters: true } },
-          installmentPlan: { include: { installments: { orderBy: { seq: 'asc' } } } } },
-        orderBy: [{ at: 'asc' }, { number: 'asc' }] });
+      // كل حاجة من balanceOf: نفس الأرقام اللي على الشاشة بالحرف، ومفيش استعلام تاني بيحسبها من جديد
+      const st = await this.balanceOf(p.id) as any;
       const entries = st.entries as any[];
       const sumKind = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
+      const invoices = st.invoices as any[];
       rows.push({
         id: p.id, name: p.name, phone: p.phone ?? '', code: p.code ?? '', address: p.address ?? '',
         boughtPiasters: st.boughtPiasters, paidPiasters: st.paidPiasters, remainingPiasters: st.remainingPiasters,
         // رصيد أول المدة مش فاتورة ولا دفعة، فبيطلع في سطر لوحده فوق الجدولين
         openingPiasters: sumKind('OPENING') - sumKind('OPENING_REVERSAL'),
-        invoices: sales.map(s => ({
-          number: s.number, at: s.at, totalPiasters: s.totalPiasters,
-          // المدفوع عند الفاتورة = إجماليها ناقص اللي اتحول على الحساب
-          paidPiasters: s.totalPiasters - s.creditPiasters,
-          // الباقي من الفاتورة: الآجل بعد ما المرتجع اللي اتخصم منها شاله
-          remainingPiasters: s.creditPiasters - s.returns.reduce((a, r) => a + r.creditOffsetPiasters, 0),
-          returnedPiasters: s.returns.reduce((a, r) => a + r.refundTotalPiasters, 0),
-        })),
+        invoices,
         // الدفعات بس: سطر عكس الدفعة مش دفعة تانية، فبيتكتب على الدفعة نفسها «معكوسة» بدل ما يتكرر
         payments: entries.filter(e => e.kind === 'PAYMENT')
           .sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id)
           .map(e => ({ at: e.at, amountPiasters: e.amountPiasters, method: e.method, note: e.note ?? '', reversed: e.reversed })),
-        plans: sales.filter(s => s.installmentPlan).map(s => ({
-          saleNumber: s.number, totalPiasters: s.installmentPlan!.totalPiasters, downPiasters: s.installmentPlan!.downPiasters,
-          count: s.installmentPlan!.count, every: s.installmentPlan!.every,
-          installments: s.installmentPlan!.installments.map(i => ({ seq: i.seq, dueAt: i.dueAt, amountPiasters: i.amountPiasters, paidAt: i.paidAt })),
-        })),
+        // خطط التقسيط من نفس الفواتير، عشان جدول الأقساط على الورق هو اللي على الشاشة
+        plans: invoices.filter(i => i.plan).map(i => ({ saleNumber: i.number, ...i.plan })),
+        nextDueAt: st.nextDueAt, nextPiasters: st.nextPiasters, nextSaleNumber: st.nextSaleNumber,
+        lateCount: st.lateCount, latePiasters: st.latePiasters,
       });
     }
     return { rows };
