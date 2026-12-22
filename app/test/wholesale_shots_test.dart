@@ -117,16 +117,16 @@ void main() {
       ..token = 't'
       ..role = 'OWNER'
       ..perms = const ['items_edit', 'cost'];
-    t.view.physicalSize = const Size(1366, 1000);
+    // شاشة عالية عشان زرار الأداة يبان من غير سكرول، وبعد ما الحوار يتفتح نرجّع المقاس العادي
+    t.view.physicalSize = const Size(1366, 2200);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     final key = GlobalKey();
     await t.pumpWidget(wrap(key, SettingsScreen(api: api)));
     await t.pumpAndSettle();
-    final btn = find.byKey(const Key('reviewAutoWholesale'));
-    await t.scrollUntilVisible(btn, 250, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.byKey(const Key('reviewAutoWholesale')));
     await t.pumpAndSettle();
-    await t.tap(btn);
+    t.view.physicalSize = const Size(1366, 1000);
     await t.pumpAndSettle();
     await shot(t, key, '02-wholesale-repair-dialog');
   });
