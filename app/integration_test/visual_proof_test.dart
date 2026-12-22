@@ -10,7 +10,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/customer_statements.dart';
 import 'package:almarwa_lite/main.dart' as app;
+import 'package:printing/printing.dart';
 
 const _user = String.fromEnvironment('SHOT_USER', defaultValue: 'admin');
 const _pass = String.fromEnvironment('SHOT_PASS', defaultValue: 'Shop-Pass-2026!');
@@ -28,6 +31,33 @@ Future<void> _shot(WidgetTester tester, String name) async {
   ]);
   stdout.writeln('[shot] $name exit=${r.exitCode} ${r.stdout} ${r.stderr}');
   expect(r.exitCode, 0, reason: 'capture $name failed: ${r.stderr}');
+}
+
+/// كشف حساب العملاء على الورق: الملف بيتبني بنفس الكود اللي زرار الـPDF في شاشة العملاء بيستخدمه،
+/// من نفس السيرفر المثبّت ونفس بياناته — والملف بيتحفظ في مجلد اللقطات، وكل صفحة بتتحول صورة كمان.
+Future<void> _customerStatementPaper() async {
+  final api = Api('http://localhost:3100');
+  await api.login(_user, _pass);
+  final acts = await api.get('/activities');
+  final list = acts is Map ? ((acts['activities'] as List?) ?? const []) : (acts as List);
+  if (list.isNotEmpty) api.activityId = ((list.first as Map)['id'] as num).toInt();
+  final parties = await api.get('/parties?kind=CUSTOMER');
+  final ids = [for (final p in (parties as List)) (p['id'] as num).toInt()];
+  final pdf = await customersStatementPdf(api: api, ids: ids, shop: 'سوبر ماركت المروه');
+  Directory(_out).createSync(recursive: true);
+  File('$_out/customers-statement.pdf').writeAsBytesSync(pdf);
+  stdout.writeln('[pdf] customers statement: ${ids.length} customers, ${pdf.length} bytes');
+  // الصفحات صور كمان، لو المكتبة قدرت ترسمها على الويندوز؛ ولو لأ الملف نفسه موجود في نفس المجلد
+  try {
+    var n = 1;
+    await for (final page in Printing.raster(pdf, dpi: 110)) {
+      File('$_out/customer-statement-page-$n.png').writeAsBytesSync(await page.toPng());
+      n++;
+    }
+    stdout.writeln('[pdf] rastered ${n - 1} pages');
+  } catch (e) {
+    stdout.writeln('[pdf] raster failed, the PDF itself is saved: $e');
+  }
 }
 
 Future<bool> _waitFor(WidgetTester tester, Finder f, {int seconds = 40}) async {
@@ -134,6 +164,9 @@ void main() {
     }
 
     await fourScreens('');
+
+    // ---- كشف حساب العملاء على الورق، من نفس البيانات اللي على الشاشة
+    await _customerStatementPaper();
 
     // ---- the two screens the owner asked to see with data on them: a customer
     // paying by instalments, and a sale that came back.

@@ -54,7 +54,7 @@ export class PartiesController {
     const nameIds = q ? await idsByNameKey(this.db, 'Party', q) : [];
     const rows = await this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}),
       ...(q ? { OR: [{ id: { in: nameIds } }, { phone: { contains: digitsLatin(q) } }] } : {}) },
-      select: { id: true, name: true, phone: true, kind: true, discountPct: true }, orderBy: { name: 'asc' } });
+      select: { id: true, name: true, phone: true, kind: true, discountPct: true, code: true, address: true }, orderBy: { name: 'asc' } });
     const soldRows = await this.db.sale.findMany({ where: { partyId: { not: null }, status: { not: 'VOID' } },
       select: { partyId: true, totalPiasters: true, returns: { select: { refundTotalPiasters: true } } } });
     const boughtRows = await this.db.purchase.findMany({ where: { supplierId: { not: null }, status: { not: 'VOID' } },
@@ -91,6 +91,21 @@ export class PartiesController {
     return this.loyalty.reset(p!.phone, r.user.sub, b?.note);
   }
 
+  /**
+   * كود العميل اللي على ورق دفاتره القديمة، وعنوانه: الاتنين اختياريين، وبيتخزنوا بنفس الشكل دايمًا.
+   * الفاضي بيتخزن null عشان كشف الحساب يطبع شرطة بدل خانة فاضية.
+   */
+  private codeOf(b: any): string | null {
+    const v = `${b?.code ?? ''}`.trim();
+    if (v.length > 30) fail('كود العميل طويل.', 'اكتب الكود في 30 حرف أو أقل، أو سيبه فاضي.');
+    return v || null;
+  }
+  private addressOf(b: any): string | null {
+    const v = `${b?.address ?? ''}`.trim();
+    if (v.length > 200) fail('عنوان العميل طويل.', 'اكتب العنوان في 200 حرف أو أقل، أو سيبه فاضي.');
+    return v || null;
+  }
+
   /** A customer discount is a whole percent from 0 to 100; suppliers never have one. */
   private discountPctOf(b: any, kind: string): number {
     if (kind === 'SUPPLIER') return 0;
@@ -110,7 +125,7 @@ export class PartiesController {
     return phone;
   }
 
-  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string; discountPct?: number }) {
+  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string; discountPct?: number; code?: string; address?: string }) {
     const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
     if (await this.db.party.findUnique({ where: { activityId_kind_name: { activityId: act(), kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
@@ -118,11 +133,12 @@ export class PartiesController {
     let phone: string | null = null;
     if ((b.phone ?? '').trim() && kind === 'SUPPLIER') phone = b.phone!.trim(); // a supplier may have a landline: kept as typed
     else if ((b.phone ?? '').trim()) phone = await this.customerPhone(b.phone);
-    return this.db.party.create({ data: { activityId: act(),  name, kind, phone, discountPct: this.discountPctOf(b, kind) } });
+    return this.db.party.create({ data: { activityId: act(),  name, kind, phone, discountPct: this.discountPctOf(b, kind),
+      code: this.codeOf(b), address: this.addressOf(b) } });
   }
 
   /** Edit a customer's name, phone or standing discount (suppliers: name and phone only). */
-  @Need('reports') @Patch(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: { name?: string; phone?: string; discountPct?: number }) {
+  @Need('reports') @Patch(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: { name?: string; phone?: string; discountPct?: number; code?: string; address?: string }) {
     const p = await this.db.party.findUnique({ where: { id } });
     if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
     const data: any = {};
@@ -137,6 +153,8 @@ export class PartiesController {
       data.phone = p.kind === 'SUPPLIER' ? (b.phone ?? '').trim() || null : await this.customerPhone(b.phone, id);
     }
     if (b.discountPct !== undefined) data.discountPct = this.discountPctOf(b, p.kind);
+    if (b.code !== undefined) data.code = this.codeOf(b);
+    if (b.address !== undefined) data.address = this.addressOf(b);
     if (!Object.keys(data).length) fail('مفيش تعديل.', 'غيّر الاسم أو التليفون أو الخصم الأول.');
     return this.db.party.update({ where: { id }, data });
   }
@@ -297,6 +315,55 @@ export class PartiesController {
       // customers who are in credit (a return refunded more than they owed): their own line, never netted off
       customerCreditsPiasters: out.filter(r => r.kind === 'CUSTOMER' && r.remainingPiasters < 0).reduce((a, r) => a - r.remainingPiasters, 0),
       payablesPiasters: out.filter(r => r.kind === 'SUPPLIER' && r.remainingPiasters > 0).reduce((a, r) => a + r.remainingPiasters, 0) };
+  }
+
+  /**
+   * كشف حساب كامل لكل عميل في ملف واحد: كل عميل صفحته، فيها فواتيره (الإجمالي/المدفوع/الباقي)،
+   * ودفعاته بتاريخها، وأقساطه لو عليه، والإجمالي في آخر الصفحة.
+   *
+   * الأرقام مش محسوبة هنا تاني: bought/paid/remaining بتيجي من balanceOf، اللي الشاشة بتقرا منه،
+   * فالكشف اللي على الورق واللي على الشاشة ميقدرش يختلفوا. التفصيل اللي تحت كل رقم (فواتير ودفعات
+   * وأقساط) بيتقرا من نفس الجداول اللي balanceOf بيقرا منها.
+   *
+   * ids (اختياري) بيحدد العملاء بترتيب الشاشة؛ من غيره بيرجع كل العملاء النشطين.
+   */
+  @Need('reports') @Get('statements') async statements(@Query('ids') ids?: string) {
+    const wanted = (ids ?? '').split(',').map(s => Number(s.trim())).filter(n => Number.isInteger(n) && n > 0);
+    const parties = await this.db.party.findMany({ where: { active: true, kind: 'CUSTOMER', ...(wanted.length ? { id: { in: wanted } } : {}) }, orderBy: { name: 'asc' } });
+    const rows: any[] = [];
+    for (const p of parties) {
+      const st = await this.balanceOf(p.id);
+      const sales = await this.db.sale.findMany({ where: { partyId: p.id, status: { not: 'VOID' } },
+        include: { returns: { select: { creditOffsetPiasters: true, refundTotalPiasters: true } },
+          installmentPlan: { include: { installments: { orderBy: { seq: 'asc' } } } } },
+        orderBy: [{ at: 'asc' }, { number: 'asc' }] });
+      const entries = st.entries as any[];
+      const sumKind = (k: string) => entries.filter(e => e.kind === k).reduce((a, e) => a + e.amountPiasters, 0);
+      rows.push({
+        id: p.id, name: p.name, phone: p.phone ?? '', code: p.code ?? '', address: p.address ?? '',
+        boughtPiasters: st.boughtPiasters, paidPiasters: st.paidPiasters, remainingPiasters: st.remainingPiasters,
+        // رصيد أول المدة مش فاتورة ولا دفعة، فبيطلع في سطر لوحده فوق الجدولين
+        openingPiasters: sumKind('OPENING') - sumKind('OPENING_REVERSAL'),
+        invoices: sales.map(s => ({
+          number: s.number, at: s.at, totalPiasters: s.totalPiasters,
+          // المدفوع عند الفاتورة = إجماليها ناقص اللي اتحول على الحساب
+          paidPiasters: s.totalPiasters - s.creditPiasters,
+          // الباقي من الفاتورة: الآجل بعد ما المرتجع اللي اتخصم منها شاله
+          remainingPiasters: s.creditPiasters - s.returns.reduce((a, r) => a + r.creditOffsetPiasters, 0),
+          returnedPiasters: s.returns.reduce((a, r) => a + r.refundTotalPiasters, 0),
+        })),
+        // الدفعات بس: سطر عكس الدفعة مش دفعة تانية، فبيتكتب على الدفعة نفسها «معكوسة» بدل ما يتكرر
+        payments: entries.filter(e => e.kind === 'PAYMENT')
+          .sort((a, b) => a.at.getTime() - b.at.getTime() || a.id - b.id)
+          .map(e => ({ at: e.at, amountPiasters: e.amountPiasters, method: e.method, note: e.note ?? '', reversed: e.reversed })),
+        plans: sales.filter(s => s.installmentPlan).map(s => ({
+          saleNumber: s.number, totalPiasters: s.installmentPlan!.totalPiasters, downPiasters: s.installmentPlan!.downPiasters,
+          count: s.installmentPlan!.count, every: s.installmentPlan!.every,
+          installments: s.installmentPlan!.installments.map(i => ({ seq: i.seq, dueAt: i.dueAt, amountPiasters: i.amountPiasters, paidAt: i.paidAt })),
+        })),
+      });
+    }
+    return { rows };
   }
 
   /** Statement: total bought (customer) / bought from supplier, paid, remaining. */

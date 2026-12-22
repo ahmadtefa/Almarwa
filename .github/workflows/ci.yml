@@ -373,7 +373,9 @@ jobs:
           foreach ($i in $items) { $ids += (Invoke-RestMethod -Method Post -Uri http://localhost:3100/items -Headers $h -ContentType 'application/json' -Body ($i | ConvertTo-Json)).id }
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[0]; qty = 40 } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/stock/receive -Headers $h -ContentType 'application/json' -Body (@{ itemId = $ids[1]; qty = 4 } | ConvertTo-Json) | Out-Null
-          $cust = Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'أحمد عبد الرحمن'; phone = '01001234567'; kind = 'CUSTOMER' } | ConvertTo-Json)
+          $cust = Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'أحمد عبد الرحمن'; phone = '01001234567'; kind = 'CUSTOMER'; code = 'C-1042'; address = 'شارع الجمهورية، المنيا' } | ConvertTo-Json)
+          # عميل تاني بكود وعنوان: كشف حسابه في الإثبات لازم يبان فيه أكتر من صفحة وأكتر من جدول
+          $cust2 = Invoke-RestMethod -Method Post -Uri http://localhost:3100/parties -Headers $h -ContentType 'application/json' -Body (@{ name = 'منى صابر'; phone = '01098765432'; kind = 'CUSTOMER'; code = 'C-2077'; address = 'شارع طه حسين، المنيا' } | ConvertTo-Json)
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/users -Headers $h -ContentType 'application/json' -Body (@{ username = 'mohamed'; password = 'Cashier-2026!'; fullName = 'محمد سيد'; role = 'CASHIER' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Put -Uri http://localhost:3100/setup/shop -Headers $h -ContentType 'application/json' -Body (@{ shopName = 'سوبر ماركت المروه'; shopAddress = 'شارع الجمهورية، المنيا'; shopPhone = '01001234567' } | ConvertTo-Json) | Out-Null
           Invoke-RestMethod -Method Post -Uri http://localhost:3100/setup/finish -Headers $h -ContentType 'application/json' -Body '{}' | Out-Null
@@ -405,7 +407,21 @@ jobs:
             } | ConvertTo-Json -Depth 8)
             Write-Host "ok  sale $($cashSale.number) returned"
           } catch { Write-Host "sale and return failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
-          Write-Host "seeded 3 items, a customer, an instalment sale and a return, and a cashier"
+          try {
+            $creditSale = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{
+              partyId = $cust2.id
+              lines = @(@{ itemId = $ids[2]; qty = 2 })
+              cashPiasters = 0
+            } | ConvertTo-Json -Depth 8)
+            Write-Host "ok  credit sale $($creditSale.number) on customer 2"
+          } catch { Write-Host "customer 2 sale failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
+          # كشف الحساب فيه جدول دفعات، فالتسهيد بيسجّل دفعة على كل حساب
+          foreach ($c in @($cust, $cust2)) {
+            try {
+              Invoke-RestMethod -Method Post -Uri "http://localhost:3100/parties/$($c.id)/entry" -Headers $h -ContentType 'application/json' -Body (@{ kind = 'PAYMENT'; amountPiasters = 1500; method = 'CASH'; note = 'دفعة على الحساب' } | ConvertTo-Json) | Out-Null
+            } catch { Write-Host "payment for $($c.name) failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
+          }
+          Write-Host "seeded 3 items, two customers with a code and an address, an instalment sale, a credit sale, payments and a return, and a cashier"
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
         working-directory: app

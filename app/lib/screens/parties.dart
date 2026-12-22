@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../theme.dart';
 import 'table.dart';
+import '../customer_statements.dart';
 import '../exporter.dart';
 import '../money.dart';
 import '../print_actions.dart';
@@ -102,6 +103,19 @@ class _PartiesScreenState extends State<PartiesScreen> {
       await saveExportFile(context, title: 'حفظ $title', fileName: '$title.csv', bytes: utf8.encode(csvOfRows(_exportHeaders, _exportRows())), ext: 'csv', saved: 'اتحفظت نسخة $title. افتحها بالإكسل.');
     } else if (kind == 'xlsx') {
       await saveExportFile(context, title: 'حفظ $title إكسل', fileName: '$title.xlsx', bytes: buildXlsx(sheetName: title, headers: _exportHeaders, rows: _exportRows()), ext: 'xlsx', saved: 'اتحفظت نسخة $title. افتحها بالإكسل.');
+    } else if (!isSupplier) {
+      // كشف حساب كامل، مش قايمة أسماء: كل عميل على الشاشة له صفحته، فيها فواتيره ودفعاته وأقساطه.
+      final ids = [for (final p in shown) (p['id'] as num).toInt()];
+      try {
+        final bytes = await guard(context, () => customersStatementPdf(api: widget.api, ids: ids, shop: shopName, logo: decodeLogo(logo)));
+        if (bytes != null && mounted) {
+          await saveExportFile(context, title: 'حفظ كشف حساب العملاء', fileName: 'كشف حساب العملاء.pdf', bytes: bytes, ext: 'pdf',
+            saved: 'اتحفظ كشف حساب العملاء (${ids.length} عميل).');
+        }
+      } catch (_) {
+        // الملف بيتبني من كذا جدول: أي حاجة تفشل تقول للمستخدم وتجرّب تاني، ومفيش شاشة حمرا
+        if (mounted) toast(context, 'تعذر تجهيز كشف الحساب. جرّب تاني.', error: true);
+      }
     } else {
       final bytes = await buildTablePdf(shop: shopName, logo: decodeLogo(logo), title: title, period: 'الآن', headers: _exportHeaders, rows: _exportRows());
       if (mounted) await saveExportFile(context, title: 'حفظ $title PDF', fileName: '$title.pdf', bytes: bytes, ext: 'pdf', saved: 'اتحفظت نسخة $title.');
@@ -236,13 +250,16 @@ class _PartiesScreenState extends State<PartiesScreen> {
   }
 
   Future<void> _add() async {
-    final name = TextEditingController(), phone = TextEditingController(), disc = TextEditingController();
+    final name = TextEditingController(), phone = TextEditingController(), disc = TextEditingController(),
+        code = TextEditingController(), addr = TextEditingController();
     var supplier = isSupplier;
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: Text(isSupplier ? 'مورد جديد' : 'عميل جديد'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('partyName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
         TextField(key: const Key('partyPhone'), controller: phone, decoration: const InputDecoration(labelText: 'التليفون (اختياري)')),
+        if (!supplier) TextField(key: const Key('partyCode'), controller: code, decoration: const InputDecoration(labelText: 'الكود (اختياري)', helperText: 'اللي على ورق العميل القديم. بيطبع على كشف حسابه.')),
+        if (!supplier) TextField(key: const Key('partyAddress'), controller: addr, decoration: const InputDecoration(labelText: 'العنوان (اختياري)', helperText: 'بيطبع على كشف حسابه.')),
         if (!supplier) TextField(key: const Key('partyDiscount'), controller: disc, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
         if (!isSupplier) CheckboxListTile(key: const Key('partySupplier'), contentPadding: EdgeInsets.zero, value: supplier, onChanged: (v) => setD(() => supplier = v ?? false), title: const Text('ده مورّد (بنشتري منه)')),
@@ -250,7 +267,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('partySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
     )));
     if (ok != true || !mounted) return;
-    final r = await guard(context, () => widget.api.post('/parties', {'name': name.text, 'phone': phone.text, 'kind': supplier ? 'SUPPLIER' : 'CUSTOMER', if (disc.text.trim().isNotEmpty) 'discountPct': int.tryParse(disc.text.trim()) ?? -1}));
+    final r = await guard(context, () => widget.api.post('/parties', {'name': name.text, 'phone': phone.text, 'kind': supplier ? 'SUPPLIER' : 'CUSTOMER',
+      if (disc.text.trim().isNotEmpty) 'discountPct': int.tryParse(disc.text.trim()) ?? -1,
+      if (!supplier) 'code': code.text, if (!supplier) 'address': addr.text}));
     if (r != null) { await _load(); _open(r['id'] as int); }
   }
 
@@ -259,12 +278,15 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final p = st!['party'];
     final supplier = p['kind'] == 'SUPPLIER';
     final name = TextEditingController(text: '${p['name']}'), phone = TextEditingController(text: '${p['phone'] ?? ''}'),
-        disc = TextEditingController(text: (p['discountPct'] as int? ?? 0) > 0 ? '${p['discountPct']}' : '');
+        disc = TextEditingController(text: (p['discountPct'] as int? ?? 0) > 0 ? '${p['discountPct']}' : ''),
+        code = TextEditingController(text: '${p['code'] ?? ''}'), addr = TextEditingController(text: '${p['address'] ?? ''}');
     final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true,
       title: Text('تعديل ${p['name']}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(key: const Key('editPartyName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم')),
         TextField(key: const Key('editPartyPhone'), controller: phone, decoration: InputDecoration(labelText: supplier ? 'التليفون (اختياري)' : 'التليفون (اختياري) - بيتحسب عليه الولاء والخصم')),
+        if (!supplier) TextField(key: const Key('editPartyCode'), controller: code, decoration: const InputDecoration(labelText: 'الكود (اختياري)', helperText: 'اللي على ورق العميل القديم. بيطبع على كشف حسابه.')),
+        if (!supplier) TextField(key: const Key('editPartyAddress'), controller: addr, decoration: const InputDecoration(labelText: 'العنوان (اختياري)', helperText: 'بيطبع على كشف حسابه.')),
         if (!supplier) TextField(key: const Key('editPartyDiscount'), controller: disc, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'صفر أو فاضي = مفيش خصم. بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
       ]),
@@ -274,6 +296,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final r = await guard(context, () => widget.api.patch('/parties/${p['id']}', {
       'name': name.text, 'phone': phone.text,
       if (!supplier) 'discountPct': disc.text.trim().isEmpty ? 0 : int.tryParse(disc.text.trim()) ?? -1,
+      if (!supplier) 'code': code.text, if (!supplier) 'address': addr.text,
     }));
     if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }

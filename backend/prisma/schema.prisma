@@ -600,6 +600,9 @@ model Party {
   kind    String       @default("CUSTOMER") // CUSTOMER | SUPPLIER
   active  Boolean      @default(true)
   discountPct Int      @default(0) // a standing discount for this customer, applied when his phone is typed at the till
+  // اللي بيتطبع على كشف الحساب: كود العميل في دفاتره القديمة وعنوانه. الاتنين اختياريين، وفاضيين بيطلعوا شرطة.
+  code    String?
+  address String?
   sales     Sale[]
   entries   PartyEntry[]
   purchases Purchase[]

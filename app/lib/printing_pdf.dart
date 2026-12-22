@@ -36,6 +36,9 @@ Future<pw.ThemeData> _theme() async {
   return pw.ThemeData.withFont(base: reg, bold: bold, fontFallback: [latin, latinBold]);
 }
 
+/// نفس خطوط وثيم كل ورقة بيطبعها البرنامج: أي شاشة بتبني PDF بتاخد الثيم من هنا.
+Future<pw.ThemeData> pdfTheme() => _theme();
+
 pw.Widget _row(String a, String b, {bool bold = false, bool aLtr = false}) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
       pw.Text(a, textDirection: aLtr ? pw.TextDirection.ltr : pw.TextDirection.rtl, style: bold ? pw.TextStyle(fontWeight: pw.FontWeight.bold) : null),
       pw.Text(b, textDirection: pw.TextDirection.ltr, style: bold ? pw.TextStyle(fontWeight: pw.FontWeight.bold) : null),
