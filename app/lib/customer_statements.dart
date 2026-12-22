@@ -32,7 +32,7 @@ String instalmentStatus(Map i, DateTime today) {
   if (paid != null) return 'مسدد ${_paperDay(i['paidAt'])}';
   final due = DateTime.tryParse('${i['dueAt'] ?? ''}');
   if (due != null && due.isBefore(DateTime(today.year, today.month, today.day))) return 'متأخر';
-  return 'لسه';
+  return 'مستحق';
 }
 
 /// صفوف جدول الفواتير: رقم الفاتورة، التاريخ، الإجمالي، المدفوع، الباقي.

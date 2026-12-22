@@ -5,6 +5,7 @@ import '../party_pick.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../receipts.dart';
+import 'parties.dart';
 import 'ui.dart';
 import 'table.dart';
 
@@ -145,6 +146,9 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
       ])),
       actions: [
         OutlinedButton(key: const Key('invoiceReprint'), onPressed: () => _reprint(ctx, number), child: const Text('طباعة')),
+        // كشف الحساب من الفاتورة نفسها: زرار بيظهر بس لما الفاتورة على عميل (فاتورة نقدية بلا اسم مالهاش كشف)
+        if (s['partyId'] != null)
+          OutlinedButton(key: const Key('invoiceStatement'), onPressed: () { Navigator.pop(ctx); _statementFor((s['partyId'] as num).toInt()); }, child: const Text('كشف حساب العميل')),
         if ('${s['status']}' == 'POSTED' && widget.api.can('void_inv'))
           OutlinedButton(key: const Key('invoiceVoid'), onPressed: () { Navigator.pop(ctx); _void(number); }, child: const Text('إلغاء الفاتورة')),
         FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تم')),
@@ -152,8 +156,15 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     ));
   }
 
+  /// كشف حساب العميل من الفاتورة: نفس شاشة العملاء، بتفتح على العميل ده على طول.
+  void _statementFor(int partyId) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(
+      appBar: AppBar(title: const Text('كشف حساب العميل')),
+      body: PartiesScreen(api: widget.api, kind: 'CUSTOMER', openPartyId: partyId))));
+  }
+
   Future<void> _reprint(BuildContext ctx, int number) async {
-    final s = await guard(ctx, () => widget.api.get('/sales/\$number'));
+    final s = await guard(ctx, () => widget.api.get('/sales/$number'));
     if (s == null) return;
     try {
       await printReceipt(receiptFromSale(s as Map<String, dynamic>, shop, reprint: true), silent: false);

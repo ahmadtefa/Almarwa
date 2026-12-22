@@ -129,7 +129,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void initState() {
     super.initState();
     _load();
-    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['shopName']}'); }).catchError((_) {});
+    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['brandName'] ?? s['shopName']}'); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
   }
 

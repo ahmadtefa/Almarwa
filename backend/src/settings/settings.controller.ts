@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Put } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { OwnerOnly, Public } from '../auth/guard';
 import { fail } from '../common/errors';
+import { activityId as act } from '../common/activity-context';
 import { SCALE_DEFAULTS, checkScaleSettings } from '../common/scale';
 import { PRICE_DEFAULTS } from '../common/pricing';
 
@@ -23,10 +24,66 @@ export class SettingsController {
   constructor(private db: PrismaService) {}
   @Get() async get() {
     const rows = await this.db.setting.findMany({ where: { key: { in: Object.keys(DEFAULTS) } } });
-    const out = { ...DEFAULTS };
+    const out: Record<string, any> = { ...DEFAULTS };
     for (const r of rows) out[r.key] = r.value;
     out.maxDiscountMode = discountModeOf(new Map(rows.map((r) => [r.key, r.value])));
+    // البراند الفعّال للنشاط المفتوح: اسم ولوجو قسمه لو متسجلين، وإلا اسم ولوجو المحل العامّين.
+    // كل ورقة بتتطبع (إيصال/فاتورة/كشف/تقرير) بتاخد الاسم واللوجو من هنا، فمفيش شاشة بتجمّعهم من مكانين.
+    const brand = await this.brandOf(act());
+    out.brandName = brand.name;
+    out.brandLogo = brand.logo;
+    out.brandSource = brand.source;
     return out;
+  }
+
+  /** اسم ولوجو القسم اللي على الفاتورة، وإلا اسم ولوجو المحل. مفيش افتراض: لو مفيش إصدار، المصدر «SHOP». */
+  private async brandOf(activityId: number) {
+    const brand = await this.db.activityBrand.findFirst({ where: { activityId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    const rows = await this.db.setting.findMany({ where: { key: { in: ['shopName', 'shopLogo'] } } });
+    const m = new Map(rows.map(r => [r.key, r.value]));
+    return {
+      name: brand?.name ?? m.get('shopName') ?? DEFAULTS.shopName,
+      logo: brand?.logo ?? m.get('shopLogo') ?? null,
+      source: brand ? 'ACTIVITY' : 'SHOP',
+      activityId,
+      customName: brand?.name ?? null,
+      customLogo: brand?.logo ?? null,
+    };
+  }
+
+  /** البراند الفعّال للنشاط المفتوح — لأي مستخدم: الإيصال والكشف بيمشوا عليه. */
+  @Get('branding') async branding() { return this.brandOf(act()); }
+
+  /** براند نشاط معيّن لشاشة الإعدادات (المالك بس). */
+  @OwnerOnly() @Get('branding/:activityId') async brandingOf(@Param('activityId', ParseIntPipe) id: number) { return this.brandOf(id); }
+
+  /**
+   * حفظ اسم/لوجو القسم. الإصدار اللي مفيش فواتير بتشاور عليه بيتعدّل في مكانه، وأول ما تبقى فيه فواتير
+   * بيتكتب إصدار جديد — فالفواتير القديمة بتفضل باسمها ولوجوها زي ما اطبعوا.
+   */
+  @OwnerOnly() @Put('branding') async setBranding(@Body() b: { activityId?: number; name?: string; logo?: string | null }) {
+    const id = Number(b?.activityId) > 0 ? Number(b.activityId) : act();
+    if (!(await this.db.activity.findUnique({ where: { id } }))) fail('النشاط ده مش موجود.', 'اختار النشاط من القائمة وجرّب تاني.', 404);
+    const name = String(b?.name ?? '').trim();
+    if (!name) fail('اسم القسم على الفاتورة مطلوب.', 'اكتب الاسم اللي يطبع على الفاتورة، مثل «مروه للشنط».');
+    if (name.length > 60) fail('اسم القسم طويل.', 'خليه أقل من ٦٠ حرف.');
+    const logo = b?.logo === undefined ? undefined : (b.logo === null || b.logo === '' ? null : String(b.logo));
+    if (typeof logo === 'string') {
+      if (!/^[A-Za-z0-9+/=]+$/.test(logo) || logo.length > 900_000) fail('ملف اللوجو غير صالح أو كبير.', 'اختار صورة PNG أو JPG أصغر من 2 ميجا.');
+      const head = Buffer.from(logo.slice(0, 16), 'base64');
+      const png = head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])), jpg = head[0] === 0xff && head[1] === 0xd8;
+      if (!png && !jpg) fail('الملف ده مش صورة PNG أو JPG.', 'اختار صورة بصيغة PNG أو JPG.');
+    }
+    const current = await this.db.activityBrand.findFirst({ where: { activityId: id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    if (current) {
+      const used = await this.db.sale.count({ where: { activityId: id, brandId: current.id } });
+      if (used === 0) {
+        await this.db.activityBrand.update({ where: { id: current.id }, data: { name, ...(logo === undefined ? {} : { logo }) } });
+        return this.brandOf(id);
+      }
+    }
+    await this.db.activityBrand.create({ data: { activityId: id, name, logo: logo === undefined ? (current?.logo ?? null) : logo } });
+    return this.brandOf(id);
   }
   @OwnerOnly() @Put() async put(@Body() b: Record<string, string>) {
     const pct = b.maxDiscountPct;
@@ -66,7 +123,12 @@ export class SettingsController {
   }
 
   /** Shop logo: a PNG made by the app (max 384 px wide), kept in the data so backups carry it. */
-  @Get('logo') async logo() {
+  @Get('logo') async logo(@Query('scope') scope?: string) {
+    // scope=shop: اللوجو العام بس (شاشة الإعدادات اللي بتعدّله). غير كده: لوجو القسم لو له لوجو، وإلا العام.
+    if (scope !== 'shop') {
+      const b = await this.brandOf(act());
+      if (b.source === 'ACTIVITY' && b.logo) return { data: b.logo };
+    }
     const r = await this.db.setting.findUnique({ where: { key: 'shopLogo' } });
     return { data: r?.value ?? null };
   }

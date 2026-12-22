@@ -206,9 +206,11 @@ export class SalesService {
       const counter = `sale:${act()}`; // the receipt counter belongs to the activity: each activity starts at 1
       await tx.$executeRaw`INSERT INTO "Counter" (name, value) VALUES (${counter}, 0) ON CONFLICT (name) DO NOTHING`; // two first sales at once must not clash
       const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = ${counter} RETURNING value`;
+      // براند القسم وقت الإصدار: الفاتورة بتاخد نسخة منه، فطباعة قديمة بتفضل باسمها ولوجوها
+      const brand = await tx.activityBrand.findFirst({ where: { activityId: act() }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
       const sale = await tx.sale.create({ data: {
         activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
-        totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters,
+        totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters, brandId: brand?.id ?? null,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       // التقسيط: نفس الباقي اللي اتسجل على العميل بيتقسم على أقساط بتاريخ أول قسط، كله في نفس المعاملة
       if (input.installments) {
@@ -447,13 +449,21 @@ export class SalesService {
 
   /** A receipt with what is still returnable per line (for the returns screen and reprint). */
   async byNumber(number: number) {
-    const s = await this.db.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, party: { select: { name: true } }, returns: { include: { lines: true } } } });
+    const s = await this.db.sale.findUnique({ where: { activityId_number: { activityId: act(), number } }, include: { brand: true, lines: { include: { item: true, priceEditedBy: { select: { fullName: true } } }, orderBy: { id: 'asc' } }, user: { select: { fullName: true } }, party: { select: { name: true } }, returns: { include: { lines: true } } } });
     if (!s) return null;
     const back = new Map<number, number>();
     for (const r of s.returns) for (const l of r.lines) back.set(l.saleLineId, (back.get(l.saleLineId) ?? 0) + l.qty);
-    const { returns, passwordHash, ...rest } = s as any;
+    const { returns, passwordHash, brand, ...rest } = s as any;
+    // البراند اللي الفاتورة اتطبعت بيه وقت الإصدار. فاتورة قديمة (قبل الميزة) مالهاش إصدار، فبترجع
+    // لاسم ولوجو المحل العامّين — ومش بنفترض إننا عارفين اللوجو اللي كانت عليه.
+    let brandOut = brand ? { name: brand.name as string, logo: brand.logo as string | null, source: 'INVOICE' } : null;
+    if (!brandOut) {
+      const g = await this.db.setting.findMany({ where: { key: { in: ['shopName', 'shopLogo'] } } });
+      const m = new Map(g.map(r => [r.key, r.value]));
+      brandOut = { name: m.get('shopName') ?? '', logo: m.get('shopLogo') ?? null, source: 'SHOP' };
+    }
     // paidPiasters = what the customer actually paid toward the bill (the invoice screen and the receipt read it)
-    return { ...rest, paidPiasters: s.totalPiasters - s.creditPiasters, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
+    return { ...rest, brand: brandOut, paidPiasters: s.totalPiasters - s.creditPiasters, customer: rest.party, returnCount: returns.length, lines: s.lines.map(l => ({ ...l, priceEditedBy: l.priceEditedBy?.fullName ?? null, returnedQty: back.get(l.id) ?? 0 })) };
   }
 
   /**

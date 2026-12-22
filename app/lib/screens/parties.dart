@@ -36,9 +36,11 @@ List<List<String>> statementPdfRows(List ledger) => [
 /// Optional customer / supplier accounts: statement (bought, paid, remaining) and one small payment form. Owner and manager.
 /// One party record, two doors: [kind] decides which list this screen is - customers or suppliers.
 class PartiesScreen extends StatefulWidget {
-  const PartiesScreen({super.key, required this.api, this.kind = 'CUSTOMER'});
+  const PartiesScreen({super.key, required this.api, this.kind = 'CUSTOMER', this.openPartyId});
   final Api api;
   final String kind;
+  /// كشف حساب يفتح على عميل بعينه: من الفاتورة «كشف حساب العميل» بينده الشاشة دي على صاحبها.
+  final int? openPartyId;
   /// The page lays itself out for the window it is given, so it asks for little: the
   /// statement's own numbers sit at the left edge, and a page wider than the window
   /// pushes them off the screen.
@@ -74,6 +76,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
   String get kindWord => isSupplier ? 'مورد' : 'عميل';
   String shopName = '';
   String? logo;
+  /// مقبض قسم التقسيط: الدوس على فاتورة في جدول الفواتير بينزل على أقساطها
+  final GlobalKey _instKey = GlobalKey();
   /// المدة اللي الكشف بيتقرا فيها: من غير تاريخ = من أول حركة، ومن غير «إلى» = لحد النهارده.
   DateTime? from, to;
 
@@ -81,7 +85,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
   void initState() {
     super.initState();
     _load();
-    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['shopName']}'); }).catchError((_) {});
+    // جاي من فاتورة: الكشف بيفتح على العميل ده على طول، مش على القايمة
+    if (widget.openPartyId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _open(widget.openPartyId!); });
+    }
+    widget.api.get('/settings').then((s) { if (mounted && s is Map) setState(() => shopName = '${s['brandName'] ?? s['shopName']}'); }).catchError((_) {});
     widget.api.get('/settings/logo').then((s) { if (mounted && s is Map) logo = s['data'] as String?; }).catchError((_) {});
   }
 
@@ -783,9 +791,11 @@ class _PartiesScreenState extends State<PartiesScreen> {
           icon: const Icon(Icons.print_outlined, size: 15), label: const Text('طباعة PDF')),
       ]))),
       const SizedBox(height: 8),
+      // فواتير العميل الأول، وبعدها تفصيل التقسيط، وبعدهم دفتر الحركات
+      if (!supplier) _invoicesTable((s['invoices'] as List?) ?? const []),
       if (!supplier && (s['party']['discountPct'] as int? ?? 0) > 0) Text('خصم ثابت: ${s['party']['discountPct']}% (بيتحسب لوحده في شاشة البيع)', key: const Key('partyDiscountLine'), style: const TextStyle(fontWeight: FontWeight.bold)),
       if (!supplier) _loyaltyBlock(s),
-      if (!supplier) _instalmentsBlock(),
+      if (!supplier) KeyedSubtree(key: _instKey, child: _instalmentsBlock()),
       const SizedBox(height: 8),
 
       _balanceBanner('رصيد أول المدة', opening, supplier: supplier, keyName: 'openingBalance'),
@@ -921,6 +931,117 @@ class _PartiesScreenState extends State<PartiesScreen> {
   static final _barText = TextButton.styleFrom(
     minimumSize: const Size(0, 30), padding: const EdgeInsets.symmetric(horizontal: 8), visualDensity: VisualDensity.compact,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+
+  static String _day(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}');
+    if (d == null) return '—';
+    final l = d.toLocal();
+    return '${l.year}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
+  }
+
+  /// الدوس على فاتورة آجلة بيختار تابها في قسم التقسيط وينزل عليه
+  void _selectPlanForInvoice(int saleNumber) {
+    final i = stPlans.indexWhere((p) => (p['saleNumber'] as num?)?.toInt() == saleNumber);
+    if (i < 0) return;
+    setState(() => stPlanTab = i);
+    final ctx = _instKey.currentContext;
+    if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 300), alignment: 0.05);
+  }
+
+  Widget _invFigure(String label, String value, {required String keyName, Tone? tone}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(label, style: TextStyle(fontSize: 11, color: mutedText(context))),
+          Text(value, key: Key(keyName), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800,
+            color: tone == null ? null : toneColorOf(context, tone), fontFeatures: const [FontFeature.tabularFigures()])),
+        ]);
+
+  /// فواتير العميل: كل فاتورة سطر — رقمها وتاريخها وإجماليها ومدفوعها ومتبقيها.
+  /// الفاتورة الكاش مش على الحساب، فمكانها هنا مش في دفتر الحركات: عميل دفع كاش لازم يلاقي فاتورته.
+  /// وفوق الجدول: المتبقي على الحساب، أقرب قسط جاي، والمتأخرات. وتحت الفاتورة الآجلة ملخص صغير بس —
+  /// التفصيل الكامل (بنود الفاتورة وكل قسط) في قسم التقسيط تحت، مش في مكانين.
+  Widget _invoicesTable(List invoices) {
+    final rows = invoices.whereType<Map>().toList();
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final nextDue = DateTime.tryParse('${st?['nextDueAt'] ?? ''}');
+    final nextMoney = ((st?['nextPiasters'] as num?) ?? 0).toInt();
+    final lateCount = ((st?['lateCount'] as num?) ?? 0).toInt();
+    final lateMoney = ((st?['latePiasters'] as num?) ?? 0).toInt();
+    int daysLateOf(Map plan) {
+      final late = ((plan['installments'] as List?) ?? const []).whereType<Map>()
+          .where((i) => i['paidAt'] == null && i['status'] == 'LATE').toList();
+      if (late.isEmpty) return 0;
+      final d = DateTime.tryParse('${late.first['dueAt']}')?.toLocal();
+      return d == null ? 0 : today.difference(DateTime(d.year, d.month, d.day)).inDays;
+    }
+    Widget cell(String t, {int flex = 2, TextAlign align = TextAlign.center, Color? color, bool bold = false}) =>
+        Expanded(flex: flex, child: Text(t, textAlign: align, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: color, fontWeight: bold ? FontWeight.w700 : null,
+            fontFeatures: const [FontFeature.tabularFigures()])));
+    return Container(
+      key: const Key('statementInvoices'),
+      margin: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(border: Border.all(color: Theme.of(context).dividerColor), borderRadius: BorderRadius.circular(8)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        // اللي بيتقرا الأول: المتبقي على الحساب، أقرب قسط جاي، والمتأخر
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+          child: Wrap(spacing: 18, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            _invFigure('المتبقي على الحساب', fmtMoney((st?['remainingPiasters'] as num?)?.toInt() ?? 0), keyName: 'stmtRemaining'),
+            _invFigure('أقرب قسط جاي', nextDue == null ? '—' : '${_day(nextDue)} — ${fmtMoney(nextMoney)}', keyName: 'stmtNextInstalment'),
+            if (lateCount > 0)
+              _invFigure('متأخر', '$lateCount ${lateCount == 1 ? 'قسط' : 'أقساط'} — ${fmtMoney(lateMoney)}', keyName: 'stmtLate', tone: Tone.bad),
+          ]),
+        ),
+        Container(height: 30, color: headBg(context), padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [
+          cell('الفاتورة', flex: 4, align: TextAlign.start, color: headFg(context), bold: true),
+          cell('التاريخ', flex: 3, color: headFg(context), bold: true),
+          cell('الإجمالي', flex: 3, color: headFg(context), bold: true),
+          cell('المدفوع', flex: 3, color: headFg(context), bold: true),
+          cell('المتبقي', flex: 3, color: headFg(context), bold: true),
+          cell('الأقساط', flex: 5, color: headFg(context), bold: true),
+        ])),
+        for (var i = 0; i < rows.length; i++) _invoiceRow(rows[i], i, daysLateOf),
+      ]),
+    );
+  }
+
+  Widget _invoiceRow(Map inv, int i, int Function(Map) daysLateOf) {
+    final plan = inv['plan'] as Map?;
+    final due = ((inv['remainingPiasters'] as num?) ?? 0).toInt();
+    final inst = ((plan?['installments'] as List?) ?? const []).whereType<Map>().toList();
+    final paid = inst.where((r) => r['paidAt'] != null).length;
+    final late = plan == null ? 0 : daysLateOf(plan);
+    final nextDue = plan?['nextDueAt'];
+    final summary = plan == null ? 'كاش — مفيش أقساط'
+        : '${inst.isEmpty ? 0 : paid} من ${inst.length} مدفوع · ${nextDue == null ? 'خلصت' : 'القسط الجاي ${_day(nextDue)}'}${late > 0 ? ' · متأخر $late يوم' : ''}';
+    Widget cell(String t, {int flex = 2, TextAlign align = TextAlign.center, Color? color, bool bold = false}) =>
+        Expanded(flex: flex, child: Text(t, textAlign: align, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: color, fontWeight: bold ? FontWeight.w700 : null,
+            fontFeatures: const [FontFeature.tabularFigures()])));
+    return InkWell(
+      key: Key('stmtInvoice-${inv['number']}'),
+      onTap: plan == null ? null : () => _selectPlanForInvoice((inv['number'] as num).toInt()),
+      child: Container(
+        color: rowBg(context, i),
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(children: [
+          cell(fmtInvNo((inv['number'] as num).toInt()), flex: 4, align: TextAlign.start, bold: true),
+          cell(_day(inv['at']), flex: 3),
+          cell(fmtMoney(((inv['totalPiasters'] as num?) ?? 0).toInt()), flex: 3),
+          cell(fmtMoney(((inv['paidPiasters'] as num?) ?? 0).toInt()), flex: 3, color: toneColorOf(context, Tone.ok)),
+          cell(fmtMoney(due), flex: 3, bold: true, color: due > 0 ? toneColorOf(context, Tone.bad) : null),
+          Expanded(flex: 5, child: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: plan == null ? mutedText(context) : null,
+              fontWeight: plan == null ? null : FontWeight.w600))),
+        ]),
+      ),
+    );
+  }
 
   /// التقسيط في كشف العميل: كل قسط بمبلغه واستحقاقه وسداده وحالته، وفوقهم ملخص واحد.
   /// الأرقام بتيجي من نفس مسار شاشة التقسيط (/installments) — مفيش حساب تاني هنا.
@@ -1131,9 +1252,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
               cell(day(r['paidAt']), flex: 3, color: r['paidAt'] == null ? mutedText(context) : Brand.ok),
               Expanded(flex: 2, child: Center(child: r['paidAt'] != null
                 ? const StatusBadge('مدفوع', Tone.ok, dense: true)
-                : (r['late'] == true || (DateTime.tryParse('${r['dueAt']}')?.isBefore(today) ?? false))
+                : (r['status'] == 'LATE' || r['late'] == true || (DateTime.tryParse('${r['dueAt']}')?.isBefore(today) ?? false))
                   ? const StatusBadge('متأخر', Tone.bad, dense: true)
-                  : const StatusBadge('جاي', Tone.mute, dense: true))),
+                  : const StatusBadge('مستحق', Tone.mute, dense: true))),
             ])),
         ]),
       );

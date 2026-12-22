@@ -147,7 +147,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final l = await guard(context, () => widget.api.get('/license'));
     final b = await guard(context, () => widget.api.get('/backup'));
     final bi = await guard(context, () => widget.api.get('/backup/status'));
-    final lg = await guard(context, () => widget.api.get('/settings/logo'));
+    final lg = await guard(context, () => widget.api.get('/settings/logo?scope=shop'));
     String? su; try { su = (await SharedPreferences.getInstance()).getString('serverUrl'); } catch (error) { debugPrint('serverUrl read failed: $error'); }
     if (!mounted) return;
     server.text = su ?? widget.api.baseUrl;
@@ -207,6 +207,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ? 'اتشال سعر الجملة المحسوب من ${r['changed']} صنف. البيع بالجملة فيهم بقى بسعر القطاعي لحد ما تكتب سعر جملة.'
         : 'اتكتب سعر الجملة الصح لـ${r['changed']} صنف (التكلفة × نسبة الجملة). راجعهم في شاشة الأصناف.');
     }
+  }
+
+  /// اسم ولوجو القسم اللي على فاتورته وكشفه: «مروه للشنط» غير «مروه لايت للملابس».
+  /// التعديل بيكتب إصدار براند جديد أول ما تبقى فيه فواتير بالبراند القديم، فالفواتير القديمة ما بتتغيّرش.
+  Future<void> _editBrand(Map a) async {
+    final id = a['id'] as int;
+    Map? cur;
+    try { final r = await widget.api.get('/settings/branding/$id'); if (r is Map) cur = r; } catch (_) { /* مش مالك أو مفيش نشاط */ }
+    if (!mounted) return;
+    final name = TextEditingController(text: '${cur?['customName'] ?? a['name'] ?? ''}');
+    String? logoB64 = cur?['customLogo'] as String?;
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      scrollable: true,
+      title: Text('اسم ولوجو «${a['name']}» على الفاتورة'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        TextField(key: const Key('brandName'), controller: name, decoration: const InputDecoration(labelText: 'الاسم على الفاتورة', hintText: 'مروه للشنط')),
+        const SizedBox(height: 10),
+        Row(children: [
+          if (logoB64 != null) Padding(padding: const EdgeInsetsDirectional.only(end: 10),
+            child: Image.memory(base64Decode(logoB64!), height: 56, gaplessPlayback: true, key: const Key('brandLogoPreview'))),
+          OutlinedButton.icon(key: const Key('brandLogoPick'), onPressed: () async {
+            final f = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['png', 'jpg', 'jpeg'], withData: true);
+            final bytes = f?.files.firstOrNull?.bytes;
+            if (bytes == null) return;
+            try { final png = await shrinkLogo(bytes); setD(() => logoB64 = base64Encode(png)); }
+            catch (_) { if (ctx.mounted) toast(ctx, 'تعذر قراءة الصورة. اختار ملف PNG أو JPG سليم.', error: true); }
+          }, icon: const Icon(Icons.image, size: 18), label: Text(logoB64 == null ? 'اختار لوجو القسم' : 'غيّر اللوجو')),
+          if (logoB64 != null) TextButton(key: const Key('brandLogoClear'), onPressed: () => setD(() => logoB64 = null), child: const Text('شيل اللوجو')),
+        ]),
+        const Padding(padding: EdgeInsets.only(top: 8), child: Text(
+          'الاسم هنا هو اللي يطبع على فاتورة القسم وكشفه وتقاريره. القسم اللي مش حاطط اسم بياخد اسم ولوجو المحل العامّين. '
+          'الفواتير اللي اتطبعت قبل كده بتفضل باسمها ولوجوها زي ما هي مهما اتغيّر القسم بعدها.', style: TextStyle(fontSize: 12))),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('brandSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('احفظ'))],
+    )));
+    if (ok != true || !mounted) return;
+    final r = await guard(context, () => widget.api.put('/settings/branding', {'activityId': id, 'name': name.text.trim(), 'logo': logoB64}));
+    if (r != null && mounted) { toast(context, 'اتحفظ اسم ولوجو «${a['name']}».'); setState(() {}); }
   }
 
   Future<void> _pickLogo() async {
@@ -457,6 +496,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Row(key: Key('activityRow-${a['id']}'), children: [
             Expanded(child: Text('${a['name']}${a['id'] == widget.api.activityId ? '  (المفتوح)' : ''}', style: const TextStyle(fontWeight: FontWeight.bold))),
             IconButton(key: Key('activityRename-${a['id']}'), tooltip: 'غيّر الاسم', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _renameActivity(a)),
+            IconButton(key: Key('activityBrand-${a['id']}'), tooltip: 'اسم ولوجو القسم على الفاتورة', icon: const Icon(Icons.storefront_outlined, size: 18), onPressed: () => _editBrand(a)),
           ]),
         const SizedBox(height: 6),
         Align(alignment: AlignmentDirectional.centerStart, child: OutlinedButton.icon(key: const Key('activityAdd'), onPressed: _addActivity,

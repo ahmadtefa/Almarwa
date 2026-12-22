@@ -68,10 +68,10 @@ void main() {
     for (var i = 1; i <= 6; i++) {
       expect(find.byKey(Key('instRow-$i')), findsOneWidget);
     }
-    // الحالات: ٣ مدفوع، ١ متأخر، ٢ جاي
+    // الحالات: ٣ مدفوع، ١ متأخر، ٢ مستحق (تسمية أحمد: مدفوع/مستحق/متأخر)
     expect(find.text('مدفوع'), findsNWidgets(3));
     expect(find.text('متأخر'), findsWidgets);
-    expect(find.text('جاي'), findsNWidgets(2));
+    expect(find.text('مستحق'), findsNWidgets(2));
     // تاريخ السداد بيظهر لللي اتدفع، و«—» لللي لسه
     expect(find.text('2026-09-02'), findsOneWidget);
     expect(find.text('—'), findsNWidgets(3));

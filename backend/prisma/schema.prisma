@@ -52,6 +52,7 @@ model Activity {
   id        Int      @id @default(autoincrement())
   name      String
   createdAt DateTime @default(now())
+  brands    ActivityBrand[]
   categorys Category[]
   items Item[]
   itemImages ItemImage[]
@@ -294,6 +295,8 @@ model Sale {
   installmentPlan    InstallmentPlan?
   partyId            Int? // optional customer (only needed when part of the bill stays unpaid)
   party              Party?       @relation(fields: [activityId, partyId], references: [activityId, id])
+  brandId            Int? // إصدار البراند اللي الفاتورة اتطبعت بيه وقت الإصدار (اسم ولوجو القسم)
+  brand              ActivityBrand? @relation(fields: [activityId, brandId], references: [activityId, id])
   creditPiasters     Int          @default(0) // part of the total left unpaid on the customer's account
   loyaltyPhone       String? // رقم العميل للتراكم، مخزّن بشكل موحّد؛ مش لازم يكون عميل مسجل
   voidReason         String? // سبب الإلغاء (الفاتورة الملغاة مبتحسبش في المبيعات ولا الربح)
@@ -305,6 +308,22 @@ model Sale {
   @@unique([activityId, id])
   @@unique([activityId, number])
   @@unique([activityId, clientKey])
+}
+
+/// اسم ولوجو المحل لكل قسم («مروه للشنط» غير «مروه لايت للملابس»).
+/// كل تعديل بيكتب إصدار جديد، والفاتورة بتشاور على الإصدار اللي كانت عليه وقت الإصدار،
+/// ففاتورة قديمة بتفضل باسمها ولوجوها مهما اتغيّر القسم بعدها.
+model ActivityBrand {
+  id         Int      @id @default(autoincrement())
+  activityId Int
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  name       String
+  logo       String? // base64 PNG/JPG، زي لوجو المحل العام
+  createdAt  DateTime @default(now())
+  sales      Sale[]
+
+  @@unique([activityId, id])
+  @@index([activityId, createdAt])
 }
 
 /// A customer crossing a tier: one row per crossing, shown in التنبيهات and closed when someone reads it.

@@ -64,7 +64,7 @@ void main() {
     expect(rows[0][1], '1/4');
     expect(rows[0][3], '50.00');
     expect(rows[0][4], startsWith('مسدد'));
-    // معاده عدّى ومش مسدد: متأخر، مش «لسه»
+    // معاده عدّى ومش مسدد: متأخر، مش «مستحق»
     expect(rows[1][4], 'متأخر');
   });
 
@@ -72,7 +72,7 @@ void main() {
     final plan = [
       {'saleNumber': 5, 'count': 2, 'installments': [{'seq': 2, 'dueAt': '2026-04-07T00:00:00.000Z', 'amountPiasters': 5000, 'paidAt': null}]},
     ];
-    expect(installmentRows(plan, today).first[4], 'لسه');
+    expect(installmentRows(plan, today).first[4], 'مستحق');
   });
 
   // الورقة نفسها: بتتكتب على القرص لما SHOT_DIR يتحدد، عشان تتراجع بالعين مش بالوصف.
