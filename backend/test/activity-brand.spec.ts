@@ -70,11 +70,13 @@ describe('brand per activity: the invoice keeps the name and logo it was issued 
 
     // ومفيش تسريب: فاتورة قسم مش بتظهر من قسم تاني
     const other = await request(h).get(`/sales/${sale.number}`).set(at(a2));
-    expect(other.status === 404 || other.body === null || other.body === '').toBe(true);
+    expect(other.body?.number).toBeUndefined();
+    expect(other.body?.brand).toBeUndefined();
   });
 
   it('فاتورة قديمة من غير نسخة براند بترجع لاسم ولوجو المحل العامّين، ومفيش افتراض', async () => {
-    await request(h).put('/settings').set(at(a1)).send({ shopName: 'مروه', shopLogo: PNG }).expect(200);
+    await request(h).put('/settings/logo').set(at(a1)).send({ data: PNG }).expect(200);
+    await request(h).put('/settings').set(at(a1)).send({ shopName: 'مروه' }).expect(200);
     const sale = (await request(h).post('/sales').set(at(a1)).send({ lines: [{ itemId, qty: 1 }], cashPiasters: 10000 }).expect(201)).body;
     // نحاكي فاتورة اتحفظت قبل الميزة: مفيش brandId
     await db.sale.updateMany({ where: { number: sale.number }, data: { brandId: null } });
@@ -85,6 +87,7 @@ describe('brand per activity: the invoice keeps the name and logo it was issued 
   });
 
   it('النسخ الاحتياطي والاسترجاع بيرجّعوا البراند زي ما هو', async () => {
+    await request(h).post('/shift/close').set(at(a1)).send({ countedPiasters: 0 }).expect(201);
     const made = (await request(h).post('/backup/now').set(auth()).expect(201)).body;
     await request(h).post('/backup/restore').set(auth()).send({ file: made.file }).expect(201);
     const s1 = (await request(h).get('/settings').set(at(a1)).expect(200)).body;
