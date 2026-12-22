@@ -55,8 +55,11 @@ describe('the customer display opens without an activity header', () => {
     expect(r.body).toEqual({ ok: true, items: [], totalPiasters: 0, lines: 0, idle: true });
   });
 
-  it('keeps the write guarded: the cashier push without an activity is still refused', async () => {
-    const r = await request(h()).post('/display/live').send({ totalPiasters: 100 }).expect(400);
+  it('keeps the write guarded: a signed-in cashier still needs its activity to push', async () => {
+    // بلا تسجيل دخول: 401 من الجارد قبل أي حاجة
+    await request(h()).post('/display/live').send({ totalPiasters: 100 }).expect(401);
+    // وبتسجيل دخول من غير نشاط: نفس رفض الإنترسبتور اللي بيحمي كل كتابة
+    const r = await request(h()).post('/display/live').set({ Authorization: `Bearer ${tok}` }).send({ totalPiasters: 100 }).expect(400);
     expect(String(r.body?.message ?? '')).toMatch(/نشاط/);
   });
 
