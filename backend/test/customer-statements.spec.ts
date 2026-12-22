@@ -147,4 +147,26 @@ describe('customer statements: one call, every customer, the numbers the screen 
     await get(`/parties/${c}`).expect(200);
     expect(Array.isArray(await statements(`?ids=${c}`))).toBe(true);
   });
+
+  it('الأقساط المتخزنة ما بتتغيّرش لما إعدادات التقسيط تتغيّر بعد كده (لا في الشاشة ولا على الورق)', async () => {
+    const c = (await post('/parties', { name: 'عميل أقساط قديمة', phone: '01000000111', kind: 'CUSTOMER' })).body.id;
+    await post('/sales', { partyId: c, lines: [{ itemId, qty: 6 }], cashPiasters: 10000,
+      installments: { count: 6, every: 'MONTH', firstDueAt: inDays(30) } }).expect(201);
+    const before = (await get(`/parties/${c}`).expect(200)).body.invoices[0].plan.installments
+      .map((i: any) => [i.seq, i.dueAt, i.amountPiasters]);
+    expect(before.length).toBe(6);
+
+    // الإعدادات بتتغيّر بعد ما الخطة اتخزنت: نسبة التقسيط لكل شهر، وعدد الشهور الافتراضي، وعدد شهور جديد
+    await request(h).put('/settings').set(auth()).send({ marginInstMonthlyPct: '40', instDefaultMonths: '3' }).expect(200);
+
+    // الشاشة: نفس المبالغ ونفس التواريخ بالحرف
+    const after = (await get(`/parties/${c}`).expect(200)).body.invoices[0].plan.installments
+      .map((i: any) => [i.seq, i.dueAt, i.amountPiasters]);
+    expect(after).toEqual(before);
+
+    // والورق: نفس السطور اللي في /parties/statements (منها بيتبني الـPDF)
+    const paper = (await statements(`?ids=${c}`))[0].plans[0].installments
+      .map((i: any) => [i.seq, i.dueAt, i.amountPiasters]);
+    expect(paper).toEqual(before);
+  });
 });
