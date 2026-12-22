@@ -19,6 +19,15 @@ describe('the customer display opens without an activity header', () => {
   let app: INestApplication, db: PrismaService, tok = '';
   const h = () => app.getHttpServer();
   const as = (a: number) => ({ Authorization: `Bearer ${tok}`, 'x-activity': String(a) });
+  /** The jest setup adds `x-activity: 1` to every request; this is how a browser without it is sent. */
+  const withoutActivity = async <T>(fn: () => Promise<T>): Promise<T> => {
+    (globalThis as any).__noActivityHeader = true;
+    try {
+      return await fn();
+    } finally {
+      (globalThis as any).__noActivityHeader = false;
+    }
+  };
 
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -44,22 +53,25 @@ describe('the customer display opens without an activity header', () => {
   });
 
   it('serves the page to a browser that has no activity header', async () => {
-    const r = await request(h()).get('/display').expect(200);
+    const r = await withoutActivity(() => request(h()).get('/display').expect(200));
     expect(r.headers['content-type']).toMatch(/text\/html/);
     expect(r.text).toContain('<!doctype html');
     expect(r.text).toContain('/display/live');
+    // على الموبايل الصف بيتحوّل لعمودين عشان خانة السعر ما تتقطعش
+    expect(r.text).toContain('max-width: 600px');
   });
 
   it('answers the screen poll with an empty screen, not a 400, when the key is unknown', async () => {
-    const r = await request(h()).get('/display/live?k=nosuchkey').expect(200);
+    const r = await withoutActivity(() => request(h()).get('/display/live?k=nosuchkey').expect(200));
     expect(r.body).toEqual({ ok: true, items: [], totalPiasters: 0, lines: 0, idle: true });
   });
 
   it('keeps the write guarded: a signed-in cashier still needs its activity to push', async () => {
     // بلا تسجيل دخول: 401 من الجارد قبل أي حاجة
-    await request(h()).post('/display/live').send({ totalPiasters: 100 }).expect(401);
+    await withoutActivity(() => request(h()).post('/display/live').send({ totalPiasters: 100 }).expect(401));
     // وبتسجيل دخول من غير نشاط: نفس رفض الإنترسبتور اللي بيحمي كل كتابة
-    const r = await request(h()).post('/display/live').set({ Authorization: `Bearer ${tok}` }).send({ totalPiasters: 100 }).expect(400);
+    const r = await withoutActivity(() =>
+      request(h()).post('/display/live').set({ Authorization: `Bearer ${tok}` }).send({ totalPiasters: 100 }).expect(400));
     expect(String(r.body?.message ?? '')).toMatch(/نشاط/);
   });
 
@@ -78,14 +90,14 @@ describe('the customer display opens without an activity header', () => {
     expect(key).toMatch(/^[0-9a-f]{8}$/);
 
     // نفس اللينك اللي المودال بيعرضه: من غير أي هيدر ومن غير تسجيل دخول
-    const read = await request(h()).get(`/display/live?k=${key}`).expect(200);
+    const read = await withoutActivity(() => request(h()).get(`/display/live?k=${key}`).expect(200));
     expect(read.body.idle).toBe(false);
     expect(read.body.totalPiasters).toBe(6500);
     expect(read.body.lines).toBe(1);
     expect(read.body.items[0].name).toBe('زيت عافية ٨٠٠ مل');
 
     // مفتاح تاني: الشاشة تفضل فاضية، يعني المفتاح هو الحماية
-    const other = await request(h()).get('/display/live?k=00000000').expect(200);
+    const other = await withoutActivity(() => request(h()).get('/display/live?k=00000000').expect(200));
     expect(other.body.idle).toBe(true);
     expect(other.body.items).toEqual([]);
   });

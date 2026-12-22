@@ -86,6 +86,21 @@ const PAGE = `<!doctype html>
   footer .label { font-size:26px; color:#9fb3d1; }
   footer .total { font-size:76px; font-weight:800; color:#4ade80; font-variant-numeric: tabular-nums; line-height:1; }
   .pill { font-size:20px; color:#0b1220; background:#8fd3ff; padding:6px 14px; border-radius:999px; font-weight:700; }
+  /* A phone held up to the customer: the amount column would be pushed off the screen
+     by the fixed 120px + 170px, so the row becomes two columns with the price on its own
+     line beside the name. The TV keeps the wide row above. */
+  @media (max-width: 600px) {
+    header { padding:12px 16px; font-size:22px; }
+    header .clock { font-size:16px; }
+    main { padding:12px 12px; gap:8px; }
+    .row { grid-template-columns: 1fr auto; grid-template-areas: "name amount" "qty amount"; gap:4px 10px; padding:10px 12px; font-size:22px; }
+    .row > div:nth-child(1) { grid-area: name; }
+    .row > div:nth-child(2) { grid-area: qty; text-align:start; font-size:18px; }
+    .row > div:nth-child(3) { grid-area: amount; align-self:center; }
+    footer { padding:14px 16px 18px; }
+    footer .label { font-size:18px; }
+    footer .total { font-size:52px; }
+  }
 </style></head>
 <body>
 <header><span id="shop">المحل</span><span class="clock" id="clock"></span></header>
