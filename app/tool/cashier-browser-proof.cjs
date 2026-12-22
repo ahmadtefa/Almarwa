@@ -18,6 +18,7 @@ assert(username && password, 'Set credentials for the isolated, seeded test shop
 fs.mkdirSync(output, { recursive: true });
 
 async function shot(page, suffix) {
+  await page.mouse.move(1, 1);
   await page.screenshot({ path: path.join(output, `${variant}-${suffix}.png`) });
 }
 

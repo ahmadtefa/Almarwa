@@ -75,8 +75,10 @@ void main() {
     await t.tap(find.byKey(const Key('scan')));
     await t.pumpAndSettle();
     expect(scanFocused(t), isTrue);
-    // لمسة في الفراغ جوّه الشاشة (فوق خانة المسح)
-    await t.tapAt(const Offset(200, 120));
+    // Touch the empty invoice, not an absolute point that moved into the scan field.
+    final emptyInvoice = find.text('الفاتورة فاضية');
+    expect(emptyInvoice.hitTestable(), findsOneWidget);
+    await t.tap(emptyInvoice);
     await t.pumpAndSettle();
     expect(scanFocused(t), isFalse);
   });

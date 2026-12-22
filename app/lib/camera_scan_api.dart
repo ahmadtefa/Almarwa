@@ -70,8 +70,11 @@ class ScanDiagnostics {
   /// The detector returned a value (not necessarily a confirmed sale line).
   final bool found;
 
-  String get summary => 'الكاميرا ${resolution.isEmpty ? '—' : resolution} · قرأ $reads فريم'
-      ' · آخر نتيجة: ${lastResult ?? '—'}${browser.isEmpty ? '' : ' · $browser'}';
+  // LTR isolates keep resolution ('1280×720') and browser names in order in RTL.
+  String _ltr(String value) => '\u2066$value\u2069';
+
+  String get summary => 'الكاميرا ${_ltr(resolution.isEmpty ? '—' : resolution)} · قرأ $reads فريم'
+      ' · آخر نتيجة: ${_ltr(lastResult ?? '—')}${browser.isEmpty ? '' : ' · ${_ltr(browser)}'}';
 
   /// Extra information in the diagnostics tooltip.
   String get line => 'أنواع: ${formats.isEmpty ? '—' : formats} · إطار: ${frame.isEmpty ? '—' : frame}'
