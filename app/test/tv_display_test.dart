@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:almarwa_lite/api.dart';
+import 'package:almarwa_lite/lan.dart';
+import 'package:almarwa_lite/qr_view.dart';
 import 'package:almarwa_lite/screens/cashier.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,11 +22,12 @@ Future<void> _scan(WidgetTester t, String code) async {
 
 void main() {
   late Api api;
+  late MockClient client;
   final pushes = <Map<String, dynamic>>[];
   setUp(() {
     pushes.clear();
     SharedPreferences.setMockInitialValues({});
-    final client = MockClient((req) async {
+    client = MockClient((req) async {
       final p = req.url.path;
       if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
       if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 99});
@@ -37,11 +40,11 @@ void main() {
     api = Api('http://192.168.1.5:3100', client: client)..token = 't';
   });
 
-  Widget app() => MaterialApp(
+  Widget app({Future<List<LanAddress>> Function()? lan}) => MaterialApp(
         locale: const Locale('ar'),
         supportedLocales: const [Locale('ar')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(body: CashierScreen(api: api)),
+        home: Scaffold(body: CashierScreen(api: api, lanAddresses: lan)),
       );
 
   testWidgets('شاشة العرض: بتشغّل من الزرار، بتاخد رابط للمفتاح، وبتنبعت مع كل تغيير', (t) async {
@@ -102,6 +105,49 @@ void main() {
     await t.pumpAndSettle();
     expect(pushes, isNotEmpty);
     expect(pushes.last['totalPiasters'], 1000);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('شاشة العرض على جهاز السيرفر: الرابط بيطلع بعنوان الشبكة مش localhost، ومعه QR', (t) async {
+    // السيرفر شغال على الجهاز ده: العنوان اللي التطبيق بيعرفه هو localhost
+    api = Api('http://localhost:3100', client: client)..token = 't';
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app(lan: () async => const [LanAddress('Wi-Fi', '192.168.1.7')]));
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    await t.tap(find.byKey(const Key('tvBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('tvEnable')));
+    await t.pumpAndSettle();
+
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrl'))).data, 'http://192.168.1.7:3100/display?k=abc12345');
+    expect(find.byType(QrView), findsOneWidget);
+    expect(t.widget<QrView>(find.byType(QrView)).data, 'http://192.168.1.7:3100/display?k=abc12345');
+    // اللينك المحلي بيتعرض تحت كمرجع لجهاز السيرفر نفسه
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrlLocal'))).data, 'http://localhost:3100/display?k=abc12345');
+    await t.tap(find.text('تمام'));
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('من غير شبكة: الرابط بيرجع localhost بدل ما يفضل فاضي', (t) async {
+    api = Api('http://localhost:3100', client: client)..token = 't';
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app(lan: () async => const []));
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    await t.tap(find.byKey(const Key('tvBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('tvEnable')));
+    await t.pumpAndSettle();
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrl'))).data, 'http://localhost:3100/display?k=abc12345');
+    expect(find.byKey(const Key('tvUrlLocal')), findsNothing);
+    await t.tap(find.text('تمام'));
+    await t.pumpAndSettle();
     await t.pumpWidget(const SizedBox());
   });
 }

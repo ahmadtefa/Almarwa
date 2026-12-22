@@ -7,6 +7,14 @@ import { PrismaService } from '../prisma.service';
 const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/license\b/, /^\/profile\/login\b/, /^\/server\.crt$/]; // الشهادة بيفتحها متصفح الموبايل من غير حساب ولا نشاط
 
 /**
+ * The customer screen opens in a browser that has no account and no activity switcher:
+ * a TV or a tablet on the shop's network. Reading it carries no activity header, so the
+ * page and its one-second poll are let through - `?k=` is what guards the data, and the
+ * cashier's own push (`POST /display/live`) still needs its activity like every other write.
+ */
+const OPEN_DISPLAY_READ = /^\/display(\/live)?$/;
+
+/**
  * Reads the activity the app is showing from the `x-activity` header and puts it around the whole
  * request, so every database call inside it is scoped to that activity. A request with no activity
  * on a shop route is refused here, before any query runs.
@@ -18,6 +26,7 @@ export class ActivityInterceptor implements NestInterceptor {
     const req = ctx.switchToHttp().getRequest();
     const path: string = req.path ?? req.url ?? '';
     if (OPEN.some(r => r.test(path))) return next.handle();
+    if (req.method === 'GET' && OPEN_DISPLAY_READ.test(path.split('?')[0])) return next.handle();
     const raw = req.headers?.['x-activity'] ?? req.query?.activity;
     const id = Number(raw);
     if (!raw || !Number.isInteger(id) || id <= 0) {

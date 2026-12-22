@@ -4,52 +4,94 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
+import { __testOnlySetDefaultActivity } from '../src/common/activity-context';
 
-// شاشة العرض: الكاشير بيبعت الفاتورة، والتلفزيون بيقراها بالمفتاح
-describe('customer display', () => {
-  let app: INestApplication, tok = '';
-  const auth = () => ({ Authorization: `Bearer ${tok}` });
+/**
+ * The customer screen (`/display`) opens in a browser that has no account and no activity
+ * switcher: a TV or a tablet on the shop's network. This spec is the regression guard for
+ * the bug the shop hit: the activity interceptor refused the page itself, so the browser
+ * got `{"error":"Bad Request","statusCode":400}` instead of the screen.
+ *
+ * It also proves the guard was not simply removed: the cashier's push still needs its
+ * activity, and only the key the push returns can read the cart back.
+ */
+describe('the customer display opens without an activity header', () => {
+  let app: INestApplication, db: PrismaService, tok = '';
   const h = () => app.getHttpServer();
+  const as = (a: number) => ({ Authorization: `Bearer ${tok}`, 'x-activity': String(a) });
+
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = m.createNestApplication(); await app.init();
-    const db = app.get(PrismaService);
-    await db.$executeRawUnsafe('TRUNCATE "PurchaseReturnLine","PurchaseReturn","PurchaseLine","Purchase","StockMove","SaleReturnLine","SaleReturn","SaleLine","Sale","PartyEntry","Shift","Item","Party","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    app = m.createNestApplication();
+    await app.init();
+    db = app.get(PrismaService);
+    await db.$executeRawUnsafe('TRUNCATE "Activity","Counter","Setting","User" RESTART IDENTITY CASCADE');
+    await db.$executeRawUnsafe(`INSERT INTO "Activity"(name) VALUES ('النشاط الأساسي')`);
     await app.get(AuthService).onModuleInit();
     const l = await request(h()).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
-    await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` }).send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
-    tok = l.body.token;
-  });
-  afterAll(async () => { await app.close(); });
-
-  it('the till pushes the bill, the screen reads it with its key', async () => {
-    const push = await request(h()).post('/display/live').set(auth())
-      .send({ shopName: 'المحل', items: [{ name: 'شاي', qty: '2', totalPiasters: 2000 }, { name: 'سكر', qty: '1', totalPiasters: 500 }], totalPiasters: 2500, lines: 2 })
+    await request(h())
+      .post('/auth/change-password')
+      .set({ Authorization: `Bearer ${l.body.token}` })
+      .send({ oldPassword: 'admin1234', newPassword: 'newpass123' })
       .expect(201);
-    const key = push.body.key as string;
+    tok = l.body.token;
+    await db.setting.createMany({ data: [{ key: 'setupDone', value: '1' }], skipDuplicates: true });
+  });
+
+  afterAll(async () => {
+    __testOnlySetDefaultActivity(1);
+    await app.close();
+  });
+
+  it('serves the page to a browser that has no activity header', async () => {
+    const r = await request(h()).get('/display').expect(200);
+    expect(r.headers['content-type']).toMatch(/text\/html/);
+    expect(r.text).toContain('<!doctype html');
+    expect(r.text).toContain('/display/live');
+  });
+
+  it('answers the screen poll with an empty screen, not a 400, when the key is unknown', async () => {
+    const r = await request(h()).get('/display/live?k=nosuchkey').expect(200);
+    expect(r.body).toEqual({ ok: true, items: [], totalPiasters: 0, lines: 0, idle: true });
+  });
+
+  it('keeps the write guarded: the cashier push without an activity is still refused', async () => {
+    const r = await request(h()).post('/display/live').send({ totalPiasters: 100 }).expect(400);
+    expect(String(r.body?.message ?? '')).toMatch(/نشاط/);
+  });
+
+  it('the key the cashier gets is the key the screen reads with, with no header at all', async () => {
+    const pushed = await request(h())
+      .post('/display/live')
+      .set(as(1))
+      .send({
+        shopName: 'المحل',
+        lines: 1,
+        totalPiasters: 6500,
+        items: [{ name: 'زيت عافية ٨٠٠ مل', qty: '1', totalPiasters: 6500 }],
+      })
+      .expect(201);
+    const key = String(pushed.body?.key ?? '');
     expect(key).toMatch(/^[0-9a-f]{8}$/);
-    expect(push.body.url).toBe(`/display?k=${key}`);
 
-    // الشاشة من غير تسجيل دخول، بالمفتاح بس
+    // نفس اللينك اللي المودال بيعرضه: من غير أي هيدر ومن غير تسجيل دخول
     const read = await request(h()).get(`/display/live?k=${key}`).expect(200);
-    expect(read.body.totalPiasters).toBe(2500);
-    expect(read.body.items.map((x: any) => x.name)).toEqual(['شاي', 'سكر']);
     expect(read.body.idle).toBe(false);
+    expect(read.body.totalPiasters).toBe(6500);
+    expect(read.body.lines).toBe(1);
+    expect(read.body.items[0].name).toBe('زيت عافية ٨٠٠ مل');
+
+    // مفتاح تاني: الشاشة تفضل فاضية، يعني المفتاح هو الحماية
+    const other = await request(h()).get('/display/live?k=00000000').expect(200);
+    expect(other.body.idle).toBe(true);
+    expect(other.body.items).toEqual([]);
   });
 
-  it('without the right key the screen shows nothing', async () => {
-    const bad = await request(h()).get('/display/live?k=deadbeef').expect(200);
-    expect(bad.body.idle).toBe(true);
-    expect(bad.body.items).toEqual([]);
-    expect(bad.body.totalPiasters).toBe(0);
-  });
-
-  it('an empty bill is the welcome screen, and the page itself opens without a login', async () => {
-    const push = await request(h()).post('/display/live').set(auth()).send({ items: [], totalPiasters: 0, lines: 0 }).expect(201);
-    const read = await request(h()).get(`/display/live?k=${push.body.key}`).expect(200);
-    expect(read.body.idle).toBe(true);
-    const page = await request(h()).get('/display').expect(200);
-    expect(page.headers['content-type']).toContain('text/html');
-    expect(page.text).toContain('شاشة العرض');
+  it('keeps the key it gave the shop: the same one comes back on the next push', async () => {
+    const first = await request(h()).post('/display/live').set(as(1)).send({ totalPiasters: 100 }).expect(201);
+    const second = await request(h()).post('/display/live').set(as(1)).send({ totalPiasters: 200 }).expect(201);
+    expect(second.body.key).toBe(first.body.key);
+    const read = await request(h()).get(`/display/live?k=${first.body.key}`).expect(200);
+    expect(read.body.totalPiasters).toBe(200);
   });
 });

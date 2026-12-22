@@ -472,6 +472,16 @@ jobs:
           $env:PLAYWRIGHT_MODULE = Join-Path $scratch 'node_modules/playwright-core'
           $env:PROOF_OUTPUT = 'C:/ProgramData/AlmarwaLite/shots'
           node app/tool/cashier-browser-proof.cjs
+      - name: Open the customer display in a browser with no account, at phone and laptop sizes
+        shell: pwsh
+        run: |
+          $scratch = Join-Path $env:RUNNER_TEMP 'almarwa-display-proof'
+          npm install --prefix $scratch --no-save playwright-core@1.58.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_MODULE = Join-Path $scratch 'node_modules/playwright-core'
+          $env:PROOF_OUTPUT = 'C:/ProgramData/AlmarwaLite/shots'
+          # نفس بيانات الدخول اللي الـseed أكّدها - مش باسورد مفترض
+          node app/tool/display-browser-proof.cjs
       - name: Photograph the real app on Windows (edit item, users, printing, alerts, light and dark)
         continue-on-error: true
         working-directory: app

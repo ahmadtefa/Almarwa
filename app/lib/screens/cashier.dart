@@ -3,7 +3,8 @@ import 'dart:async';
 import '../camera_scan_engine.dart';
 import '../camera_scan_page.dart';
 import '../images.dart';
-import '../lan.dart' show serverLabel;
+import '../lan.dart' show serverLabel, localLanAddresses, LanAddress;
+import '../qr_view.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,7 +26,7 @@ import 'table.dart';
 import 'ui.dart';
 
 class CashierScreen extends StatefulWidget {
-  const CashierScreen({super.key, required this.api, this.kayan, this.camera, this.showCamera});
+  const CashierScreen({super.key, required this.api, this.kayan, this.camera, this.showCamera, this.lanAddresses});
   final Api api;
   /// كاميرا الموبايل: بتشتغل في المتصفح بس. الاختبار بيحط محرك مزيف هنا.
   final Future<CameraEngine?> Function()? camera;
@@ -34,6 +35,8 @@ class CashierScreen extends StatefulWidget {
   /// The optional KAYAN link. When the till is paired the side column shows
   /// the office's catalogue and customers, read only.
   final KayanPoller? kayan;
+  /// قراءة عناوين الشبكة بتاعة الجهاز ده. الاختبار بيحط واحدة ثابتة مكانها.
+  final Future<List<LanAddress>> Function()? lanAddresses;
   @override
   State<CashierScreen> createState() => _CashierScreenState();
 }
@@ -143,7 +146,37 @@ class _CashierScreenState extends State<CashierScreen> {
     } catch (_) {/* الشاشة مش أساسية للبيع: لو السيرفر مش واصل بنحاول تاني بعد شوية */}
   }
 
-  String get _tvUrl => '${widget.api.baseUrl.replaceAll(RegExp(r'/+$'), '')}/display?k=${_tvKey ?? ''}';
+  /// عنوان الشاشة اللي بيتعرض: على جهاز السيرفر نفسه العنوان بيكون `localhost`،
+  /// والتلفزيون على الشبكة مش بيفتحه. فبنجيب عنوان الشبكة الحقيقي بدل `localhost`.
+  String? _tvHost;
+
+  Future<String> _resolveTvHost() async {
+    final base = Uri.tryParse(widget.api.baseUrl);
+    final host = base?.host ?? '';
+    if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') return host;
+    try {
+      final mine = await (widget.lanAddresses ?? localLanAddresses)();
+      if (mine.isNotEmpty) return mine.first.ip;
+    } catch (_) {}
+    return host;
+  }
+
+  String _tvUrlFor(String host) {
+    final base = Uri.tryParse(widget.api.baseUrl);
+    final port = base != null && base.hasPort ? base.port : 3100;
+    return 'http://$host:$port/display?k=${_tvKey ?? ''}';
+  }
+
+  String get _tvUrl => _tvUrlFor(_tvHost ?? Uri.tryParse(widget.api.baseUrl)?.host ?? 'localhost');
+
+  /// اللينك المحلي: بيتعرض تحت كمرجع لجهاز السيرفر نفسه لما نكون اخترنا عنوان الشبكة.
+  String? get _tvUrlLocal {
+    final base = Uri.tryParse(widget.api.baseUrl);
+    final host = base?.host ?? '';
+    if (host.isEmpty || host == _tvHost) return null;
+    if (host != 'localhost' && host != '127.0.0.1') return null;
+    return _tvUrlFor(host);
+  }
 
   /// زرار شاشة العرض: بيشغّلها على الجهاز ده ويعرض الرابط اللي يتفتح على التلفزيون.
   Future<void> _tvDialog() async {
@@ -159,17 +192,28 @@ class _CashierScreenState extends State<CashierScreen> {
       ));
       if (on != true) return;
       setState(() => _tvOn = true);
+      _tvHost = await _resolveTvHost(); // عنوان الشبكة قبل المفتاح: اللينك بيتعرض مرة واحدة صح
       await _pushTv(); // نجيب المفتاح من السيرفر
       try { (await SharedPreferences.getInstance()).setBool('tvDisplayOn', true); } catch (_) {}
       _startTv();
       if (!mounted) return;
     }
+    _tvHost ??= await _resolveTvHost();
+    if (!mounted) return;
+    final localUrl = _tvUrlLocal;
     await showDialog<void>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
       title: const Text('شاشة العرض شغالة'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Text('افتح الرابط ده في متصفح التلفزيون أو التابلت اللي قدام العميل:'),
         const SizedBox(height: 8),
         SelectableText(_tvUrl, key: const Key('tvUrl'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        Center(child: QrView(data: _tvUrl, size: 150)),
+        if (localUrl != null) ...[
+          const SizedBox(height: 10),
+          const Text('وعلى جهاز السيرفر نفسه:', style: TextStyle(fontSize: 12)),
+          SelectableText(localUrl, key: const Key('tvUrlLocal'), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12)),
+        ],
         const SizedBox(height: 8),
         const Text('لو الرابط فيه فراغات أو ناقص، اتأكد إن السيرفر شغال وإن التلفزيون على نفس الشبكة.', style: TextStyle(fontSize: 12)),
       ]),
