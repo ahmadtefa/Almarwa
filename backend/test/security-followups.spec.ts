@@ -5,6 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
+import { harden } from '../src/hardening';
 
 /**
  * البنود ٨-١١ من سجل المراجعة: مين يقدر ينشئ نشاط، ومين يشوف بصمة مفتاح الترخيص، ومين يقرا كود
@@ -21,6 +22,7 @@ describe('the smaller findings, and the one that turned out to be a false alarm'
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication();
+    harden(app as any); // نفس اللي السيرفر بيعمله: قارئ 200 ميجا لمسار الاستيراد
     await app.init();
     db = app.get(PrismaService);
     await db.$executeRawUnsafe('TRUNCATE "Activity","Counter","Setting","User" RESTART IDENTITY CASCADE');

@@ -30,7 +30,7 @@ void main() {
     expect(find.textContaining('10 على الأقل'), findsOneWidget);
     expect(find.textContaining('8 على الأقل'), findsNothing);
     expect(find.byKey(const Key('nuPin')), findsOneWidget);
-    expect(find.text('PIN دخول سريع (6-8 أرقام)'), findsOneWidget);
+    expect(find.text('PIN دخول سريع (4-8 أرقام)'), findsOneWidget);
   });
 
   testWidgets('about shows the version and the build commit', (t) async {

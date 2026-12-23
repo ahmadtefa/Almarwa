@@ -94,7 +94,7 @@ class _UsersScreenState extends State<UsersScreen> {
         const SizedBox(height: 8),
         PassField(key: const Key('nuPass'), controller: pw, label: 'كلمة مرور مؤقتة (10 على الأقل)'),
         const SizedBox(height: 8),
-        TextField(key: const Key('nuPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: const InputDecoration(labelText: 'PIN دخول سريع (6-8 أرقام)', helperText: 'اختياري. سيبه فاضي = من غير PIN.')),
+        TextField(key: const Key('nuPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: const InputDecoration(labelText: 'PIN دخول سريع (4-8 أرقام)', helperText: 'اختياري. سيبه فاضي = من غير PIN.')),
         const SizedBox(height: 8),
         JobPerms(job: job, perms: perms, onChanged: (j, p) => set(() { job = j; perms = p; })),
         const SizedBox(height: 6),
@@ -138,7 +138,7 @@ class _UsersScreenState extends State<UsersScreen> {
           PassField(controller: pw, label: 'كلمة مرور جديدة (سيبها فاضية لو مش هتغيّرها)'),
         const SizedBox(height: 4),
         TextField(key: const Key('userPin'), controller: pin, keyboardType: TextInputType.number, maxLength: 8, decoration: InputDecoration(
-          labelText: 'PIN دخول سريع (6-8 أرقام)',
+          labelText: 'PIN دخول سريع (4-8 أرقام)',
           helperText: hasPin ? 'معمول. اكتب أرقام عشان تغيّره، أو اضغط إلغاء.' : 'سيبه فاضي = من غير PIN.',
           suffixIcon: hasPin ? IconButton(tooltip: 'إلغاء الـ PIN', icon: const Icon(Icons.clear), onPressed: () { pin.clear(); set(() => hasPin = false); }) : null)),
       ]))),

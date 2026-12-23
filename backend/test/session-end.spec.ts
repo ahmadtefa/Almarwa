@@ -64,7 +64,7 @@ describe('a session ends when the password changes or the user signs out', () =>
 
     const l1 = await login('cash', 'cash123456');
     await request(h()).post('/auth/change-password').set(withTok(l1.body.token))
-      .send({ oldPassword: 'cash123456', newPassword: 'cash123456' }).expect(201);
+      .send({ oldPassword: 'cash123456', newPassword: 'cash123457' }).expect(201);
     const cashTok = l1.body.token as string;
     await request(h()).get(probe).set(withTok(cashTok)).expect(200);
 

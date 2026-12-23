@@ -61,9 +61,10 @@ describe('the first-run lockdown holds through a tunnel, and the limits hold per
     // من الجهاز نفسه: الدخول بكلمة السر الافتراضية شغال، وبعدها الشاشات بتفتح
     const login = await request(h()).post('/auth/login').set({ 'x-activity': '1' })
       .send({ username: 'admin', password: 'admin1234' }).expect(201);
-    const local = await request(h()).get('/items').set({ 'x-activity': '1', Authorization: `Bearer ${login.body.token}` }).expect(200);
-    expect(Array.isArray(local.body)).toBe(true);
-    const tunnelled = await request(h()).get('/items').set({ 'x-activity': '1', ...TUNNEL }).expect(403);
+    // /setup/status مسموح قبل تغيير كلمة المرور، فده اللي بيثبت إن الجهاز ده لسه بيرد
+    const local = await request(h()).get('/setup/status').set({ 'x-activity': '1', Authorization: `Bearer ${login.body.token}` }).expect(200);
+    expect(local.body).toBeTruthy();
+    const tunnelled = await request(h()).get('/setup/status').set({ 'x-activity': '1', ...TUNNEL }).expect(403);
     expect(String(tunnelled.body?.message ?? '')).toContain('كلمة سر المالك الافتراضية');
   });
 

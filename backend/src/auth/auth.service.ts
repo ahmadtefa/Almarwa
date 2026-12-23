@@ -127,7 +127,7 @@ export class AuthService implements OnModuleInit {
     if ((await this.db.user.count({ where: { active: true } })) >= seats)
       fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم قديم الأول أو اطلب ترخيص أكبر.');
     const pin = latinDigits(String(pinIn ?? '').trim());
-    if (pin !== '' && !/^\d{6,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 6 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية.');
+    if (pin !== '' && !/^\d{4,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 4 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية.');
     this.checkPassword(password, 'كلمة المرور', username);
     if (await this.findByName(username))
       fail('اسم المستخدم ده موجود قبل كده (الأسماء بتتقارن من غير فرق بين أ وا وى وي، ولا حروف كبيرة وصغيرة، ولا مسافات زيادة).', 'اختار اسم تاني.');
@@ -144,9 +144,10 @@ export class AuthService implements OnModuleInit {
 
   /** The login screen's quick-switch tiles: only users the owner gave a PIN. Nothing sensitive in here. */
   switchUsers() {
-    // The login screen shows a name per tile and nothing else: no role, so an unauthenticated
-    // caller cannot tell which tile belongs to the owner.
-    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true } });
+    // The login screen draws one tile per account that has a PIN: the name and what the account is.
+    // Nothing else about it is exposed, and the endpoint answers only while the shop is off the
+    // default password (see the guard's first-run lockdown).
+    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, role: true } });
   }
 
   async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string; seesCompanyData?: boolean }) {

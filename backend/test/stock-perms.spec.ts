@@ -20,9 +20,9 @@ describe('stock actions carry three separate permissions', () => {
     return r.body.token as string;
   };
   const userWith = async (username: string, perms: string[]) => {
-    await app.get(AuthService).createUser(username, 'pass1234', username, 'MANAGER' as any, undefined, perms as any);
+    await app.get(AuthService).createUser(username, 'pass123456', username, 'MANAGER' as any, undefined, perms as any);
     await db.user.updateMany({ where: { username }, data: { mustChangePassword: false } });
-    return login(username, 'pass1234');
+    return login(username, 'pass123456');
   };
 
   beforeAll(async () => {

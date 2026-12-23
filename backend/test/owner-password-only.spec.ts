@@ -30,7 +30,7 @@ describe('who may change the owner password', () => {
     second = await login('son', 'son1234x1234');
     // after the first sign-in the shipped password is replaced (the helper does it), so these are the real ones
     ownerPw = 'admin1234x';
-    secondPw = 'son1234xx';
+    secondPw = 'son1234x1234x';
     const users = (await request(h).get('/users').set(A(owner)).expect(200)).body as any[];
     ownerId = users.find(u => u.username === 'admin').id;
     secondId = users.find(u => u.username === 'son').id;
