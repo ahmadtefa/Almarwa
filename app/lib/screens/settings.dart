@@ -41,9 +41,11 @@ String backupTitle(dynamic b) {
 
 /// Owner-only: shop settings, licence, backup.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.api, this.prefs});
+  const SettingsScreen({super.key, required this.api, this.prefs, this.lanAddresses});
   final Api api;
   final Prefs? prefs;
+  /// عناوين الجهاز على الشبكة؛ الاختبارات بتمررها بدل ما تقرا الشبكة الحقيقية.
+  final Future<List<LanAddress>> Function()? lanAddresses;
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
@@ -130,10 +132,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? serverMsg;
   List<LanAddress>? lan; bool scanning = false;
   int get _port => Uri.tryParse(widget.api.baseUrl)?.port ?? 3100;
-  Future<void> _loadLan() async { final l = await localLanAddresses(); if (!mounted) return; setState(() { lan = l; }); }
+  Future<void> _loadLan() async { final l = await (widget.lanAddresses ?? localLanAddresses)(); if (!mounted) return; setState(() { lan = l; }); }
   Future<void> _scan() async {
     setState(() { scanning = true; serverMsg = 'بدوّر على السيرفر في الشبكة...'; });
-    final mine = lan ?? await localLanAddresses();
+    final mine = lan ?? await (widget.lanAddresses ?? localLanAddresses)();
     final f = mine.isEmpty ? null : await findServerOnLan(mine);
     if (!mounted) return;
     setState(() { scanning = false; if (f != null) { server.text = f; serverMsg = 'لقيت السيرفر: $f. اضغط «حفظ العنوان».'; } else { serverMsg = mine.isEmpty ? 'الجهاز مش متصل بشبكة. وصّل الكابل أو الواي فاي وجرّب تاني.' : 'ما لقيتش السيرفر. اتأكد إن جهاز السيرفر شغال ومتصل بنفس الشبكة، أو اكتب عنوانه بإيدك.'; } });
@@ -368,6 +370,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (l != null && l.isEmpty) const Padding(padding: EdgeInsets.only(top: 6), child: Text('الجهاز مش متصل بشبكة. وصّل الكابل أو الواي فاي وبعدين اضغط «حدّث».', key: Key('lanNone'))),
       if (l != null) for (var i = 0; i < l.length; i++) row('عنوان الشبكة (${l[i].name})', 'http://${l[i].ip}:$_port', key: i == 0 ? const Key('lanAddress') : null),
       if (l != null && l.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('لو دا جهاز السيرفر: اكتب عنوان الشبكة على باقي الأجهزة في خانة «عنوان السيرفر». لو جهاز تاني مش قادر يتصل، اسمح للبرنامج في جدار الحماية (Firewall).', style: th.textTheme.bodySmall)),
+      // العنوان فوق مكتوب http: أي حد على نفس شبكة المحل يقدر يقرا الترافيك. الاستخدام الآمن على الشبكة
+      // هو العنوان المشفّر (https) اللي بيتظبط من زرار شهادة الكاميرا.
+      if (l != null && l.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.warning_amber_rounded, size: 16, color: th.colorScheme.error),
+        const SizedBox(width: 6),
+        Expanded(child: Text('العنوان اللي فوق غير مشفّر (http)، ومكتوب للاستخدام المحلي على جهاز السيرفر بس. أي جهاز تاني على الشبكة (تابلت أو موبايل أو كاشير) يستخدم العنوان المشفّر https من زرار «شهادة الكاميرا».', key: const Key('httpWarning'), style: th.textTheme.bodySmall?.copyWith(color: th.colorScheme.error))),
+      ])),
     ];
   }
 

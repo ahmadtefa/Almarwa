@@ -68,6 +68,21 @@ describe('the smaller findings, and the one that turned out to be a false alarm'
     expect(r.status).toBe(403);
   });
 
+  it('7. HSTS rides the secure listener only, so the plain one the tunnel and the TVs use stays as it was', async () => {
+    const plain = await request(h()).get('/ping');
+    expect(plain.headers['strict-transport-security']).toBeUndefined();
+    // المستمع الآمن بيوصل على نفس الإكسبريس بس على سوكيت مشفّر
+    const { harden } = require('../src/hardening');
+    const seen: any[] = [];
+    const middlewares: any[] = [];
+    harden({ use: (fn: any) => middlewares.push(fn), useBodyParser: () => {} } as any);
+    middlewares[0]({ socket: { encrypted: true } }, { setHeader: (k: string, v: string) => seen.push([k, v]) }, () => {});
+    expect(seen.find(x => x[0] === 'Strict-Transport-Security')?.[1]).toBe('max-age=31536000');
+    const seen2: any[] = [];
+    middlewares[0]({ socket: {} }, { setHeader: (k: string, v: string) => seen2.push([k, v]) }, () => {});
+    expect(seen2.find(x => x[0] === 'Strict-Transport-Security')).toBeUndefined();
+  });
+
   it('11. a file that unpacks to more than a backup can be is refused instead of eating the memory', async () => {
     // 600 ميجا أصفار بتتضغط في كيلوبايتات: قنبلة gzip
     const bomb = gzipSync(Buffer.alloc(520 * 1024 * 1024));

@@ -10,6 +10,9 @@ export function harden(app: NestExpressApplication) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // HSTS على المستمع الآمن بس (3101). المستمع العادي (3100) بيفضل زي ما هو، لأن النفق بيوجّه عليه على
+    // اللوباك والتلفزيونات المتظبطة عليه؛ وإرسال HSTS منه كان هيقفل http لأي متصفح جرّبه.
+    if ((req.socket as any)?.encrypted === true) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
   // registered before the 5 MB reader: the body is read here first, and the small reader leaves it alone
