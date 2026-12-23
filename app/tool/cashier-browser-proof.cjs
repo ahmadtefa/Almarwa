@@ -26,13 +26,21 @@ async function shot(page, suffix) {
 // Tap the painted field, then type into the real active editor.
 async function typeIntoField(page, name, value) {
   const field = page.getByRole('textbox', { name, exact: true });
-  const box = await field.boundingBox();
-  assert(box && box.width && box.height, `Could not locate the login field: ${name}`);
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const editor = page.locator('input:focus, textarea:focus');
-  await editor.waitFor({state: 'attached', timeout: 3000});
-  await page.keyboard.insertText(value);
-  assert(await editor.inputValue() === value, `Browser did not enter the ${name} field.`);
+  // The painted box is what the mouse hits, and Flutter moves it while the quick-switch tiles load.
+  // Try the middle, then off-centre (the reveal eye sits inside the same box), and re-measure each time.
+  for (const share of [0.5, 0.3, 0.7]) {
+    const box = await field.boundingBox();
+    assert(box && box.width && box.height, `Could not locate the login field: ${name}`);
+    await page.mouse.click(box.x + box.width * share, box.y + box.height / 2);
+    try { await editor.waitFor({state: 'attached', timeout: 3000}); } catch { continue; }
+    await page.keyboard.insertText(value);
+    if (await editor.inputValue() === value) return;
+    await shot(page, `type-miss-${name.replace(/\s+/g, '-')}`);
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
+  }
+  assert.fail(`Browser did not enter the ${name} field.`);
 }
 
 async function login(page) {
