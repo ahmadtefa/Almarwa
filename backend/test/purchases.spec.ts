@@ -23,10 +23,10 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   afterAll(async () => { await app.close(); });
 
   it('arabic username and password work at signup and login', async () => {
-    const c = await request(h()).post('/users').set(auth()).send({ username: 'أحمد الكاشير', password: 'كلمةسر123', fullName: 'أحمد', role: 'CASHIER' });
+    const c = await request(h()).post('/users').set(auth()).send({ username: 'أحمد الكاشير', password: 'كلمةسر1234', fullName: 'أحمد', role: 'CASHIER' });
     expect(c.status).toBe(201); expect(c.body.username).toBe('أحمد الكاشير');
     await db.user.update({ where: { username: 'أحمد الكاشير' }, data: { mustChangePassword: false } });
-    const l = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
+    const l = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' });
     expect(l.status).toBe(201); expect(l.body.token).toBeTruthy();
   });
 
@@ -154,10 +154,10 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   it('cost is not sent to a user without the cost permission, in the card or in the stocktake answer', async () => {
     // a user with stock_manage ticked and cost left off: the screen hides cost, and so must the server
     const c = await request(h()).post('/users').set(auth())
-      .send({ username: 'امين المخزن', password: 'كلمةسر123', fullName: 'أمين', role: 'CASHIER', perms: ['stock_manage', 'stock_count'] });
+      .send({ username: 'امين المخزن', password: 'كلمةسر1234', fullName: 'أمين', role: 'CASHIER', perms: ['stock_manage', 'stock_count'] });
     expect(c.status).toBe(201);
     await db.user.update({ where: { username: 'امين المخزن' }, data: { mustChangePassword: false } });
-    const l = await request(h()).post('/auth/login').send({ username: 'امين المخزن', password: 'كلمةسر123' });
+    const l = await request(h()).post('/auth/login').send({ username: 'امين المخزن', password: 'كلمةسر1234' });
     const storeAuth = { Authorization: `Bearer ${l.body.token}` };
     const tea = (await db.item.findFirst({ where: { name: 'شاي' } }))!;
     const card = await request(h()).get(`/items/${tea.id}/card`).set(storeAuth);
@@ -172,7 +172,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     expect(count.body.rows[0].diff).toBe(0);
 
     // the refusal names the permission the user is missing, and that permission exists in the catalogue
-    const cashier = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
+    const cashier = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' });
     const refused = await request(h()).post('/stock/receive').set({ Authorization: `Bearer ${cashier.body.token}` }).send({ itemId: tea.id, qty: 1 });
     expect(refused.status).toBe(403);
     expect(refused.body.message).toContain(PERM_LABEL.stock_receive);
@@ -245,7 +245,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   });
 
   it('price override needs price_edit, records list price and editor, profit uses the new price', async () => {
-    const cash = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
+    const cash = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' });
     const t = { Authorization: `Bearer ${cash.body.token}` };
     const tea = (await db.item.findFirst({ where: { name: 'شاي' } }))!;
     await request(h()).post('/shift/open').set(t).send({ floatPiasters: 0 });
@@ -280,7 +280,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
     it = (await db.item.findUnique({ where: { id: oil.id } }))!;
     expect(it.stock).toBe(15); expect(it.costPiasters).toBe(500);
     // voiding an invoice whose goods were sold is refused and points to a purchase return
-    const t = { Authorization: `Bearer ${(await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' })).body.token}` };
+    const t = { Authorization: `Bearer ${(await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' })).body.token}` };
     const p2 = await request(h()).post('/purchases').set(auth()).send({ paySource: 'OUTSIDE', lines: [{ itemId: oil.id, qty: 5, costPiasters: 500 }] }).expect(201);
     await request(h()).post('/sales').set(t).send({ lines: [{ itemId: oil.id, qty: 16 }] }).expect(201); // 20 - 16 = 4 left
     const v = await request(h()).post(`/purchases/${p2.body.number}/void`).set(auth()).send({ reason: 'غلط' });
@@ -288,7 +288,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   });
 
   it('reorder alerts: open on reaching the minimum, close by purchase or reasoned dismissal', async () => {
-    const t = { Authorization: `Bearer ${(await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' })).body.token}` };
+    const t = { Authorization: `Bearer ${(await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' })).body.token}` };
     await db.user.update({ where: { username: 'أحمد الكاشير' }, data: { perms: 'sell,return,price_edit' } }); // no purchase perm
     const beans = (await request(h()).post('/items').set(auth()).send({ name: 'فول', pricePiasters: 300, costPiasters: 100, minStock: 5 })).body;
     await request(h()).post('/stock/receive').set(auth()).send({ itemId: beans.id, qty: 6 }).expect(201);
@@ -345,7 +345,7 @@ describe('purchases, void, item card, stocktake, arabic auth', () => {
   });
 
   it('cashier cannot purchase or void', async () => {
-    const cash = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر123' });
+    const cash = await request(h()).post('/auth/login').send({ username: 'أحمد الكاشير', password: 'كلمةسر1234' });
     const t = { Authorization: `Bearer ${cash.body.token}` };
     const tea = (await db.item.findFirst({ where: { name: 'شاي' } }))!;
     expect((await request(h()).post('/purchases').set(t).send({ lines: [{ itemId: tea.id, qty: 1, costPiasters: 1 }] })).status).toBe(403);
