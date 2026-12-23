@@ -158,6 +158,9 @@ describe('the customer display opens without an activity header', () => {
   it('a cashier cannot rotate the display key: it is the owner\'s button', async () => {
     const made = await request(h()).post('/users').set(as(1)).send({ username: 'cash2', password: 'Cashier-2026-pass', fullName: 'كاشير', role: 'CASHIER', job: 'CASHIER' }).expect(201);
     expect(made.status).toBe(201);
+    // الحساب الجديد بيبدأ بـ«لازم تغيّر كلمة المرور»، وده بيرفض كل حاجة قبل فحص الصلاحية — فبنشيله
+    // عشان التست يقيس اللي هو عايزه: إن الزرار ده للمالك مش للكاشير.
+    await db.user.update({ where: { username: 'cash2' }, data: { mustChangePassword: false } });
     const l = await request(h()).post('/auth/login').send({ username: 'cash2', password: 'Cashier-2026-pass' }).expect(201);
     const r = await request(h()).post('/display/rotate').set({ Authorization: `Bearer ${l.body.token}`, 'x-activity': '1' }).expect(403);
     expect(String(r.body?.message ?? '')).toMatch(/صاحب المحل/);
