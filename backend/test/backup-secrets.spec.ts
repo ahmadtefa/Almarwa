@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import * as bcrypt from 'bcryptjs';
 import { AppModule } from '../src/app.module';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma.service';
@@ -44,6 +45,13 @@ describe('a backup carries the shop, not its passwords', () => {
       { key: 'kayanDevice', value: 'DEV-1' },
       { key: 'shopName', value: 'محل المروة' },
     ], skipDuplicates: true });
+    // كاشير بكارت وPIN: هاشاتهم هي اللي ما ينفعش تسافر مع النسخة
+    await db.user.create({ data: {
+      username: 'cash-restore', fullName: 'كاشير النسخة', role: 'CASHIER', job: 'CASHIER',
+      passwordHash: bcrypt.hashSync('Cashier-2026-pass', 10),
+      pinHash: bcrypt.hashSync('4321', 10),
+      badgeHash: bcrypt.hashSync('99CARD1234', 10),
+    } });
   });
 
   afterAll(async () => { await app.close(); if (dir) rmSync(dir, { recursive: true, force: true }); });
@@ -57,9 +65,28 @@ describe('a backup carries the shop, not its passwords', () => {
     expect(keys).not.toContain('kayanPass');
     expect(keys).not.toContain('kayanUser');
     expect(raw).not.toContain('office-device-password');
-    // the users travel with their hashes, otherwise a restored shop could not sign in
+    // the users travel as people, never as credentials: no password, PIN, card or KAYAN fingerprint
     expect((snap.data.User as any[]).length).toBeGreaterThan(0);
-    expect(String((snap.data.User as any[])[0].passwordHash ?? '')).toMatch(/^\$2/);
+    for (const u of snap.data.User as any[]) {
+      expect(u.username).toBeTruthy();
+      for (const k of ['passwordHash', 'pinHash', 'badgeHash', 'kayanBadgeHash']) expect(u[k]).toBeUndefined();
+    }
+    expect(raw).not.toMatch(/\$2[aby]\$/); // ولا هاش bcrypt واحد في الملف كله
+  });
+
+  it('a user the file brings back arrives with no working password, and the owner sets a new one', async () => {
+    // الكاشير موجود وقت النسخة، وبيتشال بعدها، والاسترجاع بيرجّعه — بلا كلمة سر شغالة
+    const made = await request(h()).post('/backup/now').set(as()).expect(201);
+    const gone = await db.user.findUnique({ where: { username: 'cash-restore' } });
+    if (gone) await db.user.delete({ where: { id: gone.id } });
+    await request(h()).post('/backup/restore').set(as()).send({ file: made.body.file }).expect(201);
+    const back = await db.user.findUnique({ where: { username: 'cash-restore' } });
+    expect(back).not.toBeNull();
+    expect(back!.mustChangePassword).toBe(true);
+    expect(back!.pinHash).toBeNull();
+    expect(back!.badgeHash).toBeNull();
+    // ومحدش يعرف الباسورد اللي اتولد، فالدخول بيه مرفوض لحد ما المالك يحط واحد
+    await request(h()).post('/auth/login').send({ username: 'cash-restore', password: 'Whatever-2026-x' }).expect(401);
   });
 
   it('a restore still leaves the shop able to sign in with its own password', async () => {

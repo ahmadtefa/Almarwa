@@ -12,12 +12,15 @@ const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/lic
  * page and its one-second poll are let through - `?k=` is what guards the data, and the
  * cashier's own push (`POST /display/live`) still needs its activity like every other write.
  *
+ * The page's own stylesheet and script are served by this backend (`/display/app.css`, `/display/app.js`) so the
+ * page can carry a strict CSP with no inline code; they are opened with it, or the TV would paint an unstyled page.
+ *
  * `/tv/<code>` is the short address printed on the TV: it is a redirect to the keyed screen, so it
  * carries the same standing (the code is the lock, and the screen itself checks it). Without this
  * line the interceptor answers 400 before the redirect ever runs - the TV address would open a blank
  * JSON page on every device that has no account.
  */
-const OPEN_DISPLAY_READ = /^\/(display(\/live)?|tv(\/[A-Za-z0-9]{1,12})?)$/;
+const OPEN_DISPLAY_READ = /^\/(display(\/live|\/app\.css|\/app\.js)?|tv(\/[A-Za-z0-9]{1,12})?)$/;
 
 /**
  * Reads the activity the app is showing from the `x-activity` header and puts it around the whole

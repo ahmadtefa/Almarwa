@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Header, Param, Post, Query, Redirect, Req } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
-import { Public } from '../auth/guard';
+import { OwnerOnly, Public } from '../auth/guard';
 import { activityId } from '../common/activity-context';
 import { clientAddress } from '../common/net';
 import { fail } from '../common/errors';
@@ -25,6 +25,11 @@ function throttleReads(ip: string) {
     fail('قراءات كتير على شاشة العرض.', 'استنى دقيقة وجرّب تاني.', 429);
   }
 }
+
+/** Nothing on the customer screen loads from anywhere else: no inline code, no outside host, no frame, no form. */
+const CSP_PAGE = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** The hint page has no script at all, so its own inline style is the only thing it needs. */
+const CSP_HINT = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
 
 @Controller('display')
 export class DisplayController {
@@ -103,6 +108,24 @@ export class DisplayController {
     return { key, url: `/display?k=${key}`, short: `/tv/${await this.codeFor(activityId())}` };
   }
 
+  /**
+   * من الإعدادات: مفتاح جديد للشاشة الآن، والكود القديم يموت في نفس اللحظة.
+   *
+   * المفتاح بيتحفظ على التلفزيون، فمحتاجين طريق لتغييره لو حد شافه أو الفلاشة اللي فيه ضاعت. المالك بس،
+   * والحاجة اللي على الشاشة دلوقتي بتتمسح مع المفتاح القديم.
+   */
+  @OwnerOnly() @Post('rotate')
+  async rotate() {
+    const act = activityId();
+    const before = await this.db.setting.findUnique({ where: { key: `displayKey:${act}` } });
+    const value = randomBytes(16).toString('hex');
+    await this.db.setting.upsert({ where: { key: `displayKey:${act}` }, create: { key: `displayKey:${act}`, value }, update: { value } });
+    const code = DisplayController.newCode();
+    await this.writeCode(act, code);
+    if (before?.value) DisplayController.live.delete(before.value);
+    return { key: value, url: `/display?k=${value}`, short: `/tv/${code}` };
+  }
+
   /** الشاشة: بتقرا آخر حاجة بالمفتاح. من غير مفتاح صح، أو لو الكاشير ساكت، بترجع فاضية. */
   @Public() @Get('live')
   read(@Query('k') k?: string, @Req() req?: any) {
@@ -116,8 +139,25 @@ export class DisplayController {
   /** صفحة الشاشة نفسها: بتتفتح في أي متصفح على الشبكة، ومحتاجة مفتاح النشاط في الرابط. */
   @Public() @Get()
   @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Content-Security-Policy', CSP_PAGE)
   page() {
     return PAGE;
+  }
+
+  /** ستايل الشاشة، ملف لوحده عشان الصفحة تبقى من غير كود جواها (وده اللي بيسمح بـCSP صارم). */
+  @Public() @Get('app.css')
+  @Header('Content-Type', 'text/css; charset=utf-8')
+  @Header('Cache-Control', 'public, max-age=600')
+  styles() {
+    return PAGE_CSS;
+  }
+
+  /** سكريبت الشاشة، ملف لوحده، والصفحة بتجيبه من نفس السيرفر. */
+  @Public() @Get('app.js')
+  @Header('Content-Type', 'application/javascript; charset=utf-8')
+  @Header('Cache-Control', 'public, max-age=600')
+  script() {
+    return PAGE_JS;
   }
 }
 
@@ -146,6 +186,7 @@ export class TvController {
 
   @Public() @Get()
   @Header('Content-Type', 'text/html; charset=utf-8')
+  @Header('Content-Security-Policy', CSP_HINT)
   page() {
     return TV_HINT;
   }
@@ -171,11 +212,9 @@ const TV_HINT = `<!doctype html>
 </div></body></html>`;
 
 /** صفحة واحدة، بلا مكتبات: إطار أسود، أسماء كبيرة، وإجمالي أكبر. بتسأل السيرفر كل ثانية. */
-const PAGE = `<!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>شاشة العرض</title>
-<style>
+/** The screen is one page, one stylesheet and one script, each served by this backend so the page needs no
+ *  inline code: that is what lets the response carry a Content-Security-Policy that forbids everything else. */
+const PAGE_CSS = `
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin:0; background:#0b1220; color:#f4f7fb; font-family: "Segoe UI", Tahoma, Arial, sans-serif; height:100vh; display:flex; flex-direction:column; }
@@ -190,6 +229,7 @@ const PAGE = `<!doctype html>
   .empty .big { font-size:52px; color:#8fd3ff; font-weight:700; }
   footer { padding:20px 28px 28px; border-top:1px solid #1d2b45; display:flex; justify-content:space-between; align-items:flex-end; }
   footer .label { font-size:26px; color:#9fb3d1; }
+  footer .totalwrap { text-align: left; }
   footer .total { font-size:76px; font-weight:800; color:#4ade80; font-variant-numeric: tabular-nums; line-height:1; }
   .pill { font-size:20px; color:#0b1220; background:#8fd3ff; padding:6px 14px; border-radius:999px; font-weight:700; }
   /* A phone held up to the customer: the amount column would be pushed off the screen
@@ -207,12 +247,9 @@ const PAGE = `<!doctype html>
     footer .label { font-size:18px; }
     footer .total { font-size:52px; }
   }
-</style></head>
-<body>
-<header><span id="shop">المحل</span><span class="clock" id="clock"></span></header>
-<main id="list"><div class="empty"><div class="big">أهلاً بيك</div><div>الفاتورة هتظهر هنا لحظة بلحظة</div></div></main>
-<footer><div class="label" id="lines">0 صنف</div><div style="text-align:left"><div class="label">الإجمالي</div><div class="total" id="total">0.00</div></div></footer>
-<script>
+`;
+
+const PAGE_JS = `
   var key = new URLSearchParams(location.search).get('k') || '';
   function money(p) { return (p / 100).toFixed(2); }
   function tick() {
@@ -241,5 +278,16 @@ const PAGE = `<!doctype html>
     });
   }
   tick(); setInterval(tick, 10000); poll(); setInterval(poll, 1000);
-</script>
+`;
+
+const PAGE = `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>شاشة العرض</title>
+<link rel="stylesheet" href="/display/app.css"></head>
+<body>
+<header><span id="shop">المحل</span><span class="clock" id="clock"></span></header>
+<main id="list"><div class="empty"><div class="big">أهلاً بيك</div><div>الفاتورة هتظهر هنا لحظة بلحظة</div></div></main>
+<footer><div class="label" id="lines">0 صنف</div><div class="totalwrap"><div class="label">الإجمالي</div><div class="total" id="total">0.00</div></div></footer>
+<script src="/display/app.js" defer></script>
 </body></html>`;

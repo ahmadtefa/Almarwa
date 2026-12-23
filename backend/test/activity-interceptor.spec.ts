@@ -33,9 +33,11 @@ describe('which requests may open without an activity', () => {
     opens('GET', '/tv/2ABCDE'); // اللي بيكتبه بنفسه بحروف كبيرة
   });
 
-  it('the screen page and its one-second poll open', () => {
+  it('the screen page, its one-second poll, and the two files the page loads open', () => {
     opens('GET', '/display');
     opens('GET', '/display/live');
+    opens('GET', '/display/app.css');
+    opens('GET', '/display/app.js');
   });
 
   it('the login and setup routes still open', () => {
@@ -51,6 +53,11 @@ describe('which requests may open without an activity', () => {
   it('a write under /tv still needs its activity', () => {
     refuses('POST', '/tv/2abcde');
     refuses('DELETE', '/tv');
+  });
+
+  it('nothing else under /display is opened', () => {
+    refuses('GET', '/display/customers');
+    refuses('GET', '/display/app.js/x');
   });
 
   it('a deeper path under /tv is not opened', () => {

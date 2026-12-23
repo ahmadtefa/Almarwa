@@ -178,4 +178,41 @@ void main() {
     expect(t.widget<QrView>(find.byType(QrView)).data, 'http://192.168.1.5:3100/tv/7k3m9q');
     expect(t.widget<SelectableText>(find.byKey(const Key('tvUrlFull'))).data, 'http://192.168.1.5:3100/display?k=abc12345');
   });
+
+  // المفتاح بيتحفظ على التلفزيون، فلازم يبقى فيه زرار يغيّره. المفتاح والكود القديم يموتوا مع بعض.
+  testWidgets('شاشة العرض: «مفتاح جديد» بيجيب مفتاح وكود جديدين من السيرفر ويعرضهم', (t) async {
+    t.view.physicalSize = const Size(1280, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    var rotations = 0;
+    final rotateClient = MockClient((req) async {
+      final p = req.url.path;
+      if (p == '/settings') return _json({'shopName': 'المحل', 'receiptFooter': 'شكرا'});
+      if (p == '/items/barcode/111') return _json({'id': 1, 'name': 'شاي', 'pricePiasters': 1000, 'unitType': 'PIECE', 'stock': 99});
+      if (p == '/display/live' && req.method == 'POST') {
+        return _json({'key': 'abc12345', 'url': '/display?k=abc12345', 'short': '/tv/7k3m9q'}, 201);
+      }
+      if (p == '/display/rotate' && req.method == 'POST') {
+        rotations++;
+        return _json({'key': 'ffeeddccbbaa99887766554433221100', 'url': '/display?k=ffeeddccbbaa99887766554433221100', 'short': '/tv/p4w8nz'}, 201);
+      }
+      return _json([]);
+    });
+    api = Api('http://192.168.1.5:3100', client: rotateClient)..token = 't';
+    await t.pumpWidget(app());
+    await t.pumpAndSettle();
+    await _scan(t, '111');
+    await t.tap(find.byKey(const Key('tvBtn')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('tvEnable')));
+    await t.pumpAndSettle();
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrl'))).data, 'http://192.168.1.5:3100/tv/7k3m9q');
+
+    await t.tap(find.byKey(const Key('tvRotate')));
+    await t.pumpAndSettle();
+    expect(rotations, 1);
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrl'))).data, 'http://192.168.1.5:3100/tv/p4w8nz');
+    expect(t.widget<SelectableText>(find.byKey(const Key('tvUrlFull'))).data,
+        'http://192.168.1.5:3100/display?k=ffeeddccbbaa99887766554433221100');
+  });
 }

@@ -219,7 +219,8 @@ class _CashierScreenState extends State<CashierScreen> {
     _tvHost ??= await _resolveTvHost();
     if (!mounted) return;
     final localUrl = _tvUrlLocal;
-    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) => AlertDialog(scrollable: true,
       title: const Text('شاشة العرض شغالة'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const Text('افتح الرابط ده في متصفح التلفزيون أو التابلت اللي قدام العميل:'),
@@ -237,6 +238,19 @@ class _CashierScreenState extends State<CashierScreen> {
           const Text('وعلى جهاز السيرفر نفسه:', style: TextStyle(fontSize: 12)),
           SelectableText(localUrl, key: const Key('tvUrlLocal'), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12)),
         ],
+        const SizedBox(height: 10),
+        // المفتاح بيتحفظ على التلفزيون، فمحتاجين طريق لتغييره لو حد شافه: المفتاح والكود القديم يموتوا فورًا.
+        TextButton.icon(key: const Key('tvRotate'), icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('مفتاح جديد للشاشة'),
+          onPressed: () async {
+            try {
+              final r = await widget.api.post('/display/rotate', const <String, dynamic>{});
+              if (r is Map && r['key'] != null) {
+                setState(() { _tvKey = '${r['key']}'; _tvShort = r['short'] == null ? _tvShort : '${r['short']}'; _tvSig = ''; });
+                setDialogState(() {});
+              }
+            } catch (_) {/* الشبكة قطعت: المفتاح القديم لسه شغال، والمحاولة التانية بتعيد */}
+          }),
         const SizedBox(height: 8),
         const Text('لو الرابط فيه فراغات أو ناقص، اتأكد إن السيرفر شغال وإن التلفزيون على نفس الشبكة.', style: TextStyle(fontSize: 12)),
       ]),
@@ -249,7 +263,7 @@ class _CashierScreenState extends State<CashierScreen> {
         }, child: const Text('اقفلها على الجهاز ده')),
         FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
       ],
-    ));
+    )));
     _refocus();
   }
 

@@ -3,6 +3,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { randomBytes } from 'node:crypto';
+import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 import { activityId as act, runInActivity } from '../common/activity-context';
@@ -35,6 +37,13 @@ const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid', 'licenseStateSi
  * password with it.
  */
 const SECRET_SETTINGS = ['kayanPass', 'kayanUser'];
+/**
+ * What a user row must NOT carry into a file that leaves the shop: the password hash, the PIN hash and the two
+ * card fingerprints. A four-digit PIN or a six-letter card code is a few thousand guesses, so the hash is as good
+ * as the code itself once it is off the machine; a password keeps only its bcrypt cost. The file is meant to ride
+ * on a flash drive, so it carries the shop and the people, never a credential.
+ */
+const USER_SECRETS = ['passwordHash', 'pinHash', 'badgeHash', 'kayanBadgeHash'];
 const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / before-restore copies
 
 @Injectable()
@@ -129,6 +138,11 @@ export class BackupService implements OnModuleInit {
       for (const t of TABLES) {
         if (t === 'Counter') data[t] = await tx.counter.findMany({ where: { name: { in: counterNames(act()) } } });
         else if (t === 'Setting') data[t] = await tx.setting.findMany({ where: { key: { notIn: SECRET_SETTINGS } } });
+        else if (t === 'User') data[t] = (await tx.user.findMany()).map((u: any) => {
+          const row = { ...u };
+          for (const k of USER_SECRETS) delete row[k];
+          return row;
+        });
         else if (PLAIN.includes(t)) data[t] = await (tx as any)[DELEGATE[t]].findMany({ where: { activityId: act() } });
         else data[t] = await (tx as any)[DELEGATE[t]].findMany();
       }
@@ -210,6 +224,14 @@ export class BackupService implements OnModuleInit {
         });
         const keep = t === 'Setting' ? rows.filter(r => !KEEP_LOCAL.includes(r.key)) : rows;
         if (!keep.length) continue;
+        // A user the file brings back arrives with no credential it could have carried: a hash nobody knows, no
+        // card and no PIN, so the shop sets a new password for that person from the users screen. Users this PC
+        // already has are not touched (the insert skips them), and the owner who runs the restore is one of them.
+        if (t === 'User') for (const r of keep as any[]) {
+          r.passwordHash = await bcrypt.hash(randomBytes(24).toString('hex'), 10);
+          for (const k of USER_SECRETS.slice(1)) r[k] = null;
+          r.mustChangePassword = true;
+        }
         // users and settings are shared by every activity: a restore adds what is missing and never overwrites.
         // audit ids come from the source machine's single sequence, so a copy from another machine (or from an
         // activity that no longer holds those ids here) can collide with rows this restore keeps; colliding audit
