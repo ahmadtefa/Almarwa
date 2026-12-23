@@ -294,8 +294,8 @@ describe('Lite paired with the office (1068 v3)', () => {
     expect((await get('/kayan/status')).body.canSeeWarehouses).toBe(true);
 
     // A cashier who sells but was not given the permission cannot read the other store; one who was can.
-    await post('/users', { username: 'sell', password: 'sell12345', fullName: 'بياع', role: 'CASHIER', perms: ['sell'] }).expect(201);
-    await post('/users', { username: 'look', password: 'look12345', fullName: 'مشرف', role: 'CASHIER', perms: ['sell', 'company_stores'] }).expect(201);
+    await post('/users', { username: 'sell', password: 'sell1234567', fullName: 'بياع', role: 'CASHIER', perms: ['sell'] }).expect(201);
+    await post('/users', { username: 'look', password: 'look1234567', fullName: 'مشرف', role: 'CASHIER', perms: ['sell', 'company_stores'] }).expect(201);
     // A new user must pick their own password before anything else works.
     const signIn = async (username: string, password: string) => {
       const first = (await request(h).post('/auth/login').send({ username, password })).body.token;
@@ -304,8 +304,8 @@ describe('Lite paired with the office (1068 v3)', () => {
       expect(typeof token).toBe('string');
       return token as string;
     };
-    const sell = await signIn('sell', 'sell12345');
-    const look = await signIn('look', 'look12345');
+    const sell = await signIn('sell', 'sell1234567');
+    const look = await signIn('look', 'look1234567');
     expect((await get('/kayan/own-store', sell)).status).toBe(200);
     const refused = await get('/kayan/company-stores', sell);
     expect(refused.status).toBe(403);

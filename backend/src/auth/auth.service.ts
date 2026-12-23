@@ -74,9 +74,14 @@ export class AuthService implements OnModuleInit {
 
   /** Passwords are kept exactly as typed (spaces and Arabic included): no trim, no normalising. Only too short, or nothing but spaces, is refused. */
   private checkPassword(p: string | undefined, label: string, username?: string) {
-    if (typeof p !== 'string' || p.length < MIN_PASSWORD) fail(`${label} قصيرة.`, `اكتب ${MIN_PASSWORD} حروف أو أرقام على الأقل.`);
+    if (typeof p !== 'string') fail(`${label} قصيرة.`, `اكتب ${MIN_PASSWORD} حروف أو أرقام على الأقل.`);
     if (!p.trim()) fail(`${label} كلها مسافات.`, 'اكتب حروف أو أرقام، المسافات لوحدها مش كلمة مرور.');
     const low = p.trim().toLowerCase();
+    // The shipped password first: a shop that "changes" it to itself is still on the default, and the
+    // message has to say that rather than talk about length.
+    if (low === String(process.env.INITIAL_ADMIN_PASSWORD ?? 'admin1234').trim().toLowerCase())
+      fail(`${label} هي الافتراضية اللي جاية مع البرنامج.`, 'اختار كلمة مرور جديدة فعلاً، مش نفس الافتراضية.');
+    if (p.length < MIN_PASSWORD) fail(`${label} قصيرة.`, `اكتب ${MIN_PASSWORD} حروف أو أرقام على الأقل.`);
     if (WEAK_PASSWORDS.includes(low) || oneRepeat(low))
       fail(`${label} سهلة التخمين.`, 'اختار كلمة مرور مش شائعة ومش حرف واحد مكرر.');
     if (username && low === normalizeName(username))

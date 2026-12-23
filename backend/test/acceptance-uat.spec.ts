@@ -161,11 +161,11 @@ describe('acceptance: 44 UAT criteria', () => {
   });
 
   it('27-29: price permission is separate, cost stays hidden, a sale at a changed price is refused without it', async () => {
-    await request(h()).post('/users').set(auth()).send({ username: 'nour', password: 'nour12345', fullName: 'نور', role: 'CASHIER', perms: ['sell', 'price_edit'] }).expect(201);
-    await request(h()).post('/users').set(auth()).send({ username: 'sami', password: 'sami12345', fullName: 'سامي', role: 'CASHIER', perms: ['sell'] }).expect(201);
+    await request(h()).post('/users').set(auth()).send({ username: 'nour', password: 'nour1234567', fullName: 'نور', role: 'CASHIER', perms: ['sell', 'price_edit'] }).expect(201);
+    await request(h()).post('/users').set(auth()).send({ username: 'sami', password: 'sami1234567', fullName: 'سامي', role: 'CASHIER', perms: ['sell'] }).expect(201);
     await db.user.updateMany({ where: { username: { in: ['nour', 'sami'] } }, data: { mustChangePassword: false } });
-    const nur = (await request(h()).post('/auth/login').send({ username: 'nour', password: 'nour12345' })).body.token;
-    const sami = (await request(h()).post('/auth/login').send({ username: 'sami', password: 'sami12345' })).body.token;
+    const nur = (await request(h()).post('/auth/login').send({ username: 'nour', password: 'nour1234567' })).body.token;
+    const sami = (await request(h()).post('/auth/login').send({ username: 'sami', password: 'sami1234567' })).body.token;
     await request(h()).post('/shift/open').set({ Authorization: `Bearer ${nur}` }).send({ floatPiasters: 0 }).expect(201);
     // 27: price_edit alone is the sale-time price change; the item master price needs items_edit
     const saleNur = (await request(h()).post('/sales').set({ Authorization: `Bearer ${nur}` }).send({ lines: [{ itemId: A.id, qty: 1, overridePricePiasters: 3800 }] }).expect(201)).body;
@@ -188,7 +188,7 @@ describe('acceptance: 44 UAT criteria', () => {
     const bad = await request(h()).post('/auth/login').send({ username: 'admin', password: 'غلط' });
     expect(bad.status).toBeGreaterThanOrEqual(400);
     expect(bad.body.message).toContain('اسم المستخدم أو كلمة المرور');
-    const sami = (await request(h()).post('/auth/login').send({ username: 'sami', password: 'sami12345' })).body.token;
+    const sami = (await request(h()).post('/auth/login').send({ username: 'sami', password: 'sami1234567' })).body.token;
     const denied = await request(h()).get('/reports/pnl').set({ Authorization: `Bearer ${sami}` });
     expect(denied.status).toBe(403);
     // names the missing permission and how to get it, in the catalogue's reason+fix shape

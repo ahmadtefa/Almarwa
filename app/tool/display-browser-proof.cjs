@@ -55,7 +55,7 @@ async function api(pathname, {method = 'GET', token, activity, body} = {}) {
   const pushed = await api('/display/live', {method: 'POST', token, activity: activity.id, body: cart});
   assert(pushed.status < 300, `the display push answered ${pushed.status}`);
   const key = String(pushed.data.key ?? '');
-  assert(/^[0-9a-f]{8}$/.test(key), `the push returned no key: ${JSON.stringify(pushed.data)}`);
+  assert(/^[0-9a-f]{32}$/.test(key), `the push returned no key: ${JSON.stringify(pushed.data)}`);
   console.log(`ok  display key ${key} for activity ${activity.id}`);
 
   const url = `${base}/display?k=${key}`;

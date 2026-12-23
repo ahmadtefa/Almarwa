@@ -67,7 +67,7 @@ describe('the owner password and the shop network', () => {
     const token = await shopAfterSetup();
 
     await request(app.getHttpServer()).post('/users').set({ Authorization: `Bearer ${token}` })
-      .send({ username: 'son', password: 'son2026x', fullName: 'ابن صاحب المحل', role: 'OWNER', job: 'OWNER' }).expect(201);
+      .send({ username: 'son', password: 'son2026x1234', fullName: 'ابن صاحب المحل', role: 'OWNER', job: 'OWNER' }).expect(201);
 
     expect((await fromLan('/ping')).status).toBe(403);
     const second = (await users(token)).find(u => u.username === 'son');
@@ -77,7 +77,7 @@ describe('the owner password and the shop network', () => {
   it('a stopped account cannot hold the network shut', async () => {
     const token = await shopAfterSetup();
     const made = await request(app.getHttpServer()).post('/users').set({ Authorization: `Bearer ${token}` })
-      .send({ username: 'son', password: 'son2026x', fullName: 'ابن صاحب المحل', role: 'OWNER', job: 'OWNER' }).expect(201);
+      .send({ username: 'son', password: 'son2026x1234', fullName: 'ابن صاحب المحل', role: 'OWNER', job: 'OWNER' }).expect(201);
     expect((await fromLan('/ping')).status).toBe(403);
 
     await request(app.getHttpServer()).put(`/users/${made.body.id}`).set({ Authorization: `Bearer ${token}` }).send({ active: false }).expect(200);

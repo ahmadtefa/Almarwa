@@ -20,9 +20,9 @@ describe('acceptance: shop-day scenarios', () => {
     const l = await request(h()).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
     await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` }).send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
     tok = l.body.token;
-    await request(h()).post('/users').set(auth()).send({ username: 'منى', password: 'منى12345', fullName: 'منى', role: 'CASHIER' }).expect(201);
+    await request(h()).post('/users').set(auth()).send({ username: 'منى', password: 'منى1234567', fullName: 'منى', role: 'CASHIER' }).expect(201);
     await db.user.update({ where: { username: 'منى' }, data: { mustChangePassword: false } });
-    seller = (await request(h()).post('/auth/login').send({ username: 'منى', password: 'منى12345' })).body.token;
+    seller = (await request(h()).post('/auth/login').send({ username: 'منى', password: 'منى1234567' })).body.token;
   });
   afterAll(async () => { await app.close(); });
 

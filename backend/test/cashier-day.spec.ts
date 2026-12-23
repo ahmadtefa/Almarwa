@@ -18,7 +18,7 @@ describe('daily cashier close report', () => {
     const l = await request(h()).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
     await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` }).send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
     tok = l.body.token;
-    const cashier = (await request(h()).post('/users').set(A()).send({ username: 'mona', password: 'mona12345', fullName: 'منى', role: 'CASHIER', perms: ['sell', 'return'] }).expect(201)).body;
+    const cashier = (await request(h()).post('/users').set(A()).send({ username: 'mona', password: 'mona1234567', fullName: 'منى', role: 'CASHIER', perms: ['sell', 'return'] }).expect(201)).body;
     await request(h()).put(`/users/${cashier.id}`).set(A()).send({ pin: '4321' }).expect(200);
     cashierTok = (await request(h()).post('/auth/switch').send({ userId: cashier.id, pin: '4321' }).expect(201)).body.token;
   });

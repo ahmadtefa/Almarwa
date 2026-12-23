@@ -18,7 +18,7 @@ describe('inventory cost accuracy', () => {
     await app.get(AuthService).onModuleInit();
     const l = await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' }).expect(201);
     tok = l.body.token;
-    if (l.body.mustChangePassword) { await request(h).post('/auth/change-password').set(au()).send({ oldPassword: 'admin1234', newPassword: 'admin12345' }).expect(201); tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin12345' })).body.token; }
+    if (l.body.mustChangePassword) { await request(h).post('/auth/change-password').set(au()).send({ oldPassword: 'admin1234', newPassword: 'Almarwa-2026-x' }).expect(201); tok = (await request(h).post('/auth/login').send({ username: 'admin', password: 'Almarwa-2026-x' })).body.token; }
     sup = (await request(h).post('/parties').set(au()).send({ name: 'مورد', kind: 'SUPPLIER' }).expect(201)).body.id;
     A = (await request(h).post('/items').set(au()).send({ name: 'زيت', barcode: '7001', pricePiasters: 6000, costPiasters: 3000 }).expect(201)).body.id;
     await request(h).post('/stock/receive').set(au()).send({ itemId: A, qty: 100 }).expect(201);

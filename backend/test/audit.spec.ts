@@ -84,11 +84,11 @@ describe('سجل العمليات: sensitive actions are recorded, owner only', 
     expect(all.length).toBeGreaterThanOrEqual(1);
     expect(all[0].userName).toBe('admin');
     // a cashier gets 403 on the log
-    const c = (await request(h()).post('/users').set(A()).send({ username: 'kashir', password: 'pass12345', fullName: 'كاشير', role: 'CASHIER' })).body;
+    const c = (await request(h()).post('/users').set(A()).send({ username: 'kashir', password: 'pass1234567', fullName: 'كاشير', role: 'CASHIER' })).body;
     expect(c.id).toBeTruthy();
-    const lc = await request(h()).post('/auth/login').send({ username: 'kashir', password: 'pass12345' });
+    const lc = await request(h()).post('/auth/login').send({ username: 'kashir', password: 'pass1234567' });
     const ct = lc.body.token;
-    await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${ct}` }).send({ oldPassword: 'pass12345', newPassword: 'cashier123' }).expect(201);
+    await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${ct}` }).send({ oldPassword: 'pass1234567', newPassword: 'cashier123' }).expect(201);
     await request(h()).get('/audit').set({ Authorization: `Bearer ${ct}` }).expect(403);
     // creating that user left a row too
     const uc = (await request(h()).get('/audit?action=user_create').set(A()).expect(200)).body;

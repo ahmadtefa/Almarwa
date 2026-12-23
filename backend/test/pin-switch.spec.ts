@@ -18,7 +18,7 @@ describe('PIN quick-switch (item 13, off by default: only users the owner gave a
     const l = await request(h()).post('/auth/login').send({ username: 'admin', password: 'admin1234' });
     await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${l.body.token}` }).send({ oldPassword: 'admin1234', newPassword: 'newpass123' }).expect(201);
     tok = l.body.token;
-    cashierId = (await request(h()).post('/users').set(A()).send({ username: 'mona', password: 'mona12345', fullName: 'منى', role: 'CASHIER', perms: ['sell'] }).expect(201)).body.id;
+    cashierId = (await request(h()).post('/users').set(A()).send({ username: 'mona', password: 'mona1234567', fullName: 'منى', role: 'CASHIER', perms: ['sell'] }).expect(201)).body.id;
   });
   afterAll(async () => { await app.close(); });
 
