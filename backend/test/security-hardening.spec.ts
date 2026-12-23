@@ -111,7 +111,7 @@ describe('the first-run lockdown holds through a tunnel, and the limits hold per
     for (const tile of r.body) expect(Object.keys(tile).sort()).toEqual(['fullName', 'id']);
   });
 
-  it('a new PIN must be six digits, and a short one is refused', async () => {
+  it('a new PIN must be four digits at least, and a three-digit one is refused', async () => {
     const bad = await request(h()).post('/users').set({ Authorization: `Bearer ${tok}`, 'x-activity': '1' })
       .send({ username: 'omar', password: 'Cashier-2026-y', fullName: 'عمر', role: 'CASHIER', pin: '123' });
     expect(bad.status).toBe(400);

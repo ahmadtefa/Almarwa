@@ -42,7 +42,7 @@ describe('roles, cards, returns, reports', () => {
     expect(it.status).toBe(201);
     expect((await request(h).put(`/items/${it.body.id}`).set(A(manager)).send({ name: 'مياه', pricePiasters: 1000, active: false })).status).toBe(403);
     expect((await request(h).get('/users').set(A(manager))).status).toBe(403);
-    expect((await request(h).post('/users').set(A(manager)).send({ username: 'z', password: 'zzzzzzzz', fullName: 'z' })).status).toBe(403);
+    expect((await request(h).post('/users').set(A(manager)).send({ username: 'z', password: 'zzzz123456', fullName: 'z' })).status).toBe(403);
     expect((await request(h).put('/settings').set(A(manager)).send({ shopName: 'x' })).status).toBe(403);
     expect((await request(h).post('/backup/now').set(A(manager))).status).toBe(403);
     expect((await request(h).post('/license/activate').set(A(manager)).send({ code: 'x' })).status).toBe(403);

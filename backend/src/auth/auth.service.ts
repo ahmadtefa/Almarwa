@@ -144,10 +144,10 @@ export class AuthService implements OnModuleInit {
 
   /** The login screen's quick-switch tiles: only users the owner gave a PIN. Nothing sensitive in here. */
   switchUsers() {
-    // The login screen draws one tile per account that has a PIN: the name and what the account is.
-    // Nothing else about it is exposed, and the endpoint answers only while the shop is off the
-    // default password (see the guard's first-run lockdown).
-    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, role: true } });
+    // The login screen draws one tile per account that has a PIN, by name only: an unauthenticated
+    // caller cannot tell which tile belongs to the owner, and the endpoint answers only while the shop
+    // is off the default password (see the guard's first-run lockdown).
+    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true } });
   }
 
   async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string; seesCompanyData?: boolean }) {

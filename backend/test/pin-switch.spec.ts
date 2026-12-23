@@ -22,13 +22,12 @@ describe('PIN quick-switch (item 13, off by default: only users the owner gave a
   });
   afterAll(async () => { await app.close(); });
 
-  it('the owner sets and clears the PIN from the user edit, validated 3-8 digits', async () => {
-    for (const bad of ['12', '123456789', '12a4']) {
+  it('the owner sets and clears the PIN from the user edit, validated 4-8 digits', async () => {
+    for (const bad of ['12', '123', '123456789', '12a4']) {
       const r = await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: bad });
-      expect(r.status).toBe(400); expect(r.body.fix).toContain('من 3 لـ 8');
+      expect(r.status).toBe(400); expect(r.body.fix).toContain('من 4 لـ 8');
     }
-    // a short PIN is fine now: three digits is the floor
-    await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: '123' }).expect(200);
+    // four digits is the floor: the shop's own convention, guarded by the per-account attempt limit
     const ok = await request(h()).put(`/users/${cashierId}`).set(A()).send({ pin: '4321' }).expect(200);
     expect(ok.body.hasPin).toBe(true);
     expect((ok.body as any).pinHash).toBeUndefined();
@@ -43,7 +42,7 @@ describe('PIN quick-switch (item 13, off by default: only users the owner gave a
 
   it('switch-users shows only active users with a PIN; the switch returns a working session', async () => {
     const tiles = (await request(h()).get('/auth/switch-users').expect(200)).body;
-    expect(tiles).toEqual([{ id: cashierId, fullName: 'منى', role: 'CASHIER' }]);
+    expect(tiles).toEqual([{ id: cashierId, fullName: 'منى' }]); // بالاسم بس: مفيش دور يفضح مين صاحب المحل
     const r = await request(h()).post('/auth/switch').send({ userId: cashierId, pin: '4321' }).expect(201);
     expect(r.body).toMatchObject({ role: 'CASHIER', name: 'منى', mustChangePassword: false });
     expect(r.body.perms).toContain('sell');
