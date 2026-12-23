@@ -13,7 +13,16 @@ import { normalizeName, tidyName, latinDigits } from '../common/names';
 
 import { AttemptLimiter } from './attempt-limiter';
 
-export const MIN_PASSWORD = 6;
+export const MIN_PASSWORD = 10;
+/**
+ * Passwords a stranger guesses first. The shipped one is on the list on purpose: a shop that
+ * "changes" the default to the same string must not look protected.
+ */
+const WEAK_PASSWORDS = [
+  'admin1234', 'admin12345', '1234567890', '12345678', '123456789', 'password', 'password1',
+  'qwerty12345', 'almarwa123', 'almarwa2024', 'almarwa2025', 'almarwa2026', '1111111111', '0000000000',
+];
+const oneRepeat = (p: string) => /^(.)\1+$/.test(p);
 
 @Injectable()
 export class AuthService implements OnModuleInit {
@@ -38,27 +47,40 @@ export class AuthService implements OnModuleInit {
   /** Password sign-in: 5 wrong tries for one name from one device lock that pair for 5 minutes; one device trying many names is capped too. */
   private loginByName = new AttemptLimiter(5, 5 * 60_000);
   private loginByIp = new AttemptLimiter(20, 5 * 60_000);
+  /** Per account, whatever the address: 10 wrong tries from anywhere lock that name for a quarter of an hour. */
+  private loginByAccount = new AttemptLimiter(10, 15 * 60_000, 15 * 60_000);
   /** Approving a return at the till: 5 wrong tries for one approver name lock that name for 5 minutes. */
   private approverFails = new AttemptLimiter(5, 5 * 60_000);
+  /** PIN and card tries are counted per account too, not only per address. */
+  private pinByUser = new AttemptLimiter(5, 5 * 60_000);
+  private cardByCode = new AttemptLimiter(5, 5 * 60_000);
 
   async login(username: string, password: string, ip = 'local') {
     const pair = `${ip}|${normalizeName(username)}`;
-    if (this.loginByName.lockedFor(pair) || this.loginByIp.lockedFor(ip))
+    const account = normalizeName(username);
+    if (this.loginByName.lockedFor(pair) || this.loginByIp.lockedFor(ip) || (account && this.loginByAccount.lockedFor(account)))
       fail('محاولات كتير غلط.', 'استنى 5 دقايق وجرّب تاني، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 429);
     const u = await this.findByName(username);
     if (!u || !u.active || !(await bcrypt.compare(password ?? '', u.passwordHash))) {
       this.loginByName.fail(pair); this.loginByIp.fail(ip);
+      if (account) this.loginByAccount.fail(account);
       await audit(this.db, { action: 'login_fail', userName: (username ?? '').trim() || '—', detail: 'محاولة دخول بكلمة مرور غلط' });
       fail('اسم المستخدم أو كلمة المرور غير صحيحة.', 'راجع الكتابة وتأكد إن زر الحروف الكبيرة مقفول، أو اطلب من صاحب المحل يعيد ضبط كلمة المرور.', 401);
     }
     this.loginByName.clear(pair);
+    if (account) this.loginByAccount.clear(account);
     return { token: await this.signIn(u), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: u.mustChangePassword };
   }
 
   /** Passwords are kept exactly as typed (spaces and Arabic included): no trim, no normalising. Only too short, or nothing but spaces, is refused. */
-  private checkPassword(p: string | undefined, label: string) {
+  private checkPassword(p: string | undefined, label: string, username?: string) {
     if (typeof p !== 'string' || p.length < MIN_PASSWORD) fail(`${label} قصيرة.`, `اكتب ${MIN_PASSWORD} حروف أو أرقام على الأقل.`);
     if (!p.trim()) fail(`${label} كلها مسافات.`, 'اكتب حروف أو أرقام، المسافات لوحدها مش كلمة مرور.');
+    const low = p.trim().toLowerCase();
+    if (WEAK_PASSWORDS.includes(low) || oneRepeat(low))
+      fail(`${label} سهلة التخمين.`, 'اختار كلمة مرور مش شائعة ومش حرف واحد مكرر.');
+    if (username && low === normalizeName(username))
+      fail(`${label} هي نفسها اسم الدخول.`, 'اختار كلمة مرور مختلفة عن اسم الدخول.');
   }
 
   /** Turns the screen's choice (job + ticks, or the old plain type) into what is stored. */
@@ -100,8 +122,8 @@ export class AuthService implements OnModuleInit {
     if ((await this.db.user.count({ where: { active: true } })) >= seats)
       fail(`وصلت للحد الأقصى: ${seats} مستخدم.`, 'عطّل مستخدم قديم الأول أو اطلب ترخيص أكبر.');
     const pin = latinDigits(String(pinIn ?? '').trim());
-    if (pin !== '' && !/^\d{3,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 3 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية.');
-    this.checkPassword(password, 'كلمة المرور');
+    if (pin !== '' && !/^\d{6,8}$/.test(pin)) fail('الـ PIN غير صحيح.', 'اكتب من 6 لـ 8 أرقام من غير حروف، أو سيب الخانة فاضية.');
+    this.checkPassword(password, 'كلمة المرور', username);
     if (await this.findByName(username))
       fail('اسم المستخدم ده موجود قبل كده (الأسماء بتتقارن من غير فرق بين أ وا وى وي، ولا حروف كبيرة وصغيرة، ولا مسافات زيادة).', 'اختار اسم تاني.');
     const made = await this.db.user.create({ data: { username, fullName, role: acc.role, job: acc.job, perms: acc.perms, passwordHash: await bcrypt.hash(password, 10), ...(pin !== '' ? { pinHash: await bcrypt.hash(pin, 10) } : {}) },
@@ -117,7 +139,9 @@ export class AuthService implements OnModuleInit {
 
   /** The login screen's quick-switch tiles: only users the owner gave a PIN. Nothing sensitive in here. */
   switchUsers() {
-    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true, role: true } });
+    // The login screen shows a name per tile and nothing else: no role, so an unauthenticated
+    // caller cannot tell which tile belongs to the owner.
+    return this.db.user.findMany({ where: { active: true, pinHash: { not: null } }, orderBy: { fullName: 'asc' }, select: { id: true, fullName: true } });
   }
 
   async updateUser(actorId: number, id: number, b: { fullName?: string; role?: Role; job?: string; perms?: string[]; active?: boolean; password?: string; pin?: string; seesCompanyData?: boolean }) {
@@ -157,7 +181,7 @@ export class AuthService implements OnModuleInit {
       // كلمة سر حساب صاحب المحل مابتتغيّرش من حساب تاني: صاحب المحل نفسه بس
       if (u!.role === 'OWNER' && id !== actorId)
         fail('كلمة سر حساب صاحب المحل مابتتغيّرش من حساب تاني.', 'صاحب المحل بس هو اللي يغيّر كلمة سرّه من حسابه.');
-      this.checkPassword(b.password, 'كلمة المرور');
+      this.checkPassword(b.password, 'كلمة المرور', u.username);
       // the password the program ships with is known to anyone: it never becomes a shop's own password
       if (b.password === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
       data.passwordHash = await bcrypt.hash(b.password, 10);
@@ -186,16 +210,20 @@ export class AuthService implements OnModuleInit {
   async switchLogin(userId: number, pin: string, ip = 'local') {
     const f = this.pinFails.get(ip);
     if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
+    if (Number.isInteger(userId) && this.pinByUser.lockedFor(String(userId)))
+      fail('محاولات PIN كتير على الحساب ده.', 'استنى 5 دقايق، أو ادخل باسم المستخدم وكلمة المرور.', 429);
     const u = Number.isInteger(userId) ? await this.db.user.findUnique({ where: { id: userId } }) : null;
     const okPin = u?.pinHash ? await bcrypt.compare(latinDigits(String(pin ?? '').trim()), u.pinHash) : false;
     if (!u || !u.active || !okPin) {
       const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
       const n = prev + 1;
       this.pinFails.set(ip, n >= 5 ? { n: 0, until: Date.now() + 60_000 } : { n, until: 0 });
+      if (Number.isInteger(userId)) this.pinByUser.fail(String(userId));
       await audit(this.db, { action: 'login_fail', userName: u?.fullName ?? '—', detail: 'محاولة دخول سريع بـ PIN غلط' });
       fail(u && !u.active ? 'الحساب موقوف.' : 'الـ PIN غلط.', 'جرّب تاني، أو ادخل باسم المستخدم وكلمة المرور، أو كلّم صاحب المحل يغيّر لك الـ PIN.', 401);
     }
     this.pinFails.delete(ip);
+    if (Number.isInteger(userId)) this.pinByUser.clear(String(userId));
     // pin: true tells the guard this session came from the owner's PIN, so the forced password change does not apply
     return { token: await this.signIn(u, { pin: true }), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
   }
@@ -238,6 +266,9 @@ export class AuthService implements OnModuleInit {
     const f = this.cardFails.get(ip);
     if (f && f.until > Date.now()) fail('محاولات كتير غلط.', 'استنى دقيقة وجرّب تاني، أو ادخل باسم المستخدم وكلمة المرور.', 429);
     const c = String(code ?? '').trim();
+    const codeKey = c ? this.hashCode(c) : '';
+    if (codeKey && this.cardByCode.lockedFor(codeKey))
+      fail('محاولات كتير على الكارت ده.', 'كلّم صاحب المحل، أو ادخل باسم المستخدم وكلمة المرور.', 429);
     let u = c ? await this.db.user.findUnique({ where: { badgeHash: this.hashCode(c) } }) : null;
     if (c && !u) { // a badge set in KAYAN also signs in here (only when Lite is connected to KAYAN)
       const company = (await this.db.setting.findUnique({ where: { key: 'kayanCompanyId' } }))?.value;
@@ -247,10 +278,12 @@ export class AuthService implements OnModuleInit {
       const prev = f && f.until <= Date.now() && f.until !== 0 ? 0 : (f?.n ?? 0);
       const n = prev + 1;
       this.cardFails.set(ip, n >= 5 ? { n: 0, until: Date.now() + 60_000 } : { n, until: 0 });
+      if (codeKey) this.cardByCode.fail(codeKey);
       await audit(this.db, { action: 'login_fail', userName: u?.fullName ?? '—', detail: 'محاولة دخول بكارت غلط أو ملغي' });
       fail(u && !u.active ? 'الحساب موقوف.' : 'الكارت ده مش معروف أو اتلغى.', 'كلّم صاحب المحل علشان يصدر كارت جديد، أو ادخل باسم المستخدم وكلمة المرور.', 401);
     }
     this.cardFails.delete(ip);
+    if (codeKey) this.cardByCode.clear(codeKey);
     return { token: await this.signIn(u), role: u.role, perms: permsOf(u), name: u.fullName, mustChangePassword: false };
   }
 
@@ -272,7 +305,7 @@ export class AuthService implements OnModuleInit {
     const u = await this.db.user.findUnique({ where: { id: userId } });
     if (!u || !(await bcrypt.compare(oldPassword ?? '', u.passwordHash)))
       fail('كلمة المرور الحالية غير صحيحة.', 'اكتب كلمة المرور الحالية كما هي.');
-    this.checkPassword(newPassword, 'كلمة المرور الجديدة');
+    this.checkPassword(newPassword, 'كلمة المرور الجديدة', u.username);
     // the shipped default is known to anyone: it must never survive as the shop's own password
     if (newPassword === 'admin1234') fail('كلمة المرور دي هي الافتراضية اللي أي حد يعرفها.', 'اكتب كلمة مرور من عندك، مش admin1234.');
     if (newPassword === oldPassword) fail('كلمة المرور الجديدة نفس القديمة.', 'اختار كلمة مرور مختلفة.');

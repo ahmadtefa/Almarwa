@@ -87,7 +87,7 @@ describe('the customer display opens without an activity header', () => {
       })
       .expect(201);
     const key = String(pushed.body?.key ?? '');
-    expect(key).toMatch(/^[0-9a-f]{8}$/);
+    expect(key).toMatch(/^[0-9a-f]{32}$/);
 
     // نفس اللينك اللي المودال بيعرضه: من غير أي هيدر ومن غير تسجيل دخول
     const read = await withoutActivity(() => request(h()).get(`/display/live?k=${key}`).expect(200));

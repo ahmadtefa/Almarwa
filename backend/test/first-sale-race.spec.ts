@@ -14,9 +14,9 @@ describe('first sales at the same moment on a fresh database', () => {
     const A = (t: string) => ({ Authorization: `Bearer ${t}` });
     const owner = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
     const cs: string[] = [];
-    for (let i = 1; i <= 4; i++) await request(h).post('/users').set(A(owner)).send({ username: 'c' + i, password: 'passw0rd1', fullName: 'c' + i, job: 'CASHIER' }).expect(201);
+    for (let i = 1; i <= 4; i++) await request(h).post('/users').set(A(owner)).send({ username: 'c' + i, password: 'passw0rd1!', fullName: 'c' + i, job: 'CASHIER' }).expect(201);
     await db.user.updateMany({ data: { mustChangePassword: false } });
-    for (let i = 1; i <= 4; i++) { const t = (await request(h).post('/auth/login').send({ username: 'c' + i, password: 'passw0rd1' })).body.token; cs.push(t); await request(h).post('/shift/open').set(A(t)).send({ floatPiasters: 0 }).expect(201); }
+    for (let i = 1; i <= 4; i++) { const t = (await request(h).post('/auth/login').send({ username: 'c' + i, password: 'passw0rd1!' })).body.token; cs.push(t); await request(h).post('/shift/open').set(A(t)).send({ floatPiasters: 0 }).expect(201); }
     const item = (await request(h).post('/items').set(A(owner)).send({ name: 'شاي', barcode: '1', pricePiasters: 1000, costPiasters: 700 })).body.id;
     await request(h).post('/stock/receive').set(A(owner)).send({ itemId: item, qty: 50 }).expect(201);
     expect(await db.counter.count()).toBe(0);

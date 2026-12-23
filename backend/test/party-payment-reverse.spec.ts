@@ -24,9 +24,9 @@ describe('reversing a payment on a customer or supplier account', () => {
     await app.get(AuthService).onModuleInit();
     await db.user.updateMany({ data: { mustChangePassword: false } });
     owner = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
-    await post(owner, '/users', { username: 'acc1', password: 'passw0rd1', fullName: 'محاسب', job: 'ACCOUNTANT' }).expect(201);
+    await post(owner, '/users', { username: 'acc1', password: 'passw0rd1!', fullName: 'محاسب', job: 'ACCOUNTANT' }).expect(201);
     await db.user.updateMany({ data: { mustChangePassword: false } });
-    acct = (await request(h).post('/auth/login').send({ username: 'acc1', password: 'passw0rd1' })).body.token;
+    acct = (await request(h).post('/auth/login').send({ username: 'acc1', password: 'passw0rd1!' })).body.token;
     itemId = (await post(owner, '/items', { name: 'شاي', barcode: '111', pricePiasters: 1000, costPiasters: 700 })).body.id;
     await post(owner, '/stock/receive', { itemId, qty: 1000 }).expect(201);
     await post(owner, '/shift/open', { floatPiasters: 10000 }).expect(201);

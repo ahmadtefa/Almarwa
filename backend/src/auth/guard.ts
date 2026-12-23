@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
-import { isLocalAddress } from '../common/net';
+import { isLocalRequest } from '../common/net';
 import { isLive } from './sessions';
 import { Perm, PERM_LABEL, can, permsOf } from './permissions';
 
@@ -38,7 +38,7 @@ export class AuthGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext) {
     const h = [ctx.getHandler(), ctx.getClass()];
     const req = ctx.switchToHttp().getRequest();
-    if (!isLocalAddress(req.socket?.remoteAddress ?? req.ip) && (await this.shippedPasswordOpen()))
+    if (!isLocalRequest(req) && (await this.shippedPasswordOpen()))
       fail('المروه لسه بكلمة سر المالك الافتراضية، فمش بيرد على أي جهاز تاني على الشبكة.',
         'غيّر كلمة سر المالك من شاشة الدخول: اقفل المروه وافتحه على جهاز المحل، وادخل بحساب صاحب المحل، ولما البرنامج يطلب كلمة مرور جديدة اكتبها هناك. التغيير من شاشة المستخدمين لوحده مش بيفتح الشبكة.', 403);
     if (this.ref.getAllAndOverride('public', h)) return true;

@@ -59,12 +59,12 @@ describe('a session ends when the password changes or the user signs out', () =>
 
   it('the owner resetting a cashier password ends the cashier sessions only', async () => {
     const made = await request(h()).post('/users').set(withTok(owner))
-      .send({ username: 'cash', password: 'cash12345', fullName: 'كاشير', role: 'CASHIER' }).expect(201);
+      .send({ username: 'cash', password: 'cash123456', fullName: 'كاشير', role: 'CASHIER' }).expect(201);
     const cashId = made.body.id as number;
 
-    const l1 = await login('cash', 'cash12345');
+    const l1 = await login('cash', 'cash123456');
     await request(h()).post('/auth/change-password').set(withTok(l1.body.token))
-      .send({ oldPassword: 'cash12345', newPassword: 'cash123456' }).expect(201);
+      .send({ oldPassword: 'cash123456', newPassword: 'cash123456' }).expect(201);
     const cashTok = l1.body.token as string;
     await request(h()).get(probe).set(withTok(cashTok)).expect(200);
 

@@ -1,8 +1,10 @@
-import { Body, Controller, Get, Header, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, Post, Query, Req } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { Public } from '../auth/guard';
 import { activityId } from '../common/activity-context';
+import { clientAddress } from '../common/net';
+import { fail } from '../common/errors';
 
 /**
  * شاشة العرض اللي العميل بيشوفها (TV أو تابلت على الشبكة).
@@ -19,13 +21,21 @@ export class DisplayController {
   private static live = new Map<string, any>();
   private static readonly staleMs = 120_000;
 
-  /** مفتاح الشاشة للنشاط الحالي: بيتولد مرة واحدة ويفضل ثابت عشان الرابط يتحفظ على التلفزيون. */
+  /**
+   * مفتاح الشاشة للنشاط الحالي: بيتولد مرة واحدة ويفضل ثابت عشان الرابط يتحفظ على التلفزيون.
+   *
+   * 128 bits, not the 32 it used to be: the page answers anyone on the network who has the key,
+   * so the key is the whole lock. A key saved by an older version is replaced on the next push,
+   * and the cashier's screen shows the new link.
+   */
+  private static readonly keyLength = 32; // 16 bytes as hex
   private async keyFor(act: number): Promise<string> {
     const k = `displayKey:${act}`;
     const row = await this.db.setting.findUnique({ where: { key: k } });
-    if (row?.value) return row.value;
-    const value = randomBytes(4).toString('hex');
-    await this.db.setting.create({ data: { key: k, value } }).catch(() => {});
+    if (row?.value && row.value.length >= DisplayController.keyLength) return row.value;
+    const value = randomBytes(16).toString('hex');
+    if (row) await this.db.setting.update({ where: { key: k }, data: { value } });
+    else await this.db.setting.create({ data: { key: k, value } }).catch(() => {});
     return (await this.db.setting.findUnique({ where: { key: k } }))?.value ?? value;
   }
 
@@ -48,8 +58,22 @@ export class DisplayController {
   }
 
   /** الشاشة: بتقرا آخر حاجة بالمفتاح. من غير مفتاح صح، أو لو الكاشير ساكت، بترجع فاضية. */
+  /** 240 reads a minute per caller: four screens polling every second, and no room for a key search. */
+  private static readonly reads = new Map<string, { n: number; at: number }>();
+  private throttle(ip: string) {
+    const now = Date.now();
+    const slot = DisplayController.reads.get(ip);
+    if (!slot || now - slot.at > 60_000) { DisplayController.reads.set(ip, { n: 1, at: now }); return; }
+    slot.n += 1;
+    if (slot.n > 240) {
+      if (DisplayController.reads.size > 2000) for (const [k, v] of DisplayController.reads) if (now - v.at > 60_000) DisplayController.reads.delete(k);
+      fail('قراءات كتير على شاشة العرض.', 'استنى دقيقة وجرّب تاني.', 429);
+    }
+  }
+
   @Public() @Get('live')
-  read(@Query('k') k?: string) {
+  read(@Query('k') k?: string, @Req() req?: any) {
+    this.throttle(clientAddress(req));
     const d = k ? DisplayController.live.get(k) : null;
     if (!d) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };
     if (Date.now() - d.at > DisplayController.staleMs) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };

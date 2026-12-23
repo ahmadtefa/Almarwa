@@ -61,7 +61,7 @@ describe('login names and passwords: Arabic, spaces, 6-character minimum', () =>
   it('5 characters is refused with a clear Arabic message; all spaces is refused; update and change-password follow the same rule', async () => {
     await free();
     const r = await mk({ username: 'قصير', password: 'abc' });
-    expect(r.status).toBe(400); expect(r.body.message).toContain('قصيرة'); expect(JSON.stringify(r.body)).toContain('6');
+    expect(r.status).toBe(400); expect(r.body.message).toContain('قصيرة'); expect(JSON.stringify(r.body)).toContain('10');
     const sp = await mk({ username: 'فاضي', password: '        ' });
     expect(sp.status).toBe(400); expect(JSON.stringify(sp.body)).toContain('مسافات');
     const u = (await db.user.findFirst({ where: { username: 'نور' } }))!;

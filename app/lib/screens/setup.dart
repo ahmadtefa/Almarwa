@@ -56,7 +56,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   Future<void> _savePassword() async {
     if (newPw.text.length < 8) {
-      toast(context, 'كلمة المرور قصيرة. اكتب 8 حروف أو أرقام على الأقل.', error: true);
+      toast(context, 'كلمة المرور قصيرة. اكتب 10 حروف أو أرقام على الأقل.', error: true);
       return;
     }
     if (newPw.text != newPw2.text) {
@@ -175,7 +175,7 @@ class _SetupScreenState extends State<SetupScreen> {
                             decoration: const InputDecoration(labelText: 'كلمة المرور الحالية', hintText: 'الافتراضية اللي جت مع البرنامج، لو لسه ما غيرتهاش')),
                           const SizedBox(height: 8),
                           TextField(key: const Key('setupNewPw'), controller: newPw, obscureText: true,
-                            decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة', hintText: '8 حروف أو أرقام على الأقل')),
+                            decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة', hintText: '10 حروف أو أرقام على الأقل')),
                           const SizedBox(height: 8),
                           TextField(key: const Key('setupNewPw2'), controller: newPw2, obscureText: true,
                             decoration: const InputDecoration(labelText: 'اكتبها تاني')),

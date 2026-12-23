@@ -83,9 +83,9 @@ describe("the owner's supplier refund rule", () => {
     const cust = (await post('/parties', { name: 'عميل الصلاحية', kind: 'CUSTOMER', phone: '01000000088' })).body.id;
     await post(`/parties/${sup}/entry`, { kind: 'OPENING', amountPiasters: 1000, note: 'غلط' }).expect(400);
     await post(`/parties/${cust}/entry`, { kind: 'SUPPLIER_REFUND', amountPiasters: 1000, note: 'غلط' }).expect(400);
-    await post('/users', { username: 'kash7', password: 'passw0rd1', fullName: 'كاشير', job: 'CASHIER' }).expect(201);
+    await post('/users', { username: 'kash7', password: 'passw0rd1!', fullName: 'كاشير', job: 'CASHIER' }).expect(201);
     await db.user.updateMany({ data: { mustChangePassword: false } });
-    const cTok = (await request(h).post('/auth/login').send({ username: 'kash7', password: 'passw0rd1' })).body.token;
+    const cTok = (await request(h).post('/auth/login').send({ username: 'kash7', password: 'passw0rd1!' })).body.token;
     const r = await request(h).post(`/parties/${cust}/entry`).set({ Authorization: `Bearer ${cTok}` }).send({ kind: 'OPENING', amountPiasters: 1000, note: 'محاولة' });
     expect(r.status).toBe(403);
   });

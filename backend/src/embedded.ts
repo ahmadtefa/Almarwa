@@ -69,6 +69,31 @@ export function runningPostmaster(pgDir: string): { pid: number; port: number } 
  */
 const stamp = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
 
+
+/**
+ * The database password.
+ *
+ * A new install gets its own random one, kept in the data folder with owner-only rights: every
+ * copy of the program used to share `almarwa-local`, so any process (or any forward of the
+ * database port) could open the shop's data with a password printed in the source. An install
+ * made before this change keeps the password its data was created with, so an upgrade never
+ * locks the shop out of its own database.
+ */
+export function pgPassword(dataDir: string, fresh: boolean, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.ALMARWA_PG_PASSWORD) return env.ALMARWA_PG_PASSWORD;
+  const file = join(dataDir, 'pg.password');
+  if (existsSync(file)) {
+    const kept = readFileSync(file, 'utf8').trim();
+    if (kept) return kept;
+  }
+  const value = fresh ? randomBytes(24).toString('hex') : 'almarwa-local';
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(file, value, { mode: 0o600 });
+  } catch { /* read-only data folder: the password still works for this run */ }
+  return value;
+}
+
 export async function ensureDatabase(): Promise<void> {
   if (!process.env.DATABASE_URL) {
     const dataDir = process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -78,8 +103,8 @@ export async function ensureDatabase(): Promise<void> {
     const tmp = join(dataDir, 'tmp');
     mkdirSync(tmp, { recursive: true });
     process.env.TEMP = tmp; process.env.TMP = tmp; process.env.TMPDIR = tmp;
-    const password = process.env.ALMARWA_PG_PASSWORD ?? 'almarwa-local';
     const fresh = !existsSync(join(pgDir, 'PG_VERSION'));
+    const password = pgPassword(dataDir, fresh);
     // An upgrade can leave the previous install's database running (its files were in use, or it runs under another
     // Windows account). Start on top of it: a second PostgreSQL on the same folder always fails, and then the app has
     // no server at all. Only a database that answers with our own user and password is reused.

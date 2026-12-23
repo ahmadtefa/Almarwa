@@ -18,7 +18,7 @@ describe('job presets with editable ticks', () => {
     return l.body;
   };
   const mk = async (username: string, job: string, perms?: string[]) =>
-    (await request(h).post('/users').set(A(owner)).send({ username, password: 'passw0rd1', fullName: username, job, perms }).expect(201)).body;
+    (await request(h).post('/users').set(A(owner)).send({ username, password: 'passw0rd1!', fullName: username, job, perms }).expect(201)).body;
   beforeAll(async () => {
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = m.createNestApplication(); await app.init(); db = app.get(PrismaService); h = app.getHttpServer();
@@ -39,7 +39,7 @@ describe('job presets with editable ticks', () => {
     expect(after.find((u) => u.id === cashier.id)).toMatchObject({ seesCompanyData: true });
 
     // A cashier cannot open it for himself, and cannot open it for anyone else.
-    const token = (await login('nour', 'passw0rd1')).token;
+    const token = (await login('nour', 'passw0rd1!')).token;
     expect((await request(h).put(`/users/${cashier.id}`).set(A(token)).send({ seesCompanyData: true })).status).toBe(403);
     expect((await request(h).put(`/users/${cashier.id}`).set(A(token)).send({ seesCompanyData: false })).status).toBe(403);
   });
@@ -48,7 +48,7 @@ describe('job presets with editable ticks', () => {
 
   it('each job comes with its ready permissions', async () => {
     await mk('acc', 'ACCOUNTANT'); await mk('sk', 'STOREKEEPER');
-    const acc = await login('acc', 'passw0rd1'), sk = await login('sk', 'passw0rd1');
+    const acc = await login('acc', 'passw0rd1!'), sk = await login('sk', 'passw0rd1!');
     expect([...acc.perms].sort()).toEqual(['cost', 'reports', 'shifts_all']);
     // accountant: reports and cost yes, selling and stock no
     expect((await request(h).get('/reports/by-day').set(A(acc.token))).status).toBe(200);
@@ -64,7 +64,7 @@ describe('job presets with editable ticks', () => {
     await db.user.deleteMany({ where: { username: { not: 'admin' } } });
     const c = await mk('kim', 'CASHIER', ['sell', 'return', 'reports']);
     expect(c.job).toBe('CASHIER');
-    let k = await login('kim', 'passw0rd1');
+    let k = await login('kim', 'passw0rd1!');
     expect(k.perms).toEqual(['sell', 'return', 'reports']);
     expect((await request(h).get('/reports/by-day').set(A(k.token))).status).toBe(200);
     // still no cost: reports without the cost tick never shows cost
@@ -72,19 +72,19 @@ describe('job presets with editable ticks', () => {
     expect(rep).not.toMatch(/cost|profit/i);
     // untick reports again = the ready-made set
     await request(h).put(`/users/${c.id}`).set(A(owner)).send({ perms: ['sell', 'return'] }).expect(200);
-    k = await login('kim', 'passw0rd1');
+    k = await login('kim', 'passw0rd1!');
     expect(k.perms).toEqual(['sell', 'return']);
     expect((await request(h).get('/reports/by-day').set(A(k.token))).status).toBe(403);
     // switching job resets the ticks
     await request(h).put(`/users/${c.id}`).set(A(owner)).send({ job: 'ACCOUNTANT' }).expect(200);
-    expect([...(await login('kim', 'passw0rd1')).perms].sort()).toEqual(['cost', 'reports', 'shifts_all']);
+    expect([...(await login('kim', 'passw0rd1!')).perms].sort()).toEqual(['cost', 'reports', 'shifts_all']);
   });
 
   it('refuses unknown or owner-only ticks, and only the owner can change them', async () => {
     await db.user.deleteMany({ where: { username: { not: 'admin' } } });
-    const bad = await request(h).post('/users').set(A(owner)).send({ username: 'zed', password: 'passw0rd1', fullName: 'z', job: 'CASHIER', perms: ['sell', 'users'] });
+    const bad = await request(h).post('/users').set(A(owner)).send({ username: 'zed', password: 'passw0rd1!', fullName: 'z', job: 'CASHIER', perms: ['sell', 'users'] });
     expect(bad.status).toBe(400); expect(bad.body.fix).toBeTruthy();
-    const mg = await mk('boss', 'MANAGER'); const m = await login('boss', 'passw0rd1');
+    const mg = await mk('boss', 'MANAGER'); const m = await login('boss', 'passw0rd1!');
     expect((await request(h).put(`/users/${mg.id}`).set(A(m.token)).send({ perms: ['sell'] })).status).toBe(403);
     expect((await request(h).get('/users').set(A(m.token))).status).toBe(403);
   });
@@ -93,7 +93,7 @@ describe('job presets with editable ticks', () => {
     await db.user.deleteMany({ where: { username: { not: 'admin' } } });
     // a cashier with the credit and discount ticks may sell on credit and discount freely; manager without cost sees no cost
     const c = await mk('big', 'CASHIER', ['sell', 'return', 'credit_sale', 'discount_unlimited']);
-    const b = await login('big', 'passw0rd1');
+    const b = await login('big', 'passw0rd1!');
     await request(h).post('/shift/open').set(A(b.token)).send({ floatPiasters: 0 }).expect(201);
     const party = (await request(h).post('/parties').set(A(owner)).send({ name: 'عميل', kind: 'CUSTOMER', phone: '01000000002' })).body;
     const sale = await request(h).post('/sales').set(A(b.token)).send({ lines: [{ itemId: 1, qty: 1 }], cashPiasters: 0, partyId: party.id });

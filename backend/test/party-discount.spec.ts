@@ -51,9 +51,9 @@ describe('the customer standing discount (on the card, applied by phone at the t
 
   it('applies by phone above the cashier cap without a «خصم فوق الحد» log; anything beyond it follows the usual rules', async () => {
     // a cashier capped at 10%: the owner-set 15% card discount still goes through, because the owner pre-approved it
-    await request(h()).post('/users').set(A()).send({ username: 'cashier-disc', password: 'cash12345', fullName: 'كاشير الخصم', role: 'CASHIER', perms: ['sell'] }).expect(201);
-    const cl = await request(h()).post('/auth/login').send({ username: 'cashier-disc', password: 'cash12345' }).expect(201);
-    await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${cl.body.token}` }).send({ oldPassword: 'cash12345', newPassword: 'cashier123' }).expect(201);
+    await request(h()).post('/users').set(A()).send({ username: 'cashier-disc', password: 'cash123456', fullName: 'كاشير الخصم', role: 'CASHIER', perms: ['sell'] }).expect(201);
+    const cl = await request(h()).post('/auth/login').send({ username: 'cashier-disc', password: 'cash123456' }).expect(201);
+    await request(h()).post('/auth/change-password').set({ Authorization: `Bearer ${cl.body.token}` }).send({ oldPassword: 'cash123456', newPassword: 'cashier123' }).expect(201);
     const C = () => ({ Authorization: `Bearer ${cl.body.token}` });
     await request(h()).post('/shift/open').set(C()).send({ floatPiasters: 0 }).expect(201);
     const ok = await request(h()).post('/sales').set(C())

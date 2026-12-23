@@ -16,9 +16,9 @@ describe('cashier sees the shift totals and what the drawer should hold', () => 
     await app.get(AuthService).onModuleInit();
     await db.user.updateMany({ data: { mustChangePassword: false } });
     owner = (await request(h).post('/auth/login').send({ username: 'admin', password: 'admin1234' })).body.token;
-    await post(owner, '/users', { username: 'c1', password: 'passw0rd1', fullName: 'كاشير', job: 'CASHIER' }).expect(201);
+    await post(owner, '/users', { username: 'c1', password: 'passw0rd1!', fullName: 'كاشير', job: 'CASHIER' }).expect(201);
     await db.user.updateMany({ data: { mustChangePassword: false } });
-    cashier = (await request(h).post('/auth/login').send({ username: 'c1', password: 'passw0rd1' })).body.token;
+    cashier = (await request(h).post('/auth/login').send({ username: 'c1', password: 'passw0rd1!' })).body.token;
     itemId = (await post(owner, '/items', { name: 'شاي', barcode: '111', pricePiasters: 1000, costPiasters: 700 })).body.id;
     await post(owner, '/stock/receive', { itemId, qty: 100 }).expect(201);
   });

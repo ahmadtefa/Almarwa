@@ -27,6 +27,14 @@ const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', '
 // mark that says this PC has already signed its licence row. A copy from another PC must not carry that mark here,
 // or a machine still holding an older licence row could never have it signed.
 const KEEP_LOCAL = ['licenseState', 'trialStart', 'machineUuid', 'licenseStateSigned'];
+/**
+ * Settings that are a secret, not shop data: the KAYAN device password the office issued at
+ * pairing. A backup travels on a USB stick, so it carries no password in clear. A restore never
+ * overwrites settings, so the machine that made the copy keeps its own link working; a copy
+ * restored on another machine asks the office for a new pairing code instead of carrying the old
+ * password with it.
+ */
+const SECRET_SETTINGS = ['kayanPass', 'kayanUser'];
 const KEEP = 7; // last 7 automatic (daily) and, separately, last 7 manual / before-restore copies
 
 @Injectable()
@@ -120,6 +128,7 @@ export class BackupService implements OnModuleInit {
     await this.db.$transaction(async tx => {
       for (const t of TABLES) {
         if (t === 'Counter') data[t] = await tx.counter.findMany({ where: { name: { in: counterNames(act()) } } });
+        else if (t === 'Setting') data[t] = await tx.setting.findMany({ where: { key: { notIn: SECRET_SETTINGS } } });
         else if (PLAIN.includes(t)) data[t] = await (tx as any)[DELEGATE[t]].findMany({ where: { activityId: act() } });
         else data[t] = await (tx as any)[DELEGATE[t]].findMany();
       }
