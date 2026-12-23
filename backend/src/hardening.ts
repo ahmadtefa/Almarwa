@@ -6,7 +6,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
  * backup is the one body that can be big, so `/backup/import` gets its own reader above the limit.
  */
 export function harden(app: NestExpressApplication) {
-  app.use((_req: any, res: any, next: any) => {
+  app.use((req: any, res: any, next: any) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
