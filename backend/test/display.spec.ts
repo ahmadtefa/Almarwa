@@ -110,3 +110,27 @@ describe('the customer display opens without an activity header', () => {
     expect(read.body.totalPiasters).toBe(200);
   });
 });
+
+  // البند اللي أحمد طلبه: عنوان قصير يتكتب على التلفزيون. الكود ٦ حروف، و`/tv` لوحده مابيعرضش
+  // الشاشة — عشان أي جهاز على الشبكة مايشوفش فاتورة المحل من غير سر.
+  it('a short /tv/<code> address jumps to the keyed screen, and /tv alone shows no invoice', async () => {
+    const push = await request(h()).post('/display/live').set(as(1)).send({ totalPiasters: 1234, lines: 1, items: [{ name: 'شاي', qty: '1', totalPiasters: 1234 }] }).expect(201);
+    const key = String(push.body.key);
+    const short = String(push.body.short ?? '');
+    expect(short).toMatch(/^\/tv\/[2-9a-z]{6}$/);
+
+    const jumped = await request(h()).get(short).expect(302);
+    expect(String(jumped.headers.location)).toBe(`/display?k=${key}`);
+
+    // والشاشة بالمفتاح اللي الكود ودّى عليه بتقرا الفاتورة
+    const read = await request(h()).get(`/display/live?k=${key}`).expect(200);
+    expect(read.body.totalPiasters).toBe(1234);
+
+    // /tv لوحده: صفحة بتقول اللينك فين، ومن غير أي مفتاح
+    const hint = await request(h()).get('/tv').expect(200);
+    expect(String(hint.text)).toContain('محتاجة اللينك الكامل');
+    expect(String(hint.text)).not.toContain(key);
+
+    // وكود غلط أو مش موجود: 404، مفيش تسريب
+    await request(h()).get('/tv/zzzzzz').expect(404);
+  });

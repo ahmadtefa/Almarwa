@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, Query, Redirect, Req } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { Public } from '../auth/guard';
@@ -13,6 +13,19 @@ import { fail } from '../common/errors';
  * آخر فاتورة بتتحفظ في الذاكرة (مفيش كتابة في الداتابيز لكل صنف)، ومفتاح عشوائي
  * لكل نشاط هو اللي بيحمي القراءة: من غير المفتاح الشاشة مبتعرضش حاجة.
  */
+/** 240 reads a minute per caller: four screens polling every second, and no room for a key or code search. */
+const reads = new Map<string, { n: number; at: number }>();
+function throttleReads(ip: string) {
+  const now = Date.now();
+  const slot = reads.get(ip);
+  if (!slot || now - slot.at > 60_000) { reads.set(ip, { n: 1, at: now }); return; }
+  slot.n += 1;
+  if (slot.n > 240) {
+    if (reads.size > 2000) for (const [k, v] of reads) if (now - v.at > 60_000) reads.delete(k);
+    fail('قراءات كتير على شاشة العرض.', 'استنى دقيقة وجرّب تاني.', 429);
+  }
+}
+
 @Controller('display')
 export class DisplayController {
   constructor(private db: PrismaService) {}
@@ -36,7 +49,40 @@ export class DisplayController {
     const value = randomBytes(16).toString('hex');
     if (row) await this.db.setting.update({ where: { key: k }, data: { value } });
     else await this.db.setting.create({ data: { key: k, value } }).catch(() => {});
+    // مفتاح جديد = كود قصير جديد: الكود القديم ميعيشش بعد ما المفتاح يتغيّر
+    await this.writeCode(act, DisplayController.newCode());
     return (await this.db.setting.findUnique({ where: { key: k } }))?.value ?? value;
+  }
+
+  /**
+   * الكود القصير اللي بيتكتب على التلفزيون بدل المفتاح الطويل.
+   *
+   * 6 حروف من أبجدية من غير الحروف اللي بتتلخبط (0/O و1/l): ~887 مليون احتمال، وقراءات الشاشة
+   * محدودة بـ240 في الدقيقة لكل جهاز، فالتخمين مش عملي. وبيتغيّر مع المفتاح، فالكود القديم بيموت
+   * بنفس اللحظة اللي المفتاح فيها بيتغيّر.
+   */
+  private static readonly codeAlphabet = '23456789abcdefghjkmnpqrstuvwxyz';
+  private static newCode(): string {
+    const bytes = randomBytes(6);
+    let out = '';
+    for (const b of bytes) out += DisplayController.codeAlphabet[b % DisplayController.codeAlphabet.length];
+    return out;
+  }
+
+  private async writeCode(act: number, code: string): Promise<void> {
+    const k = `displayCode:${act}`;
+    const row = await this.db.setting.findUnique({ where: { key: k } });
+    if (row) await this.db.setting.update({ where: { key: k }, data: { value: code } });
+    else await this.db.setting.create({ data: { key: k, value: code } }).catch(() => {});
+  }
+
+  private async codeFor(act: number): Promise<string> {
+    const k = `displayCode:${act}`;
+    const row = await this.db.setting.findUnique({ where: { key: k } });
+    if (row?.value && row.value.length === 6) return row.value;
+    const code = DisplayController.newCode();
+    await this.writeCode(act, code);
+    return code;
   }
 
   /** من الكاشير: الأصناف والإجمالي اللي على الشاشة دلوقتي (فاتورة فاضية = شاشة ترحيب). */
@@ -54,26 +100,13 @@ export class DisplayController {
       lines: Math.max(0, Math.round(Number(b?.lines) || 0)),
       at: Date.now(),
     });
-    return { key, url: `/display?k=${key}` };
+    return { key, url: `/display?k=${key}`, short: `/tv/${await this.codeFor(activityId())}` };
   }
 
   /** الشاشة: بتقرا آخر حاجة بالمفتاح. من غير مفتاح صح، أو لو الكاشير ساكت، بترجع فاضية. */
-  /** 240 reads a minute per caller: four screens polling every second, and no room for a key search. */
-  private static readonly reads = new Map<string, { n: number; at: number }>();
-  private throttle(ip: string) {
-    const now = Date.now();
-    const slot = DisplayController.reads.get(ip);
-    if (!slot || now - slot.at > 60_000) { DisplayController.reads.set(ip, { n: 1, at: now }); return; }
-    slot.n += 1;
-    if (slot.n > 240) {
-      if (DisplayController.reads.size > 2000) for (const [k, v] of DisplayController.reads) if (now - v.at > 60_000) DisplayController.reads.delete(k);
-      fail('قراءات كتير على شاشة العرض.', 'استنى دقيقة وجرّب تاني.', 429);
-    }
-  }
-
   @Public() @Get('live')
   read(@Query('k') k?: string, @Req() req?: any) {
-    this.throttle(clientAddress(req));
+    throttleReads(clientAddress(req));
     const d = k ? DisplayController.live.get(k) : null;
     if (!d) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };
     if (Date.now() - d.at > DisplayController.staleMs) return { ok: true, items: [], totalPiasters: 0, lines: 0, idle: true };
@@ -87,6 +120,55 @@ export class DisplayController {
     return PAGE;
   }
 }
+
+/**
+ * العنوان القصير اللي يتكتب على التلفزيون: /tv/<كود>.
+ *
+ * الكود 6 حروف بدل المفتاح الطويل، وبيتغيّر مع المفتاح. `/tv` لوحده مابيعرضش الشاشة: أي جهاز على
+ * نفس الشبكة كان هيقدر يفتح فاتورة المحل من غير أي سر، وده بالظبط اللي المفتاح موجود عشانه.
+ */
+@Controller('tv')
+export class TvController {
+  constructor(private db: PrismaService) {}
+
+  @Public() @Get(':code')
+  @Redirect()
+  async go(@Param('code') code: string, @Req() req: any) {
+    throttleReads(clientAddress(req));
+    const wanted = String(code ?? '').trim().toLowerCase();
+    if (!/^[2-9a-z]{6}$/.test(wanted)) fail('اللينك مش كامل.', 'خد اللينك من شاشة العرض في الإعدادات.', 404);
+    const row = await this.db.setting.findFirst({ where: { key: { startsWith: 'displayCode:' }, value: wanted } });
+    const act = row ? Number(row.key.split(':')[1]) : 0;
+    const key = act ? await this.db.setting.findUnique({ where: { key: `displayKey:${act}` } }) : null;
+    if (!key?.value) fail('الشاشة مش متظبطة على النشاط ده.', 'شغّل شاشة العرض من الكاشير أول، وبعدها افتح اللينك.', 404);
+    return { url: `/display?k=${key!.value}`, statusCode: 302 };
+  }
+
+  @Public() @Get()
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  page() {
+    return TV_HINT;
+  }
+}
+
+/** لو حد كتب /tv لوحده: بنقول له يجيب اللينك منين، ومابنعرضش الفاتورة من غير كود. */
+const TV_HINT = `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>شاشة العرض</title>
+<style>
+  body { margin:0; background:#0b1220; color:#f4f7fb; font-family:"Segoe UI",Tahoma,Arial,sans-serif;
+         height:100vh; display:flex; align-items:center; justify-content:center; text-align:center; }
+  div { max-width:640px; padding:28px; }
+  h1 { color:#8fd3ff; font-size:34px; margin:0 0 12px; }
+  p { color:#9fb3d1; font-size:22px; line-height:1.7; margin:8px 0; }
+  code { color:#4ade80; }
+</style></head>
+<body><div>
+  <h1>شاشة العرض محتاجة اللينك الكامل</h1>
+  <p>افتح اللينك اللي بيطلع في البرنامج من زرار «شاشة العرض» في الكاشير، وهو شكله <code>/tv/</code> وبعده ٦ حروف.</p>
+  <p>اللينك القصير من غير الحروف مابيعرضش فاتورة المحل، عشان محدش على الشبكة يشوف البيع من غير إذن.</p>
+</div></body></html>`;
 
 /** صفحة واحدة، بلا مكتبات: إطار أسود، أسماء كبيرة، وإجمالي أكبر. بتسأل السيرفر كل ثانية. */
 const PAGE = `<!doctype html>

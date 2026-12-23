@@ -142,6 +142,8 @@ class _CashierScreenState extends State<CashierScreen> {
         'items': [for (final l in cart.lines) {'name': l.label, 'qty': fmtQty(l.isWeight, l.qty), 'totalPiasters': l.total}],
       });
       if (r is Map && r['key'] != null) _tvKey = '${r['key']}';
+      // العنوان القصير (/tv/<6 حروف>) اللي بيتكتب على التلفزيون بدل المفتاح الطويل
+      if (r is Map && r['short'] != null) _tvShort = '${r['short']}';
       _tvSig = sig;
     } catch (_) {/* الشاشة مش أساسية للبيع: لو السيرفر مش واصل بنحاول تاني بعد شوية */}
   }
@@ -149,6 +151,8 @@ class _CashierScreenState extends State<CashierScreen> {
   /// عنوان الشاشة اللي بيتعرض: على جهاز السيرفر نفسه العنوان بيكون `localhost`،
   /// والتلفزيون على الشبكة مش بيفتحه. فبنجيب عنوان الشبكة الحقيقي بدل `localhost`.
   String? _tvHost;
+  /// `/tv/<code>` من السيرفر: بيتغيّر مع المفتاح، وبيتكتب على التلفزيون بدل اللينك الطويل.
+  String? _tvShort;
 
   Future<String> _resolveTvHost() async {
     final base = Uri.tryParse(widget.api.baseUrl);
@@ -167,7 +171,21 @@ class _CashierScreenState extends State<CashierScreen> {
     return 'http://$host:$port/display?k=${_tvKey ?? ''}';
   }
 
-  String get _tvUrl => _tvUrlFor(_tvHost ?? Uri.tryParse(widget.api.baseUrl)?.host ?? 'localhost');
+  /// العنوان القصير على نفس الجهاز/المنفذ، ولو السيرفر لسه مابعتش الكود بنرجع للطويل.
+  String? _tvShortFor(String host) {
+    final short = _tvShort;
+    if (short == null || short.isEmpty) return null;
+    final base = Uri.tryParse(widget.api.baseUrl);
+    final port = base != null && base.hasPort ? base.port : 3100;
+    return 'http://$host:$port$short';
+  }
+
+  /// اللي بيتعرض ويكتب على التلفزيون: القصير لو موجود، وإلا الطويل.
+  String _tvPrimaryFor(String host) => _tvShortFor(host) ?? _tvUrlFor(host);
+
+  String get _tvUrl => _tvPrimaryFor(_tvHost ?? Uri.tryParse(widget.api.baseUrl)?.host ?? 'localhost');
+  /// اللينك الكامل بالمفتاح: بيتعرض تحت كمرجع (وللينكات القديمة).
+  String get _tvUrlFull => _tvUrlFor(_tvHost ?? Uri.tryParse(widget.api.baseUrl)?.host ?? 'localhost');
 
   /// اللينك المحلي: بيتعرض تحت كمرجع لجهاز السيرفر نفسه لما نكون اخترنا عنوان الشبكة.
   String? get _tvUrlLocal {
@@ -175,7 +193,7 @@ class _CashierScreenState extends State<CashierScreen> {
     final host = base?.host ?? '';
     if (host.isEmpty || host == _tvHost) return null;
     if (host != 'localhost' && host != '127.0.0.1') return null;
-    return _tvUrlFor(host);
+    return _tvPrimaryFor(host);
   }
 
   /// زرار شاشة العرض: بيشغّلها على الجهاز ده ويعرض الرابط اللي يتفتح على التلفزيون.
@@ -209,6 +227,11 @@ class _CashierScreenState extends State<CashierScreen> {
         SelectableText(_tvUrl, key: const Key('tvUrl'), style: const TextStyle(fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
         Center(child: QrView(data: _tvUrl, size: 150)),
+        if (_tvShort != null) ...[
+          const SizedBox(height: 6),
+          const Text('اللينك الكامل بالمفتاح (للينكات القديمة):', style: TextStyle(fontSize: 12)),
+          SelectableText(_tvUrlFull, key: const Key('tvUrlFull'), textDirection: TextDirection.ltr, style: const TextStyle(fontSize: 12)),
+        ],
         if (localUrl != null) ...[
           const SizedBox(height: 10),
           const Text('وعلى جهاز السيرفر نفسه:', style: TextStyle(fontSize: 12)),

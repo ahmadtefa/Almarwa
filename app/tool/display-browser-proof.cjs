@@ -58,13 +58,23 @@ async function api(pathname, {method = 'GET', token, activity, body} = {}) {
   assert(/^[0-9a-f]{32}$/.test(key), `the push returned no key: ${JSON.stringify(pushed.data)}`);
   console.log(`ok  display key ${key} for activity ${activity.id}`);
 
+  // العنوان القصير اللي بيتكتب على التلفزيون: لازم يودّي على نفس الشاشة بالمفتاح.
+  const short = String(pushed.data.short ?? '');
+  assert(/^\/tv\/[2-9a-z]{6}$/.test(short), `the push returned no short address: ${JSON.stringify(pushed.data)}`);
+  console.log(`ok  short address ${short} for activity ${activity.id}`);
+
   const url = `${base}/display?k=${key}`;
+  const shortUrl = `${base}${short}`;
   // ── the screen itself: no cookies, no token, no activity header ─────────────
   const browser = await chromium.launch({channel: 'chrome', args: ['--no-sandbox']});
   try {
     for (const [width, height] of [[390, 844], [1366, 768]]) {
       const page = await browser.newPage({viewport: {width, height}, deviceScaleFactor: 1});
       page.setDefaultTimeout(20000);
+      // القصير الأول: بيودّي على صفحة العرض بالمفتاح، والعنوان النهائي بعد التحويل هو المفتاح
+      const jumped = await page.goto(shortUrl);
+      assert(jumped && jumped.status() === 200, `the short address answered ${jumped && jumped.status()}`);
+      assert(page.url().includes(`k=${key}`), `the short address did not reach the keyed screen: ${page.url()}`);
       const response = await page.goto(url);
       assert(response && response.status() === 200, `the screen answered ${response && response.status()}`);
 
