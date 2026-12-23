@@ -34,7 +34,10 @@ async function typeIntoField(page, name, value) {
     assert(box && box.width && box.height, `Could not locate the login field: ${name}`);
     await page.mouse.click(box.x + box.width * share, box.y + box.height / 2);
     try { await editor.waitFor({state: 'attached', timeout: 3000}); } catch { continue; }
-    await page.keyboard.insertText(value);
+    // Real key events, not insertText: Flutter's web engine updates the field's own model from
+    // what the keyboard sends, and a bare insertText can leave the DOM holding text Flutter never
+    // saw - which is how a filled-looking field submitted empty.
+    await page.keyboard.type(value, {delay: 25});
     if (await editor.inputValue() === value) return;
     await shot(page, `type-miss-${name.replace(/\s+/g, '-')}`);
     await page.keyboard.press('Control+A');
@@ -43,7 +46,11 @@ async function typeIntoField(page, name, value) {
   assert.fail(`Browser did not enter the ${name} field.`);
 }
 
-async function login(page) {
+// Flutter keeps its own copy of what a field holds, and a click that lands a few pixels off (the
+// reveal eye sits inside the password box) can type into the wrong editor while the DOM still shows
+// the text. So the whole sign-in is retried once from a fresh page when the submitted body is not
+// what was typed: that is the only place the truth is visible.
+async function loginOnce(page) {
   await page.goto(base);
   await page.locator('flt-semantics-placeholder').first().evaluate(el => el.click());
   await typeIntoField(page, 'اسم المستخدم', username);
@@ -52,7 +59,17 @@ async function login(page) {
     page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/login' && r.request().method() === 'POST', {timeout: 8000}),
     page.getByRole('button', {name: 'دخول', exact: true}).click(),
   ]);
-  const submitted = response.request().postDataJSON();
+  return {response, submitted: response.request().postDataJSON()};
+}
+
+async function login(page) {
+  let attempt = await loginOnce(page);
+  for (let i = 0; i < 2 && (attempt.submitted?.username !== username || attempt.submitted?.password !== password); i++) {
+    await shot(page, `login-miss-${i}`);
+    console.log(`retry  the sign-in form submitted the wrong values (attempt ${i + 1})`);
+    attempt = await loginOnce(page);
+  }
+  const {response, submitted} = attempt;
   assert(submitted?.username === username, 'Flutter did not submit the seeded username.');
   assert(submitted?.password === password, 'Flutter did not submit the seeded password.');
   assert(response.ok(), `Server refused the credentials recorded by the seed (HTTP ${response.status()}).`);
