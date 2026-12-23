@@ -151,12 +151,19 @@ export class BackupService implements OnModuleInit {
     return { file: name, bytes: statSync(path).size, rows: Object.fromEntries(TABLES.map(t => [t, snap.data[t].length])), externalError: this.lastExternalError };
   }
 
+  /** The most a backup may expand to. A shop's copy is tens of megabytes; a file that unpacks to
+   *  gigabytes is a bomb, not a backup, and it must not be allowed to eat the till's memory. */
+  private static readonly maxExpanded = 512 * 1024 * 1024;
+  private unpack(buf: Buffer): string {
+    return gunzipSync(buf, { maxOutputLength: BackupService.maxExpanded }).toString();
+  }
+
   /** Saves a backup file picked from disk (base64 of the .json.gz) into the backups folder so it can be restored like any other copy. */
   importFile(b64: string) {
     let buf: Buffer;
     try { buf = Buffer.from(String(b64 ?? ''), 'base64'); } catch { buf = Buffer.alloc(0); }
     let snap: any = null;
-    try { snap = JSON.parse(gunzipSync(buf).toString()); } catch { /* not a backup */ }
+    try { snap = JSON.parse(this.unpack(buf)); } catch { /* not a backup, or bigger than a backup can be */ }
     if (!snap || ![1, 2].includes(snap.version) || !snap.data || typeof snap.data !== 'object')
       fail('الملف ده مش نسخة احتياطية من المروه.', 'اختار ملف اسمه بيبدأ بـ almarwa- وينتهي بـ .json.gz (من «نسخة احتياطية الآن» أو الملف التجريبي).');
     const from = snap.version === 2 ? Number(snap.activityId) : 1;
@@ -177,7 +184,7 @@ export class BackupService implements OnModuleInit {
     if (!/^almarwa-[\w-]+\.json\.gz$/.test(file) || !existsSync(join(this.dir(), file)))
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
-    try { snap = JSON.parse(gunzipSync(readFileSync(join(this.dir(), file))).toString()); } catch { snap = null; }
+    try { snap = JSON.parse(this.unpack(readFileSync(join(this.dir(), file)))); } catch { snap = null; }
     if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'AuditLog'].includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
