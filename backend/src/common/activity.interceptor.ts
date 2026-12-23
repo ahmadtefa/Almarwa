@@ -11,8 +11,13 @@ const OPEN = [/^\/auth\b/, /^\/setup\b/, /^\/ping\b/, /^\/activities\b/, /^\/lic
  * a TV or a tablet on the shop's network. Reading it carries no activity header, so the
  * page and its one-second poll are let through - `?k=` is what guards the data, and the
  * cashier's own push (`POST /display/live`) still needs its activity like every other write.
+ *
+ * `/tv/<code>` is the short address printed on the TV: it is a redirect to the keyed screen, so it
+ * carries the same standing (the code is the lock, and the screen itself checks it). Without this
+ * line the interceptor answers 400 before the redirect ever runs - the TV address would open a blank
+ * JSON page on every device that has no account.
  */
-const OPEN_DISPLAY_READ = /^\/display(\/live)?$/;
+const OPEN_DISPLAY_READ = /^\/(display(\/live)?|tv(\/[A-Za-z0-9]{1,12})?)$/;
 
 /**
  * Reads the activity the app is showing from the `x-activity` header and puts it around the whole

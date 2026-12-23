@@ -117,7 +117,9 @@ describe('the customer display opens without an activity header', () => {
     const short = String(push.body.short ?? '');
     expect(short).toMatch(/^\/tv\/[2-9a-z]{6}$/);
 
-    const jumped = await request(h()).get(short).expect(302);
+    // بلا هيدر النشاط خالص - ده اللي التلفزيون بيعمله فعلاً. قبل الإصلاح كان الإنترسبتور
+    // بيرد 400 هنا، والتست كان بيعدّي لأنه بيتبعت له النشاط تلقائيًا.
+    const jumped = await withoutActivity(() => request(h()).get(short).expect(302));
     expect(String(jumped.headers.location)).toBe(`/display?k=${key}`);
 
     // والشاشة بالمفتاح اللي الكود ودّى عليه بتقرا الفاتورة
@@ -125,11 +127,11 @@ describe('the customer display opens without an activity header', () => {
     expect(read.body.totalPiasters).toBe(1234);
 
     // /tv لوحده: صفحة بتقول اللينك فين، ومن غير أي مفتاح
-    const hint = await request(h()).get('/tv').expect(200);
+    const hint = await withoutActivity(() => request(h()).get('/tv').expect(200));
     expect(String(hint.text)).toContain('محتاجة اللينك الكامل');
     expect(String(hint.text)).not.toContain(key);
 
     // وكود غلط أو مش موجود: 404، مفيش تسريب
-    await request(h()).get('/tv/zzzzzz').expect(404);
+    await withoutActivity(() => request(h()).get('/tv/zzzzzz').expect(404));
   });
 });
