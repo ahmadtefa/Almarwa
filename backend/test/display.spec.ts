@@ -109,8 +109,6 @@ describe('the customer display opens without an activity header', () => {
     const read = await request(h()).get(`/display/live?k=${first.body.key}`).expect(200);
     expect(read.body.totalPiasters).toBe(200);
   });
-});
-
   // البند اللي أحمد طلبه: عنوان قصير يتكتب على التلفزيون. الكود ٦ حروف، و`/tv` لوحده مابيعرضش
   // الشاشة — عشان أي جهاز على الشبكة مايشوفش فاتورة المحل من غير سر.
   it('a short /tv/<code> address jumps to the keyed screen, and /tv alone shows no invoice', async () => {
@@ -134,3 +132,4 @@ describe('the customer display opens without an activity header', () => {
     // وكود غلط أو مش موجود: 404، مفيش تسريب
     await request(h()).get('/tv/zzzzzz').expect(404);
   });
+});
