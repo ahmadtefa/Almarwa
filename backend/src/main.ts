@@ -49,10 +49,10 @@ async function boot() {
   const plan = planExposure(exposure);
   for (const line of plan.lines) console.log(`EXPOSURE: ${line}`);
   await app.listen(port, plan.host);
-  // «محلي» معناه 127.0.0.1، وده IPv4 بس. ويندوز بيسأل ::1 الأول لما حد يكتب localhost، فالشورت كت
-  // اللي السيتاب بيعمله، و«localhost:3100» في المتصفح، بيقفوا يستنوا على عنوان مفيش حد بيرد عليه —
-  // البرنامج شغال ومحدش قادر يوصله. فبنفتح نفس البورت على ::1 كمان.
-  if (plan.host === '127.0.0.1') {
+  // 127.0.0.1 و0.0.0.0 الاتنين IPv4 بس. ويندوز بيسأل ::1 الأول لما حد يكتب localhost، فالشورت كت اللي
+  // السيتاب بيعمله و«localhost:3100» في المتصفح بيقفوا يستنوا على عنوان مفيش حد بيرد عليه — البرنامج
+  // شغال ومحدش قادر يوصله. فبنفتح نفس البورت على ::1 في كل الأوضاع (ده لوباك الجهاز نفسه، مش فتح للشبكة).
+  if (plan.host === '127.0.0.1' || plan.host === '0.0.0.0') {
     try {
       const loop6 = http.createServer(app.getHttpAdapter().getInstance());
       await new Promise<void>((resolve, reject) => { loop6.once('error', reject); loop6.listen(port, '::1', () => resolve()); });
