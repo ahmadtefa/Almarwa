@@ -8,6 +8,7 @@ import 'table.dart';
 import '../customer_statements.dart';
 import '../exporter.dart';
 import '../money.dart';
+import '../due_now.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import 'ui.dart';
@@ -990,7 +991,9 @@ class _PartiesScreenState extends State<PartiesScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
           child: Wrap(spacing: 18, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            _invFigure('المتبقي على الحساب', fmtMoney((st?['remainingPiasters'] as num?)?.toInt() ?? 0), keyName: 'stmtRemaining'),
+            // المستحق: اللي حل ميعاده + القسط الجاي (نفس تعريف شاشة الأقساط بالظبط)
+            _invFigure('المستحق الآن', fmtMoney(dueNowOfSummary(st).piasters), keyName: 'stmtDueNow'),
+            _invFigure('الباقي كله', fmtMoney((st?['remainingPiasters'] as num?)?.toInt() ?? 0), keyName: 'stmtRemaining'),
             _invFigure('أقرب قسط جاي', nextDue == null ? '—' : '${_day(nextDue)} — ${fmtMoney(nextMoney)}', keyName: 'stmtNextInstalment'),
             if (lateCount > 0)
               _invFigure('متأخر', '$lateCount ${lateCount == 1 ? 'قسط' : 'أقساط'} — ${fmtMoney(lateMoney)}', keyName: 'stmtLate', tone: Tone.bad),
@@ -1071,6 +1074,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
       return ds.isEmpty ? null : ds.last;
     }
 
+    // «المستحق» اللي أحمد بيقراه: اللي حل ميعاده + القسط الجاي، من نفس السطور اللي تحت
+    final dueNow = dueNowOfRows([for (final p in plans) ...rowsOf(p)]);
     final totalRemaining = plans.fold<int>(0, (a, p) => a + unpaidMoney(p));
     final totalLate = plans.fold<int>(0, (a, p) => a + lateOf(p));
     final totalUnpaidRows = plans.fold<int>(0, (a, p) => a + unpaidRows(p));
@@ -1276,6 +1281,27 @@ class _PartiesScreenState extends State<PartiesScreen> {
           else const StatusBadge('خلصت', Tone.ok, dense: true),
         ]),
         const SizedBox(height: 6),
+        // العنوان: المستحق على العميل دلوقتي — اللي حل ميعاده + القسط الجاي. الرقم اللي تحته هو الباقي كله.
+        Container(
+          key: const Key('instDueNow'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: dueNow.empty ? Theme.of(context).dividerColor : Brand.danger.withValues(alpha: 0.5)),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Expanded(child: Text('المستحق الآن', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
+              color: dueNow.empty ? null : Brand.danger))),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(fmtMoney(dueNow.piasters), key: const Key('instDueNowMoney'),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: dueNow.empty ? Brand.ok : Brand.danger)),
+              Text(dueNowCaption(dueNow), key: const Key('instDueNowCaption'),
+                style: TextStyle(fontSize: 11, color: mutedText(context))),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 6),
         Wrap(spacing: 14, runSpacing: 4, children: [
           if (single) Text('القسط الشهري ${fmtMoney(monthlyOf(plans.first))}',
             key: const Key('instMonthly'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
@@ -1283,7 +1309,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
             key: const Key('instLastPaid'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           Text('فاضل $totalUnpaidRows ${totalUnpaidRows == 1 ? 'قسط' : 'أقساط'}', key: const Key('instRemainingMonths'),
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-          Text(single ? 'المتبقي من التقسيط ${fmtMoney(totalRemaining)}' : 'إجمالي المتبقي في كل الخطط ${fmtMoney(totalRemaining)}',
+          Text(single ? 'الباقي كله من التقسيط ${fmtMoney(totalRemaining)}' : 'الباقي كله في كل الخطط ${fmtMoney(totalRemaining)}',
             key: const Key('instRemainingMoney'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800,
               color: totalRemaining > 0 ? Brand.danger : Brand.ok)),
           if (!single) Text('متأخر $totalLate', key: const Key('instLateCount'),

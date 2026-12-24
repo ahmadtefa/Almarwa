@@ -111,10 +111,15 @@ void main() {
         (w.key as ValueKey<String>).value.startsWith('instPlanNo') && (w.data ?? '').contains(no)).evaluate().isNotEmpty;
 
     // الدوس على 42 بيعرض أقساطها، والدوس على 43 بيعرض أقساطها — الاتجاهين بيشتغلوا
+    // السطر ممكن يبقى تحت الطية في شاشة صغيرة: بننزّل عليه الأول وبعدين بندوس
+    await t.ensureVisible(find.byKey(const Key('stmtInvoice-42')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('stmtInvoice-42')));
     await t.pumpAndSettle();
     expect(blockShows('00000042'), isTrue);
     expect(blockShows('00000043'), isFalse);
+    await t.ensureVisible(find.byKey(const Key('stmtInvoice-43')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('stmtInvoice-43')));
     await t.pumpAndSettle();
     expect(blockShows('00000043'), isTrue);
