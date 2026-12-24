@@ -17,6 +17,7 @@ import { PortError, resolvePort } from './common/ports';
 import { planExposure } from './common/exposure';
 import { findTls, lanAddress } from './tls';
 import { ensureSelfSigned } from './self_signed';
+import http from 'node:http';
 import https from 'node:https';
 
 const dataDir = () => process.env.ALMARWA_DATA ?? join(homedir(), '.almarwa');
@@ -48,6 +49,18 @@ async function boot() {
   const plan = planExposure(exposure);
   for (const line of plan.lines) console.log(`EXPOSURE: ${line}`);
   await app.listen(port, plan.host);
+  // «محلي» معناه 127.0.0.1، وده IPv4 بس. ويندوز بيسأل ::1 الأول لما حد يكتب localhost، فالشورت كت
+  // اللي السيتاب بيعمله، و«localhost:3100» في المتصفح، بيقفوا يستنوا على عنوان مفيش حد بيرد عليه —
+  // البرنامج شغال ومحدش قادر يوصله. فبنفتح نفس البورت على ::1 كمان.
+  if (plan.host === '127.0.0.1') {
+    try {
+      const loop6 = http.createServer(app.getHttpAdapter().getInstance());
+      await new Promise<void>((resolve, reject) => { loop6.once('error', reject); loop6.listen(port, '::1', () => resolve()); });
+      console.log('البرنامج كمان بيسمع على ::1، عشان «localhost» يفتح من نفس الجهاز زي العادة.');
+    } catch (e: any) {
+      console.log(`مقدرتش أفتح ::1 على بورت ${port}: ${e?.message ?? e}. البرنامج شغال على 127.0.0.1.`);
+    }
+  }
   // الكاميرا في المتصفح محتاجة https. الوضع الحالي بيفضل http زي ما هو، وبنفتح كمان مستمع آمن على بورت
   // تاني لما تكون الشهادة والمفتاح موجودين، فالويندوز واللان مابيتغيّروش.
   // شهادة صاحب المحل هي الأولوية؛ لو مفيش، البرنامج بيعمل واحدة لنفسه (اتعملت قبل ما العمال يبدأوا).
