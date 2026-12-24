@@ -58,5 +58,13 @@
   <script src="zxing.min.js" defer></script>
   <script src="almarwa_scan.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>
+  <!--
+    صفحة بيضاء عند إعادة الفتح: المتصفح بيرجّع الصفحة من الكاش بتاعه (رجوع/تقدّم أو استرجاع
+    تاب مقفول) بدل ما يحمّلها من جديد، والبرنامج بيرجع بلاش واجهة — الشاشة تفضل بيضا.
+    الصفحة المترجعة من الكاش معناها إنها مش محمّلة من الأول، فبنعمل تحديث واحد فورًا وخلاص.
+  -->
+  <script>
+    window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+  </script>
 </body>
 </html>
