@@ -82,6 +82,11 @@ class _CashierScreenState extends State<CashierScreen> {
   Map<String, dynamic> shop = {'shopName': '', 'receiptFooter': ''};
   /// Item cost per selling unit, remembered as items are added. Only present for users with the cost permission; the server strips it for everyone else.
   final Map<String, int> _costs = {};
+  /// رصيد كل صنف زي ما السيرفر قاله آخر مرة (بالوحدة الأساسية: قطعة، أو جرام للموزون).
+  /// بنستخدمه عشان الكاشير يعرف إن الكمية عدّت الرصيد وهو لسه بيختار، مش بعد ما يدوس «دفع».
+  final Map<int, int> _stock = {};
+  /// معامل بيع السطر: كرتونة = 12 قطعة مثلًا، فالكمية بتتحوّل للوحدة الأساسية قبل ما تتقارن بالرصيد.
+  final Map<String, int> _factors = {};
   String? logoB64;
   PrintPrefs pp = PrintPrefs();
   ShopInfo get shopInfo => ShopInfo.fromSettings(shop, logoB64);
@@ -413,7 +418,56 @@ class _CashierScreenState extends State<CashierScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
   }
 
+  /// بيسجّل رصيد الصنف ومعاملات وحداته من الرد اللي جه من السيرفر (باركود، بحث، سريع).
+  void _rememberStock(Map<String, dynamic> i) {
+    final id = (i['id'] as num?)?.toInt();
+    if (id == null) return;
+    final s = (i['stock'] as num?)?.toInt();
+    if (s != null) _stock[id] = s;
+    _factors['$id:0'] = 1;
+    final su = i['sellUnit'] as Map<String, dynamic>?;
+    if (su != null) _factors['$id:${su['id']}'] = (su['factor'] as num?)?.toInt() ?? 1;
+    for (final u in (i['units'] as List? ?? const [])) {
+      final m = u as Map<String, dynamic>;
+      _factors['$id:${m['id']}'] = (m['factor'] as num?)?.toInt() ?? 1;
+    }
+  }
+
+  /// أول صنف في الفاتورة كميته أكبر من رصيده، بنفس جملة السيرفر وحلّها.
+  /// بتتحسب مع كل إضافة وكل تغيير كمية: الكاشير يشوفها وهو بيختار، و«دفع» يفضل آخر حارس.
+  String? _stockProblem() {
+    final need = <int, int>{};
+    for (final l in cart.lines) {
+      final f = _factors['${l.itemId}:${l.unitId ?? 0}'] ?? 1;
+      need[l.itemId] = (need[l.itemId] ?? 0) + l.qty * f;
+    }
+    for (final l in cart.lines) {
+      final have = _stock[l.itemId];
+      if (have == null) continue; // رصيده مش معروف: السيرفر هو اللي بيحكم وقت الدفع
+      if (need[l.itemId]! > have) {
+        return 'الكمية المطلوبة من «${l.name}» أكبر من الرصيد ($have). قلّل الكمية أو سجّل استلام بضاعة الأول.';
+      }
+    }
+    return null;
+  }
+
+  /// بعد أي إضافة أو تغيير كمية: لو السطر عدّى الرصيد، الرسالة بتظهر في نفس اللحظة.
+  /// [before] هي الرسالة اللي كانت على الشاشة قبل التغيير، عشان ما تتكررش مع كل ضغطة وهي أصلاً ظاهرة.
+  void _stockCheck(String? before) {
+    final now = _stockProblem();
+    if (now != null && now != before && mounted) toast(context, now, error: true);
+  }
+
+  /// كل تغيير كمية في الشاشة بيعدي من هنا، فالتحذير بيطلع مع نفس الضغطة مش بعدها.
+  void _setQty(CartLine l, int q) {
+    final before = _stockProblem();
+    setState(() => cart.setQty(l.itemId, q, unitId: l.unitId));
+    _stockCheck(before);
+  }
+
   Future<void> _addItem(Map<String, dynamic> i) async {
+    final stockBefore = _stockProblem();
+    _rememberStock(i);
     final isW = i['unitType'] == 'WEIGHT';
     final viaScale = i['viaScale'] == true; // the weight came off a scale label, not off a code on the product
     var qty = 1;
@@ -446,6 +500,7 @@ class _CashierScreenState extends State<CashierScreen> {
         final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
         if (k >= 0) _scannedOk(cart.lines[k]);
       });
+      _stockCheck(stockBefore);
       return;
     }
     if (isW) {
@@ -465,6 +520,7 @@ class _CashierScreenState extends State<CashierScreen> {
       final k = cart.lines.indexWhere((l) => l.itemId == i['id']);
       if (k >= 0) _scannedOk(cart.lines[k]);
     });
+    _stockCheck(stockBefore);
   }
 
   /// تأكيد المسح: صوت قصير من النظام، وسطر في شريط الإضافة بيقول إيه اللي دخل وبكام،
@@ -641,8 +697,8 @@ class _CashierScreenState extends State<CashierScreen> {
       onCode: (code) => _submit(code, fromCamera: true),
       itemCount: () => cart.lines.length,
       lines: () => List<CartLine>.of(cart.lines),
-      onQty: (l, q) => setState(() => cart.setQty(l.itemId, q, unitId: l.unitId)),
-      onRemove: (l) => setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)),
+      onQty: (l, q) => _setQty(l, q),
+      onRemove: (l) => _setQty(l, 0),
       money: fmtMoney,
     )));
     // كود مش مسجل اتقرا بالكاميرا: نفس حوار الإضافة السريعة اللي بيسجّل الصنف ويضيفه للفاتورة
@@ -828,6 +884,13 @@ class _CashierScreenState extends State<CashierScreen> {
         ],
       ),
     );
+    // الرصيد اللي في الشاشة بيقل باللي اتباع، عشان الفاتورة اللي بعدها تتحذّر صح من غير ما تستنى السيرفر
+    for (final l in soldCart.lines) {
+      final have = _stock[l.itemId];
+      if (have == null) continue;
+      final f = _factors['${l.itemId}:${l.unitId ?? 0}'] ?? 1;
+      _stock[l.itemId] = have - l.qty * f < 0 ? 0 : have - l.qty * f;
+    }
     setState(() {
       // The bill is paid and gone: its tab closes, and the other stays open.
       if (_open.length > 1) {
@@ -1541,14 +1604,14 @@ class _CashierScreenState extends State<CashierScreen> {
     if (cart.lines.isEmpty) { _refocus(); return; }
     final l = cart.lines[_selIndex];
     final step = l.isWeight ? 100 : 1;
-    setState(() => cart.setQty(l.itemId, l.qty + dir * step, unitId: l.unitId));
+    _setQty(l, l.qty + dir * step);
     _refocus();
   }
 
   void _removeLast() {
     if (cart.lines.isEmpty) { _refocus(); return; }
     final l = cart.lines[_selIndex];
-    setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId));
+    _setQty(l, 0);
     _refocus();
   }
 
@@ -1604,11 +1667,11 @@ class _CashierScreenState extends State<CashierScreen> {
           if (l.viaScale) Padding(padding: const EdgeInsets.only(bottom: 2),
             child: Text('من ملصق الميزان', key: ValueKey('lineScale-${l.itemId}-${l.unitId}'), style: const TextStyle(fontSize: 11, color: Brand.textSecondary))),
           Row(children: [
-            IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
+            IconButton.filledTonal(tooltip: 'نقص', visualDensity: VisualDensity.compact, icon: const Icon(Icons.remove), onPressed: () { _setQty(l, l.qty - step); _refocus(); }),
             SizedBox(width: 56, child: FittedBox(fit: BoxFit.scaleDown, child: Text(fmtQty(l.isWeight, l.qty), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)))),
-            IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
+            IconButton.filledTonal(tooltip: 'زيادة', visualDensity: VisualDensity.compact, icon: const Icon(Icons.add), onPressed: () { _setQty(l, l.qty + step); _refocus(); }),
             const Spacer(),
-            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { setState(() => cart.setQty(l.itemId, 0, unitId: l.unitId)); _refocus(); }),
+            IconButton(tooltip: 'حذف الصنف', visualDensity: VisualDensity.compact, color: cs.error, icon: const Icon(Icons.delete_outline), onPressed: () { _setQty(l, 0); _refocus(); }),
           ]),
           Row(children: [
             Expanded(child: InkWell(onTap: () => _priceTap(l), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1656,8 +1719,21 @@ class _CashierScreenState extends State<CashierScreen> {
         ),
       ]);
     }
+    final stockProblem = _stockProblem();
     return Column(children: [
       header,
+      // كمية أكبر من الرصيد: الرسالة بتظهر على طول، وهي نفس جملة السيرفر اللي كانت بتظهر بعد «دفع»
+      if (stockProblem != null) Container(
+        key: const Key('stockWarn'),
+        width: double.infinity,
+        color: const Color(0xFFFDECEA),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.error_outline, color: Color(0xFFB71C1C), size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(stockProblem, style: const TextStyle(fontSize: 14, color: Color(0xFFB71C1C), fontWeight: FontWeight.w600, height: 1.4))),
+        ]),
+      ),
       // a line with no cost behind it (never received, or its cost was never typed): one quiet line, no cost number
       if (cart.hasBlind) Container(key: const Key('blindCostWarn'), width: double.infinity, color: Brand.warn.withValues(alpha: 0.12),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -1692,9 +1768,9 @@ class _CashierScreenState extends State<CashierScreen> {
                 SizedBox(
                   width: _wQty,
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    IconButton.filledTonal(tooltip: 'نقص', icon: const Icon(Icons.remove), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty - step, unitId: l.unitId)); _refocus(); }),
+                    IconButton.filledTonal(tooltip: 'نقص', icon: const Icon(Icons.remove), onPressed: () { _setQty(l, l.qty - step); _refocus(); }),
                     SizedBox(width: 52, child: Text(fmtQty(l.isWeight, l.qty), textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-                    IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { setState(() => cart.setQty(l.itemId, l.qty + step, unitId: l.unitId)); _refocus(); }),
+                    IconButton.filledTonal(tooltip: 'زيادة', icon: const Icon(Icons.add), onPressed: () { _setQty(l, l.qty + step); _refocus(); }),
                   ]),
                 ),
                 SizedBox(width: _wPrice, child: InkWell(
