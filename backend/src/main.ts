@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mountWeb } from './web';
 import { harden } from './hardening';
+import { slowLog } from './common/slow-log';
 import { PrismaService } from './prisma.service';
 import { ensureScaleCodeIndex } from './items/scale-code-index';
 import { PortError, resolvePort } from './common/ports';
@@ -31,6 +32,8 @@ async function alreadyRunning(): Promise<boolean> {
 
 async function boot() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // أول حاجة: قياس وقت كل طلب، فأي بطء في الفتح من جهاز تاني يسيب سطر في server.log
+  app.use(slowLog);
   harden(app); // security headers, and no body over 5 MB except a shop's backup
   // one weighed item per scale code, in the database too; a shop that already holds a duplicate keeps opening and
   // gets a warning instead (see the module)
