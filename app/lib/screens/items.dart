@@ -636,6 +636,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
       // التكلفة قبل سعر البيع، زي ترتيب الأعمدة
       if (!narrow && widget.api.can('cost'))
         MoneyCell(i['costPiasters'] == null ? '—' : '${fmtMoney(i['costPiasters'])}${weight ? ' / كجم' : ''}'),
+      if (!narrow && widget.api.can('cost'))
+        MoneyCell('${fmtMoney(stockValueOf(i))}', key: Key('stockValue-${i['id']}')),
       // على الموبايل الأرقام بتتحط تحت بعض في خانة واحدة بدل أعمدة
       narrow
         ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -703,6 +705,8 @@ class _ItemsScreenState extends State<ItemsScreen> {
             cols: [AlCol('الصنف', flex: narrow ? 5 : 5),
               // التكلفة بتظهر لمين عنده صلاحية التكلفة بس، زي أي مكان تاني في البرنامج
               if (!narrow && widget.api.can('cost')) const AlCol('سعر التكلفة', flex: 3, align: TextAlign.center),
+              // قيمة المخزون = التكلفة × الرصيد (بنفس معادلة تقرير قيمة المخزون: الوزن بالجرام ÷ ١٠٠٠)
+              if (!narrow && widget.api.can('cost')) const AlCol('قيمة المخزون', flex: 3, align: TextAlign.center),
               const AlCol('سعر البيع', flex: 3, align: TextAlign.center),
               if (!narrow) const AlCol('سعر الجملة', flex: 3, align: TextAlign.center),
               if (!narrow) const AlCol('الرصيد', width: 84, align: TextAlign.center),
@@ -716,6 +720,15 @@ class _ItemsScreenState extends State<ItemsScreen> {
       ]),
     );
   }
+}
+
+/// قيمة المخزون لصنف واحد بالقرش: التكلفة × الرصيد، والوزن بالجرام بيتقسم على ١٠٠٠
+/// (نفس معادلة /reports/stock-value بالظبط، عشان مجموع العمود يساوي إجمالي التقرير).
+int stockValueOf(Map i) {
+  final cost = ((i['costPiasters'] as num?) ?? 0).toInt();
+  final stock = ((i['stock'] as num?) ?? 0).toInt();
+  if (cost <= 0 || stock <= 0) return 0;
+  return i['unitType'] == 'WEIGHT' ? ((stock * cost) / 1000).round() : stock * cost;
 }
 
 /// نسبة الصنف لو مكتوبة، وإلا نسبة الإعدادات.
