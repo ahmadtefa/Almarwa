@@ -64,11 +64,20 @@ void main() {
     await t.tap(find.byKey(const Key('receive-1')));
     for (var i = 0; i < 10; i++) { await t.pump(const Duration(milliseconds: 100)); }
     await t.enterText(find.byKey(const Key('receiveQty')), '10');
-    await t.enterText(find.byKey(const Key('receiveExpiry')), '2027-01-15');
+    // تاريخ الصلاحية بيتختار من التقويم (مش كتابة): بنفتحه ونختار يوم ١٥ في الشهر اللي فاتح عليه
+    final start = DateTime.now().add(const Duration(days: 180));
+    final expected = '${start.year}-${start.month.toString().padLeft(2, '0')}-15';
+    await t.tap(find.byKey(const Key('receiveExpiry')));
+    await t.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await t.tap(find.text('15').last);
+    await t.pumpAndSettle();
+    await t.tap(find.descendant(of: find.byType(DatePickerDialog), matching: find.byType(TextButton)).last);
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('receiveSave')));
     for (var i = 0; i < 10; i++) { await t.pump(const Duration(milliseconds: 100)); }
     expect(received, isNotNull);
-    expect(received!['expiryDate'], '2027-01-15');
+    expect(received!['expiryDate'], expected);
     expect(received!['qty'], 10);
   });
 }

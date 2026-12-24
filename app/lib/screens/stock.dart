@@ -63,7 +63,7 @@ class _StockScreenState extends State<StockScreen> {
     final needsExpiry = it['hasExpiry'] == true;
     final withCost = widget.api.can('cost');
     final alertOpen = alertIds.contains(it['id']);
-    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(scrollable: true,
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(scrollable: true,
       title: Text('استلام بضاعة - ${it['name']}'),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         TextField(key: const Key('receiveQty'), controller: qty, autofocus: true, keyboardType: TextInputType.number,
@@ -75,8 +75,20 @@ class _StockScreenState extends State<StockScreen> {
         ],
         if (needsExpiry) ...[
           const SizedBox(height: 8),
-          TextField(key: const Key('receiveExpiry'), controller: expiry, keyboardType: TextInputType.datetime,
-            decoration: const InputDecoration(labelText: 'تاريخ صلاحية التشغيلة (سنة-شهر-يوم)', hintText: '2027-01-15', helperText: 'الصنف ده متعلّم «له تاريخ صلاحية»: التاريخ مطلوب.')),
+          // تاريخ الصلاحية بيتختار من التقويم: حقل نص حر كان بيخلّي الواحد يكتب تاريخ غلط
+          OutlinedButton.icon(key: const Key('receiveExpiry'),
+            icon: const Icon(Icons.event, size: 18),
+            label: Text(expiry.text.isEmpty ? 'تاريخ صلاحية التشغيلة' : 'الصلاحية: ${expiry.text}'),
+            onPressed: () async {
+              final now = DateTime.now();
+              final start = DateTime.tryParse(expiry.text) ?? now.add(const Duration(days: 180));
+              final d = await showDatePicker(context: ctx, initialDate: start,
+                firstDate: now.subtract(const Duration(days: 365)), lastDate: now.add(const Duration(days: 365 * 10)));
+              if (d == null) return;
+              expiry.text = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+              setS(() {});
+            }),
+          const Padding(padding: EdgeInsets.only(top: 4), child: Text('الصنف ده متعلّم «له تاريخ صلاحية»: التاريخ مطلوب.', style: TextStyle(fontSize: 12))),
         ],
         if (alertOpen) ...[
           const SizedBox(height: 12),
@@ -93,7 +105,7 @@ class _StockScreenState extends State<StockScreen> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
         FilledButton(key: const Key('receiveSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('استلم')),
-      ]));
+      ])));
     if (ok != true) return;
     final g = isW ? parseGrams(qty.text) : int.tryParse(qty.text.trim());
     if (g == null || g <= 0) {

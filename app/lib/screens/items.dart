@@ -467,9 +467,32 @@ class _ItemsScreenState extends State<ItemsScreen> {
             ])),
           ],
           Row(children: [
-            SizedBox(width: 130, child: TextField(key: const Key('cardFrom'), controller: fromC, style: const TextStyle(fontSize: 14), decoration: const InputDecoration(isDense: true, labelText: 'من', hintText: '2026-11-01'), onSubmitted: (_) => refetch())),
+            // التواريخ بتتختار من التقويم، مش كتابة بإيد — والفلتر بيطبّق على طول
+            SizedBox(width: 150, child: OutlinedButton.icon(key: const Key('cardFrom'),
+              icon: const Icon(Icons.event, size: 16),
+              label: Text(fromC.text.isEmpty ? 'من تاريخ' : fromC.text, style: const TextStyle(fontSize: 13)),
+              onPressed: () async {
+                final now = DateTime.now();
+                final start = DateTime.tryParse(fromC.text) ?? now.subtract(const Duration(days: 30));
+                final d = await showDatePicker(context: context, initialDate: start, firstDate: DateTime(2020), lastDate: now.add(const Duration(days: 1)));
+                if (d == null) return;
+                fromC.text = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                setS(() {});
+                refetch();
+              })),
             const SizedBox(width: 8),
-            SizedBox(width: 130, child: TextField(key: const Key('cardTo'), controller: toC, style: const TextStyle(fontSize: 14), decoration: const InputDecoration(isDense: true, labelText: 'إلى', hintText: '2026-12-02'), onSubmitted: (_) => refetch())),
+            SizedBox(width: 150, child: OutlinedButton.icon(key: const Key('cardTo'),
+              icon: const Icon(Icons.event, size: 16),
+              label: Text(toC.text.isEmpty ? 'لحد تاريخ' : toC.text, style: const TextStyle(fontSize: 13)),
+              onPressed: () async {
+                final now = DateTime.now();
+                final start = DateTime.tryParse(toC.text) ?? now;
+                final d = await showDatePicker(context: context, initialDate: start, firstDate: DateTime(2020), lastDate: now.add(const Duration(days: 1)));
+                if (d == null) return;
+                toC.text = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                setS(() {});
+                refetch();
+              })),
             const SizedBox(width: 8),
             OutlinedButton(key: const Key('cardApplyDates'), onPressed: refetch, child: const Text('عرض')),
             const SizedBox(width: 12),
