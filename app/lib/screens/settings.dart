@@ -116,6 +116,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   bool seesDrawer = true;
+  /// الإتاحة: «lan» شبكة المحل، «local» الجهاز ده بس
+  String exposure = 'lan';
+  String idleMinutes = '30';
   // «مسجل في القيمة المضافة» decides whether tax is computed at all; the rate is kept while it is off.
   bool vatRegistered = false;
   // The cashier's discount ceiling: no limit, a percentage, or a money amount.
@@ -155,7 +158,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; logoBytes = decodeLogo(logo);
     setState(() {
-      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
+      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; exposure = '${s['networkExposure'] ?? 'lan'}'; idleMinutes = '${s['sessionIdleMinutes'] ?? '30'}'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
         vatRegistered = s['vatRegistered'] == '1';
         discMode = '${s['maxDiscountMode'] ?? 'NONE'}';
         discAmount.text = fmtMoney(int.tryParse('${s['maxDiscountAmountPiasters']}') ?? 0).replaceAll(',', '');
@@ -495,6 +498,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.put('/settings', {'cashierSeesDrawer': v ? '1' : '0'}));
         if (r != null && mounted) setState(() => seesDrawer = v);
       }),
+      SwitchListTile(
+        key: const Key('networkExposure'),
+        title: const Text('الإتاحة على شبكة المحل'),
+        subtitle: Text(exposure == 'lan'
+          ? 'مفتوح: أي جهاز على شبكة المحل (موبايل/تابلت) يقدر يفتح البرنامج. مفيش وصول من الإنترنت.'
+          : 'مقفول: البرنامج على الجهاز ده بس. كاميرا الموبايل والتابلت مش هتوصل.'),
+        value: exposure == 'lan',
+        onChanged: (v) async {
+          final want = v ? 'lan' : 'local';
+          final r = await guard(context, () => widget.api.put('/settings', {'networkExposure': want}));
+          if (r != null && mounted) {
+            setState(() => exposure = want);
+            toast(context, 'اتحفظ. الإعداد ده بيسري لما البرنامج يفتح تاني.');
+          }
+        },
+      ),
+      ListTile(
+        key: const Key('sessionIdle'),
+        title: const Text('قفل الجلسة بعد خمول'),
+        subtitle: Text('$idleMinutes دقيقة من غير حركة، وبعدها البرنامج يطلب كلمة السر تاني.'),
+        trailing: DropdownButton<String>(value: idleMinutes, items: const [
+          DropdownMenuItem(value: '5', child: Text('٥ دقايق')),
+          DropdownMenuItem(value: '15', child: Text('١٥ دقيقة')),
+          DropdownMenuItem(value: '30', child: Text('٣٠ دقيقة')),
+          DropdownMenuItem(value: '60', child: Text('ساعة')),
+          DropdownMenuItem(value: '120', child: Text('ساعتين')),
+        ], onChanged: (v) async {
+          if (v == null) return;
+          final r = await guard(context, () => widget.api.put('/settings', {'sessionIdleMinutes': v}));
+          if (r != null && mounted) setState(() => idleMinutes = v);
+        }),
+      ),
       Text('الطباعة (على الجهاز ده)', style: Theme.of(context).textTheme.titleMedium),
       const Text('طابعة الفواتير، طابعة ملصقات الباركود، ورق الإيصال، ومقاس الملصق: كلها بقت في قايمة «الطباعة» في القائمة الرئيسية.', key: Key('printingMoved')),
       const SizedBox(height: 16),

@@ -6,6 +6,7 @@ import 'api.dart';
 import 'screens/login.dart';
 import 'screens/setup.dart';
 import 'screens/shell.dart';
+import 'session_lock.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -59,7 +60,7 @@ class _AlmarwaAppState extends State<AlmarwaApp> {
         home: loggedIn
             ? (needSetup
                 ? SetupScreen(api: api, onDone: () => setState(() => needSetup = false))
-                : Shell(api: api, prefs: prefs, onLogout: () { api.logout(); setState(() { loggedIn = false; needSetup = false; }); }))
+                : SessionLock(api: api, child: Shell(api: api, prefs: prefs, onLogout: () { api.logout(); setState(() { loggedIn = false; needSetup = false; }); })))
             : LoginScreen(api: api, prefs: prefs, onDone: _afterLogin),
       ),
     );

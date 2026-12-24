@@ -5,8 +5,9 @@ import { PrismaService } from '../prisma.service';
 import { LicenseService } from '../license/license.service';
 import { fail } from '../common/errors';
 import { isLocalRequest } from '../common/net';
-import { isLive } from './sessions';
+import { sessionState } from './sessions';
 import { Perm, PERM_LABEL, can, permsOf } from './permissions';
+import { audit } from '../common/audit';
 
 export const OwnerOnly = () => SetMetadata('need', 'owner');
 /** Requires a permission from the role's ready-made set (see permissions.ts). */
@@ -35,6 +36,21 @@ export class AuthGuard implements CanActivate {
   }
 
 
+  /**
+   * A refused action leaves a line in «سجل العمليات» before the refusal goes back: who tried, from which screen
+   * (the request path), and what was needed. The log never blocks the answer — if writing it fails, the refusal
+   * still goes out and the failure shows up on the log screen instead.
+   */
+  private async denied(req: any, u: { id: number; fullName?: string }, what: string, need: string) {
+    await audit(this.db, {
+      action: 'perm_denied',
+      userId: u.id,
+      userName: u.fullName,
+      ref: `${req.method ?? ''} ${String(req.path ?? req.url ?? '')}`.slice(0, 120),
+      detail: `محتاج ${what}`.slice(0, 200),
+    });
+  }
+
   async canActivate(ctx: ExecutionContext) {
     const h = [ctx.getHandler(), ctx.getClass()];
     const req = ctx.switchToHttp().getRequest();
@@ -51,8 +67,11 @@ export class AuthGuard implements CanActivate {
     req.user.perms = permsOf(u);
     // A password change, a reset or a sign-out ends the sessions that came before it, so a token copied off the
     // machine stops working instead of staying good for its twelve hours.
-    if (!(await isLive(this.db, u.id, req.user.jti)))
-      fail('الجلسة دي انتهت.', 'سجّل الدخول من جديد.', 401);
+    const state = await sessionState(this.db, u.id, req.user.jti);
+    if (state === 'gone') fail('الجلسة دي انتهت.', 'سجّل الدخول من جديد.', 401);
+    // خمول: الشاشة بتتقفل لوحدها عشان تابلت الكاشير اللي اتساب مفتوح ما يبيعش باسم حد تاني
+    if (state === 'idle')
+      fail('الجلسة اتقفلت لأن مفيش حركة من فترة.', 'اكتب كلمة السر تاني عشان تكمّل من نفس المكان.', 401);
     if (u.mustChangePassword && req.user.pin !== true && !this.ref.getAllAndOverride('allowMustChange', h)) // a PIN session: the PIN itself is the owner's credential
       fail('لازم تغيّر كلمة المرور قبل ما تكمل.', 'افتح «تغيير كلمة المرور» واكتب كلمة جديدة.', 403);
     // expired licence: read-only (viewing, reports, backup, activation still work)
@@ -62,6 +81,7 @@ export class AuthGuard implements CanActivate {
       fail('انتهت فترة التجربة أو الترخيص.', 'افتح شاشة التفعيل (زر «تفعيل» أعلى الشاشة أو من الإعدادات) واكتب كود التفعيل من المورّد. بياناتك محفوظة وتقدر تشوفها.', 402);
     const need = this.ref.getAllAndOverride<Perm | undefined>('need', h);
     if (need && !can(u, need)) {
+      await this.denied(req, u, `صلاحية «${PERM_LABEL[need] ?? need}»`, need);
       const ownerOnly = need === 'owner' || need === 'users' || need === 'settings' || need === 'backup' || need === 'license';
       fail(ownerOnly ? 'الإجراء ده لصاحب المحل فقط.' : `مالكش صلاحية «${PERM_LABEL[need] ?? need}».`,
         ownerOnly ? 'ادخل بحساب صاحب المحل.' : 'اطلب من صاحب المحل يفعّل لك الصلاحية من شاشة المستخدمين، أو ادخل بحساب عنده الصلاحية دي.', 403);
@@ -69,6 +89,7 @@ export class AuthGuard implements CanActivate {
     const needAny = this.ref.getAllAndOverride<Perm[] | undefined>('needAny', h);
     if (needAny && needAny.length > 0 && !needAny.some((p) => can(u, p))) {
       const labels = needAny.map((p) => `«${PERM_LABEL[p] ?? p}»`).join(' أو ');
+      await this.denied(req, u, `واحدة من ${labels}`, needAny.join('|'));
       fail(`مالكش صلاحية ${labels}.`, 'اطلب من صاحب المحل يفعّل لك واحدة من الصلاحيات دي من شاشة المستخدمين.', 403);
     }
     return true;

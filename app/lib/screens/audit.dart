@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../money.dart';
+import '../theme.dart';
 import 'ui.dart';
 
 /// «سجل العمليات»: العمليات الحساسة، لصاحب المحل بس. للقراءة فقط، مفيش تعديل ولا حذف.
@@ -36,6 +37,7 @@ class _AuditScreenState extends State<AuditScreen> {
     'user_badge': 'كارت دخول',
     'backup_restore': 'استرجاع نسخة احتياطية',
     'login_fail': 'محاولة دخول فاشلة',
+    'perm_denied': 'محاولة بدون صلاحية',
   };
   List<dynamic> rows = [];
   List<dynamic> users = [];
@@ -43,6 +45,8 @@ class _AuditScreenState extends State<AuditScreen> {
   String? action;
   DateTime? from, to;
   String search = '';
+  /// آخر مرة فشلت كتابة سطر في السجل — بتظهر للمالك بدل ما تضيع في صمت
+  Map<String, dynamic>? auditProblem;
   bool loading = true;
 
   /// بحث نصي في العمليات المعروضة (اسم العملية، المستخدم، رقم الفاتورة، التفاصيل).
@@ -70,8 +74,13 @@ class _AuditScreenState extends State<AuditScreen> {
     final r = await guard(context, () => widget.api.get('/audit${q.isEmpty ? '' : '?${q.join('&')}'}'));
     List<dynamic> u = [];
     try { u = await widget.api.get('/users'); } on ApiError { /* قائمة المستخدمين للمالك متاحة دايماً */ }
+    Map<String, dynamic>? problem;
+    try {
+      final st = await widget.api.get('/audit/status');
+      if (st is Map && st['ok'] == false) problem = (st['lastFailure'] as Map?)?.cast<String, dynamic>();
+    } on ApiError { /* الشاشة بتشتغل حتى لو الحالة مش متاحة */ }
     if (!mounted) return;
-    setState(() { rows = r is List ? r : []; users = u; loading = false; });
+    setState(() { rows = r is List ? r : []; users = u; loading = false; auditProblem = problem; });
   }
 
   Future<void> _pick(bool isFrom) async {
@@ -80,10 +89,35 @@ class _AuditScreenState extends State<AuditScreen> {
     if (d != null) { setState(() => isFrom ? from = d : to = d); _load(); }
   }
 
+  /// وقت الفشل بصيغة مقروءة: اليوم والساعة
+  static String whenText(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}');
+    if (d == null) return '—';
+    final l = d.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(l.day)}/${two(l.month)}/${l.year} ${two(l.hour)}:${two(l.minute)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     String d(DateTime? x) => x == null ? 'كل الأيام' : x.toIso8601String().substring(0, 10);
     return Column(children: [
+      // السجل «أفضل مجهود» كان بيبلع أي فشل؛ دلوقتي المالك بيشوفه هنا: السجل ناقص ومحتاج يتصلح
+      if (auditProblem != null) Container(
+        key: const Key('auditProblemLine'),
+        width: double.infinity,
+        color: Brand.danger.withValues(alpha: 0.10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(children: [
+          Icon(Icons.error_outline, size: 18, color: Brand.danger),
+          const SizedBox(width: 8),
+          Expanded(child: Text(
+            'السجل مش بيسجل كل العمليات: آخر محاولة فشلت ${whenText(auditProblem!['at'])} '
+            '(«${actions[auditProblem!['action']] ?? auditProblem!['action']}»). البيع شغال عادي، '
+            'بس السجل ناقص — راجع مساحة القرص، ولو المشكلة فضلت ابعت ملف server.log للدعم الفني.',
+            style: TextStyle(fontSize: 12.5, color: Brand.danger, fontWeight: FontWeight.w600))),
+        ]),
+      ),
       Padding(padding: const EdgeInsets.all(8), child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
         SizedBox(width: 240, child: TextField(
           key: const Key('auditSearch'),

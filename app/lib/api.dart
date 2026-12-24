@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'images.dart';
 
 /// Error carrying the server's Arabic "what happened + how to fix" message.
@@ -149,6 +150,8 @@ class Api {
 
   Future<void> login(String u, String p) async {
     final d = await post('/auth/login', {'username': u, 'password': p});
+    // بنحفظ اسم المستخدم عشان شاشة القفل بالخمول تفتكره وتطلب كلمة السر بس
+    try { (await SharedPreferences.getInstance()).setString('lastUsername', u); } catch (error) { debugPrint('lastUsername save failed: $error'); }
     token = d['token'];
     role = d['role'];
     perms = _permsFrom(d);

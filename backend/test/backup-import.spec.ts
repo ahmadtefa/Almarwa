@@ -32,7 +32,7 @@ describe('restore from a file chosen on disk', () => {
     await app.close();
   });
 
-  it('restores a copy from another machine when audit ids collide with rows that stay', async () => {
+  it('restores a copy from another machine and leaves the log exactly as it was', async () => {
     process.env.BACKUP_DIR = mkdtempSync(join(tmpdir(), 'almarwa-bk-'));
     const m = await Test.createTestingModule({ imports: [AppModule] }).compile();
     const app = m.createNestApplication(); await app.init();
@@ -54,8 +54,10 @@ describe('restore from a file chosen on disk', () => {
     await bk.restore('almarwa-a1-other-machine.json.gz');
     // raw read: the scoped prisma client only sees the current activity, and the kept local row sits on the other one
     const audit = await db.$queryRawUnsafe('SELECT id, detail FROM "AuditLog" ORDER BY id') as any[];
-    expect(audit.find(a => a.id === 1)?.detail).toBe('سطر قديم على الجهاز'); // the colliding file line is skipped, the local row stays
-    expect(audit.some(a => a.detail === 'بيع من نسخة جهاز تاني')).toBe(true); // non-colliding lines are kept
+    // السجل ما بيتلمسش في الاستعادة: الصف المحلي بيفضل زي ما هو، ومفيش صف من الملف بيتدخل —
+    // السجل بيتكتب من البرنامج بس، عشان ملف نسخة ما يقدرش يزوّر أو يمسح سطر
+    expect(audit.find(a => a.id === 1)?.detail).toBe('سطر قديم على الجهاز');
+    expect(audit.some(a => a.detail === 'بيع من نسخة جهاز تاني')).toBe(false);
     await app.close();
   });
 

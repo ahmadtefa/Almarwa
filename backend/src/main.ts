@@ -13,6 +13,7 @@ import { harden } from './hardening';
 import { PrismaService } from './prisma.service';
 import { ensureScaleCodeIndex } from './items/scale-code-index';
 import { PortError, resolvePort } from './common/ports';
+import { planExposure } from './common/exposure';
 import { findTls, lanAddress } from './tls';
 import { ensureSelfSigned } from './self_signed';
 import https from 'node:https';
@@ -38,7 +39,12 @@ async function boot() {
   const web = mountWeb(app);
   if (web && cluster.isPrimary) console.log(`صفحة الويب متاحة من المتصفح على نفس العنوان (${web}).`);
   const port = Number(process.env.PORT ?? 3100);
-  await app.listen(port);
+  // حارس الإتاحة: مفيش سماع على كل الواجهات من غير قرار مكتوب
+  let exposure = 'lan';
+  try { exposure = (await app.get(PrismaService).setting.findUnique({ where: { key: 'networkExposure' } }))?.value ?? 'lan'; } catch { /* أول تشغيل */ }
+  const plan = planExposure(exposure);
+  for (const line of plan.lines) console.log(`EXPOSURE: ${line}`);
+  await app.listen(port, plan.host);
   // الكاميرا في المتصفح محتاجة https. الوضع الحالي بيفضل http زي ما هو، وبنفتح كمان مستمع آمن على بورت
   // تاني لما تكون الشهادة والمفتاح موجودين، فالويندوز واللان مابيتغيّروش.
   // شهادة صاحب المحل هي الأولوية؛ لو مفيش، البرنامج بيعمل واحدة لنفسه (اتعملت قبل ما العمال يبدأوا).

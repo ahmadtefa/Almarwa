@@ -209,7 +209,8 @@ export class BackupService implements OnModuleInit {
     const A = act();
     const from = snap.version === 2 ? Number(snap.activityId) : 1;
     if (from !== A) fail(`النسخة دي بتاعة نشاط تاني${snap.activityName ? ` («${snap.activityName}»)` : ''}، ومش هترجع هنا.`, 'افتح النشاط اللي النسخة بتاعته من القايمة فوق وبعدين ارجّعها. بيانات النشاط الحالي ما اتغيرتش.', 409);
-    const SCOPED_TABLES = TABLES.filter(t => !SHARED.includes(t) && t !== 'Counter');
+    // «سجل العمليات» مش بيتلمس في الاستعادة: لا صفوفه بتتمسح ولا صفوف من الملف بتتدخل — السجل بيفضل زي ما هو
+    const SCOPED_TABLES = TABLES.filter(t => !SHARED.includes(t) && t !== 'Counter' && t !== 'AuditLog');
     try {
       await this.db.$transaction(async tx => {
       // only THIS activity's rows are replaced. Other activities, the users and the settings are not touched.
@@ -236,7 +237,8 @@ export class BackupService implements OnModuleInit {
         // audit ids come from the source machine's single sequence, so a copy from another machine (or from an
         // activity that no longer holds those ids here) can collide with rows this restore keeps; colliding audit
         // lines are informational only, so they are skipped instead of failing the whole restore with a 500.
-        await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) || t === 'AuditLog' ? { data: keep, skipDuplicates: true } : { data: keep });
+        if (t === 'AuditLog') continue; // صفوف السجل اللي في الملف ما بتتدخلش — السجل بيتكتب من البرنامج بس
+        await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) ? { data: keep, skipDuplicates: true } : { data: keep });
       }
       for (const t of ['User', ...SCOPED_TABLES.filter(x => !NO_ID.includes(x))])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
