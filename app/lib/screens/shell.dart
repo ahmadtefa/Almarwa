@@ -23,6 +23,7 @@ import 'parties.dart';
 import 'purchases.dart';
 import 'invoices.dart';
 import 'alerts.dart';
+import 'accounts.dart';
 import '../theme.dart';
 import '../kayan.dart';
 import '../send_attempt.dart';
@@ -242,6 +243,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (api.can('purchase')) (alertCount > 0 ? 'التنبيهات ($alertCount)' : 'التنبيهات', Icons.notification_important_outlined, AlertsScreen(api: api)),
       if (api.can('reports')) ('التقارير', Icons.bar_chart, ReportsScreen(api: api)),
       if (api.can('reports')) ('المصروفات', Icons.payments_outlined, ExpensesScreen(api: api)),
+      // الخزنة والبنك: متقترن بالمروه بتقول إن الحسابات هناك، ومابتفتحش حساب موازي هنا
+      if (api.can('reports')) ('الخزنة والبنك', Icons.savings_outlined, AccountsScreen(api: api, linked: _kayan.state.configured)),
       // a key per kind: without it Flutter reuses the customers screen's state and the suppliers list shows customers
       if (api.can('reports')) ('العملاء', Icons.people_alt_outlined, PartiesScreen(key: const ValueKey('parties-CUSTOMER'), api: api, kind: 'CUSTOMER')),
       if (api.can('reports')) ('الموردون', Icons.local_shipping_outlined, PartiesScreen(key: const ValueKey('parties-SUPPLIER'), api: api, kind: 'SUPPLIER')),

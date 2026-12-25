@@ -164,6 +164,10 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     final lines = <Map<String, dynamic>>[];
     int? supplierId;
     var paySource = 'CREDIT'; // the safe default: everything on the supplier's account
+    int? payAccountId; // خزنة أو بنك مختار للدفع (paySource = ACCOUNT)
+    // الحسابات المتاحة للدفع (خزنة/بنك). من غير صلاحية التقارير الشاشة بتشتغل من غير اختيار حساب.
+    var payAccounts = <dynamic>[];
+    try { final r = await widget.api.get('/accounts'); if (r is Map && r['accounts'] is List) payAccounts = r['accounts'] as List; } on ApiError { payAccounts = []; }
     final paid = TextEditingController();
     final supplierNo = TextEditingController(), charges = TextEditingController(), chargesLabel = TextEditingController();
     DateTime? dueDate;
@@ -176,12 +180,18 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
         content: SizedBox(width: 560, child: Column(mainAxisSize: MainAxisSize.min, children: [
           DropdownButtonFormField<String>(
             key: const Key('pPaySource'), initialValue: paySource, decoration: const InputDecoration(labelText: 'الدفع'),
-            items: const [
-              DropdownMenuItem(value: 'CREDIT', child: Text('آجل على حساب المورد')),
-              DropdownMenuItem(value: 'DRAWER', child: Text('نقدي من درج الوردية')),
-              DropdownMenuItem(value: 'OUTSIDE', child: Text('من برّه الدرج أو بنك')),
+            items: [
+              const DropdownMenuItem(value: 'CREDIT', child: Text('آجل على حساب المورد')),
+              const DropdownMenuItem(value: 'DRAWER', child: Text('نقدي من درج الوردية')),
+              const DropdownMenuItem(value: 'OUTSIDE', child: Text('من برّه الدرج أو بنك')),
+              for (final a in payAccounts.whereType<Map>())
+                DropdownMenuItem(value: 'ACC:${a['id']}', child: Text('من ${a['name']} (${a['typeName']}) — رصيد ${fmtMoney(a['balancePiasters'] ?? 0)}')),
             ],
-            onChanged: (v) => setD(() => paySource = v ?? 'CREDIT'),
+            onChanged: (v) => setD(() {
+              final value = v ?? 'CREDIT';
+              if (value.startsWith('ACC:')) { paySource = 'ACCOUNT'; payAccountId = int.tryParse(value.substring(4)); }
+              else { paySource = value; payAccountId = null; }
+            }),
           ),
           const SizedBox(height: 8),
           DropdownButtonFormField<int?>(
@@ -285,6 +295,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             }
             final r = await guard(ctx, () => widget.api.post('/purchases', {
               'supplierId': supplierId, 'paidPiasters': paidP, 'paySource': paySource,
+              if (payAccountId != null) 'paidFromAccountId': payAccountId,
               'supplierInvoiceNo': supplierNo.text.trim(), 'chargesPiasters': ch, 'chargesLabel': chargesLabel.text.trim(),
               if (dueDate != null) 'dueDate': '${dueDate!.year}-${dueDate!.month.toString().padLeft(2, '0')}-${dueDate!.day.toString().padLeft(2, '0')}',
               'lines': [for (final l in lines) {'itemId': l['itemId'], 'qty': l['qty'], 'costPiasters': l['costPiasters'], 'lineDiscountPiasters': l['lineDiscountPiasters'] ?? 0}],
@@ -313,7 +324,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
         if (p['dueDate'] != null) Text('تاريخ الاستحقاق: ${'${p['dueDate']}'.substring(0, 10)}'),
         if (((p['chargesPiasters'] as int?) ?? 0) > 0) Text('مصاريف مضافة${(p['chargesLabel'] ?? '').toString().isEmpty ? '' : ' (${p['chargesLabel']})'}: ${fmtMoney(p['chargesPiasters'])}'),
         Text('الإجمالي: ${fmtMoney(p['totalPiasters'])}  -  المدفوع: ${fmtMoney(p['paidPiasters'])}  -  الباقي: ${fmtMoney(p['creditPiasters'])}'),
-        Text('الدفع: ${'${p['paySource']}' == 'DRAWER' ? 'نقدي من درج الوردية' : '${p['paySource']}' == 'CREDIT' ? 'آجل على حساب المورد' : 'من برّه الدرج أو بنك'}'),
+        Text('الدفع: ${'${p['paySource']}' == 'DRAWER' ? 'نقدي من درج الوردية' : '${p['paySource']}' == 'CREDIT' ? 'آجل على حساب المورد' : '${p['paySource']}' == 'ACCOUNT' ? 'من حساب (خزنة/بنك)' : 'من برّه الدرج أو بنك'}'),
         if ('${p['status']}' != 'POSTED') Text(_status('${p['status']}'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
         if (p['voidReason'] != null) Text('سبب الإلغاء: ${p['voidReason']}'),
         const Divider(),

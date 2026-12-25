@@ -49,6 +49,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     int? cat;
     final amount = TextEditingController(), note = TextEditingController();
     var drawer = false;
+    int? payAccountId; // مصروف من خزنة أو بنك
+    var payAccounts = <dynamic>[];
+    try { final r = await widget.api.get('/accounts'); if (r is Map && r['accounts'] is List) payAccounts = r['accounts'] as List; } on ApiError { payAccounts = []; }
     var date = DateTime.now();
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: const Text('مصروف جديد'),
@@ -74,6 +77,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         }),
         CheckboxListTile(key: const Key('expDrawer'), contentPadding: EdgeInsets.zero, value: drawer, onChanged: (v) => setD(() => drawer = v ?? false),
             title: const Text('اتدفع من درج الكاش'), subtitle: const Text('بيتخصم من الفلوس المتوقعة في الدرج عند قفل الوردية')),
+        if (payAccounts.isNotEmpty) DropdownButtonFormField<int?>(
+          key: const Key('expAcc'),
+          initialValue: payAccountId,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'أو من خزنة / بنك'),
+          items: [const DropdownMenuItem<int?>(value: null, child: Text('مش من حساب')),
+            for (final a in payAccounts.whereType<Map>())
+              DropdownMenuItem<int?>(value: a['id'] as int, child: Text('${a['name']} (${a['typeName']}) — ${fmtMoney(a['balancePiasters'] ?? 0)}'))],
+          onChanged: (v) => setD(() { payAccountId = v; if (v != null) drawer = false; }),
+        ),
       ]))),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -84,7 +97,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     final p = parseMoney(amount.text);
     if (cat == null) { toast(context, 'اختار نوع المصروف.', error: true); return; }
     if (p == null || p <= 0) { toast(context, 'المبلغ غير صحيح. اكتب أرقام فقط مثل 250 أو 250.50.', error: true); return; }
-    final r = await guard(context, () => widget.api.post('/expenses', {'categoryId': cat, 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer, 'date': _d(date)}));
+    final r = await guard(context, () => widget.api.post('/expenses', {'categoryId': cat, 'amountPiasters': p, 'note': note.text, 'fromDrawer': drawer, 'date': _d(date),
+      if (payAccountId != null) 'paidFromAccountId': payAccountId}));
     if (r != null) { toast(context, 'اتسجل المصروف.'); _load(); }
   }
 
