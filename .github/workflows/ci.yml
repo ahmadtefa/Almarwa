@@ -460,6 +460,19 @@ jobs:
             $cashOnCust = Invoke-RestMethod -Method Post -Uri http://localhost:3100/sales -Headers $h -ContentType 'application/json' -Body (@{ partyId = $cust.id; lines = @(@{ itemId = $ids[2]; qty = 1 }); cashPiasters = 4200 } | ConvertTo-Json -Depth 8)
             Write-Host "ok  cash invoice $($cashOnCust.number) on the instalment customer"
           } catch { Write-Host "cash invoice on customer failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
+          # الخزنة والبنك: خزنة وحساب بنكي وحركاتهم وتحويل بينهم، عشان اللقطة توريهم
+          # برصيد وحركة مش صفحة فاضية. الحسابات بقت جزء من النسخة الاحتياطية، فالسيد لازم يغطيها.
+          try {
+            $safeAcc = Invoke-RestMethod -Method Post -Uri http://localhost:3100/accounts -Headers $h -ContentType 'application/json' -Body (@{ type = 'SAFE'; name = 'خزنة المحل' } | ConvertTo-Json)
+            $bankAcc = Invoke-RestMethod -Method Post -Uri http://localhost:3100/accounts -Headers $h -ContentType 'application/json' -Body (@{ type = 'BANK'; name = 'البنك الأهلي — حساب المحل' } | ConvertTo-Json)
+            Invoke-RestMethod -Method Post -Uri "http://localhost:3100/accounts/$($safeAcc.id)/move" -Headers $h -ContentType 'application/json' -Body (@{ direction = 'IN'; amountPiasters = 500000; reason = 'رأس المال الافتتاحي' } | ConvertTo-Json) | Out-Null
+            Invoke-RestMethod -Method Post -Uri "http://localhost:3100/accounts/$($safeAcc.id)/move" -Headers $h -ContentType 'application/json' -Body (@{ direction = 'OUT'; amountPiasters = 125000; reason = 'مصاريف نقل البضاعة' } | ConvertTo-Json) | Out-Null
+            Invoke-RestMethod -Method Post -Uri "http://localhost:3100/accounts/$($bankAcc.id)/move" -Headers $h -ContentType 'application/json' -Body (@{ direction = 'IN'; amountPiasters = 200000; reason = 'إيداع شيك من عميل' } | ConvertTo-Json) | Out-Null
+            Invoke-RestMethod -Method Post -Uri "http://localhost:3100/accounts/transfer" -Headers $h -ContentType 'application/json' -Body (@{ fromAccountId = $safeAcc.id; toAccountId = $bankAcc.id; amountPiasters = 100000; reason = 'توريد نقدية للبنك'; date = (Get-Date).ToString('yyyy-MM-dd') } | ConvertTo-Json) | Out-Null
+            $accList = (Invoke-RestMethod http://localhost:3100/accounts -Headers $h).accounts
+            Write-Host "ok  accounts seeded: $($accList.Count) accounts, safe $($safeAcc.id) / bank $($bankAcc.id)"
+            foreach ($a in $accList) { Write-Host "     $($a.typeName) «$($a.name)» = $($a.balancePiasters) piasters" }
+          } catch { Write-Host "accounts seed failed: $($_.ErrorDetails.Message) $($_.Exception.Message)" }
           # Both proof steps use the exact credentials that succeeded in this test shop.
           @("PROOF_USER=$proofUser", "PROOF_PASS=$proofPass") | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "seeded 3 items, two customers with a code and an address, an instalment sale, a credit sale, payments and a return, and a cashier"

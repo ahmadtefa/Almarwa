@@ -207,6 +207,31 @@ void main() {
 
     await fourScreens('');
 
+    // ---- الخزنة والبنك: الحسابات برصيدها وأزرارها، وكشف واحد منهم مفتوح تحت الكروت
+    await openPage('الخزنة والبنك', Icons.savings_outlined, find.byKey(const Key('accAdd')));
+    await _shot(tester, 'accounts');
+    final accCard = find.byWidgetPredicate((w) {
+      final k = w.key;
+      return k is ValueKey<String> && k.value.startsWith('acc-');
+    });
+    if (accCard.evaluate().isNotEmpty) {
+      final k = tester.widget(accCard.first).key as ValueKey<String>;
+      final accId = k.value.substring('acc-'.length);
+      final stmtBtn = find.byKey(Key('accStatement-$accId'));
+      if (stmtBtn.evaluate().isNotEmpty) {
+        await tester.ensureVisible(stmtBtn.first);
+        await tester.pumpAndSettle(const Duration(seconds: 1));
+        await tester.tap(stmtBtn.first, warnIfMissed: false);
+        final shown = await _waitFor(tester, find.byKey(const Key('accStatement')), seconds: 20);
+        await _shot(tester, 'account-statement');
+        stdout.writeln('[shot] account statement opened = $shown');
+      } else {
+        stdout.writeln('[shot] no statement button on account $accId');
+      }
+    } else {
+      stdout.writeln('[shot] no account cards on the screen');
+    }
+
     // ---- كشف حساب العملاء على الورق، من نفس البيانات اللي على الشاشة
     await _customerStatementPaper();
     // ---- فاتورة في قسمين ببراندين مختلفين
