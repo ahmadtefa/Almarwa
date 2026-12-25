@@ -136,6 +136,36 @@ describe('accounts: safe and bank', () => {
     expect(sMoves[0].reason).toContain('وردية');
   });
 
+  it('الخزنة والبنك اللي بيتودع فيهم عند القفل بيتحددوا من الإعدادات، والاختيار بيتنفّذ', async () => {
+    // خزنة تانية وحساب بنكي تاني: القفل لازم يودع في اللي اتختار مش في الأول
+    const secondSafe = (await post('/accounts', { type: 'SAFE', name: 'خزنة الفرع' }).expect(201)).body;
+    const secondBank = (await post('/accounts', { type: 'BANK', name: 'بنك القاهرة' }).expect(201)).body;
+    await request(h()).put('/settings').set(auth()).send({ shiftCloseSafeId: String(secondSafe.id), shiftCloseBankId: String(secondBank.id) }).expect(200);
+    const saved = (await get('/settings').expect(200)).body;
+    expect(String(saved.shiftCloseSafeId)).toBe(String(secondSafe.id));
+    expect(String(saved.shiftCloseBankId)).toBe(String(secondBank.id));
+
+    const item = (await get('/items?limit=10').expect(200)).body[0];
+    await post('/shift/open', { floatPiasters: 0 }).expect(201);
+    await post('/sales', { lines: [{ itemId: item.id, qty: 1 }], cashPiasters: 700, cardPiasters: 300 }).expect(201);
+    const summary = (await get('/shift/summary').expect(200)).body;
+    const first = await safe();
+    const firstBefore = first.balancePiasters;
+    await post('/shift/close', { countedPiasters: summary.expectedPiasters }).expect(201);
+
+    const second = (await get('/accounts').expect(200)).body.accounts.find((a: any) => a.id === secondSafe.id);
+    const bank2 = (await get('/accounts').expect(200)).body.accounts.find((a: any) => a.id === secondBank.id);
+    expect(second.balancePiasters).toBe(summary.expectedPiasters); // الخزنة المختارة
+    expect(bank2.balancePiasters).toBe(300); // الحساب البنكي المختار
+    expect((await safe()).balancePiasters).toBe(firstBefore); // والخزنة الأولى مالمستهاش
+  });
+
+  it('اختيار حساب مش موجود أو من نوع غلط بيترفض', async () => {
+    const b = await bank();
+    const bad = await request(h()).put('/settings').set(auth()).send({ shiftCloseSafeId: String(b.id) }).expect(400);
+    expect(bad.body.message).toContain('مش موجود');
+  });
+
   it('حذف حساب عليه حركات بيترفض، وتغيير الاسم مايكسرش ربط الحركات', async () => {
     const s = await safe();
     const del = await request(h()).delete(`/accounts/${s.id}`).set(auth()).expect(409);

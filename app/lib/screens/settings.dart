@@ -119,6 +119,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// الإتاحة: «lan» شبكة المحل، «local» الجهاز ده بس
   String exposure = 'lan';
   String idleMinutes = '30';
+  /// الخزنة والبنك: إيداع عند قفل الوردية، وفي أنهي حساب
+  bool closeDeposits = true;
+  int? closeSafeId, closeBankId;
+  List<dynamic> payAccounts = [];
   // «مسجل في القيمة المضافة» decides whether tax is computed at all; the rate is kept while it is off.
   bool vatRegistered = false;
   // The cashier's discount ceiling: no limit, a percentage, or a money amount.
@@ -145,7 +149,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  void initState() { super.initState(); _load(); _loadLan(); _loadTiers(); }
+  void initState() { super.initState(); _load(); _loadLan(); _loadTiers(); _loadAccounts(); }
+
+  /// حسابات الخزنة والبنك للاختيار منها (بتتعمل لوحدها أول مرة من شاشة الخزنة والبنك).
+  Future<void> _loadAccounts() async {
+    try {
+      final r = await widget.api.get('/accounts');
+      if (mounted && r is Map && r['accounts'] is List) setState(() => payAccounts = r['accounts'] as List);
+    } on ApiError { /* مش متاح دلوقتي: الخيارات تفضل فاضية */ }
+  }
 
   Future<void> _load() async {
     final s = await guard(context, () => widget.api.get('/settings'));
@@ -158,7 +170,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     server.text = su ?? widget.api.baseUrl;
     logo = lg?['data'] as String?; logoBytes = decodeLogo(logo);
     setState(() {
-      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0'; exposure = '${s['networkExposure'] ?? 'lan'}'; idleMinutes = '${s['sessionIdleMinutes'] ?? '30'}'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
+      if (s != null) { seesDrawer = s['cashierSeesDrawer'] != '0';
+        closeDeposits = '${s['shiftCloseDeposits'] ?? '1'}' != '0';
+        closeSafeId = int.tryParse('${s['shiftCloseSafeId'] ?? ''}');
+        closeBankId = int.tryParse('${s['shiftCloseBankId'] ?? ''}'); exposure = '${s['networkExposure'] ?? 'lan'}'; idleMinutes = '${s['sessionIdleMinutes'] ?? '30'}'; shop.text = s['shopName']; footer.text = s['receiptFooter']; disc.text = s['maxDiscountPct']; addr.text = s['shopAddress'] ?? ''; phone.text = s['shopPhone'] ?? ''; retMax.text = fmtMoney(int.tryParse('${s['cashierReturnMaxPiasters']}') ?? 50000).replaceAll(',', ''); retHours.text = '${s['returnWindowHours']}'; vat.text = '${s['vatPct'] ?? '0'}';
         vatRegistered = s['vatRegistered'] == '1';
         discMode = '${s['maxDiscountMode'] ?? 'NONE'}';
         discAmount.text = fmtMoney(int.tryParse('${s['maxDiscountAmountPiasters']}') ?? 0).replaceAll(',', '');
@@ -498,6 +513,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final r = await guard(context, () => widget.api.put('/settings', {'cashierSeesDrawer': v ? '1' : '0'}));
         if (r != null && mounted) setState(() => seesDrawer = v);
       }),
+      // الخزنة والبنك: بيتودع فيهم تلقائيًا عند قفل الوردية، وفي أنهي حساب
+      SwitchListTile(
+        key: const Key('shiftCloseDeposits'),
+        title: const Text('إيداع الفلوس في الخزنة والبنك عند قفل الوردية'),
+        subtitle: const Text('الكاش اللي اتعد في الدرج بيروح الخزنة، وإجمالي الفيزا بيروح الحساب البنكي. مقفول = الفلوس تفضل في الدرج.'),
+        value: closeDeposits,
+        onChanged: (v) async {
+          final r = await guard(context, () => widget.api.put('/settings', {'shiftCloseDeposits': v ? '1' : '0'}));
+          if (r != null && mounted) setState(() => closeDeposits = v);
+        },
+      ),
+      if (closeDeposits) ...[
+        ListTile(
+          key: const Key('shiftCloseSafe'),
+          title: const Text('الخزنة اللي بيتودع فيها الكاش'),
+          subtitle: Text(payAccounts.where((a) => '${a['type']}' == 'SAFE').isEmpty
+            ? 'مفيش خزنة لسه — اعملها من شاشة «الخزنة والبنك».'
+            : 'الكاش اللي في الدرج بيروح الخزنة دي عند القفل.'),
+          trailing: DropdownButton<int?>(
+            value: payAccounts.where((a) => '${a['type']}' == 'SAFE' && a['id'] == closeSafeId).isEmpty ? null : closeSafeId,
+            hint: const Text('اختار خزنة'),
+            items: [for (final a in payAccounts.where((a) => '${a['type']}' == 'SAFE'))
+              DropdownMenuItem<int?>(value: a['id'] as int, child: Text('${a['name']}'))],
+            onChanged: (v) async {
+              final r = await guard(context, () => widget.api.put('/settings', {'shiftCloseSafeId': v == null ? '' : '$v'}));
+              if (r != null && mounted) setState(() => closeSafeId = v);
+            },
+          ),
+        ),
+        ListTile(
+          key: const Key('shiftCloseBank'),
+          title: const Text('الحساب البنكي اللي بتتودع فيه الفيزا'),
+          subtitle: Text(payAccounts.where((a) => '${a['type']}' == 'BANK').isEmpty
+            ? 'مفيش حساب بنكي لسه — اعمله من شاشة «الخزنة والبنك».'
+            : 'إجمالي الفيزا بيروح الحساب ده عند القفل.'),
+          trailing: DropdownButton<int?>(
+            value: payAccounts.where((a) => '${a['type']}' == 'BANK' && a['id'] == closeBankId).isEmpty ? null : closeBankId,
+            hint: const Text('اختار بنك'),
+            items: [for (final a in payAccounts.where((a) => '${a['type']}' == 'BANK'))
+              DropdownMenuItem<int?>(value: a['id'] as int, child: Text('${a['name']}'))],
+            onChanged: (v) async {
+              final r = await guard(context, () => widget.api.put('/settings', {'shiftCloseBankId': v == null ? '' : '$v'}));
+              if (r != null && mounted) setState(() => closeBankId = v);
+            },
+          ),
+        ),
+      ],
       SwitchListTile(
         key: const Key('networkExposure'),
         title: const Text('الإتاحة على شبكة المحل'),

@@ -10,7 +10,9 @@ import { forgetIdleCache } from '../auth/sessions';
 // «مسجل في القيمة المضافة» (vatRegistered) decides whether tax is computed at all; the rate lives
 // in vatPct so turning registration off and on again does not lose it. The cashier's discount
 // ceiling is a mode plus one number: no limit (the default), a percentage, or a money amount.
-const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', labelCodeLen: '6', sessionIdleMinutes: '30', networkExposure: 'lan', ...SCALE_DEFAULTS, ...PRICE_DEFAULTS };
+const DEFAULTS: Record<string, string> = { shopName: 'المحل', receiptFooter: 'شكراً لزيارتكم', maxDiscountMode: 'NONE', maxDiscountPct: '10', maxDiscountAmountPiasters: '0', shopAddress: '', shopPhone: '', cashierReturnMaxPiasters: '50000', returnWindowHours: '24', cashierSeesDrawer: '1', drawerAutoOpen: '0', minMarginPct: '10', drawerPrinter: '', vatRegistered: '0', vatPct: '0', backupExternalDir: '', labelCodeLen: '6', sessionIdleMinutes: '30', networkExposure: 'lan',
+  // الخزنة والبنك: إيداع تلقائي عند قفل الوردية، وفي أنهي حساب
+  shiftCloseDeposits: '1', shiftCloseSafeId: '', shiftCloseBankId: '', ...SCALE_DEFAULTS, ...PRICE_DEFAULTS };
 
 /** The discount ceiling every caller reads the same way: an explicit mode wins; a shop that saved a
  *  percentage before the mode existed keeps its percentage; a shop that never set anything has no limit. */
@@ -106,6 +108,14 @@ export class SettingsController {
     // الإتاحة: «lan» = شبكة المحل، «local» = الجهاز ده بس
     if (b.networkExposure !== undefined && !['lan', 'local'].includes(String(b.networkExposure)))
       fail('اختيار «الإتاحة» غير صحيح.', 'اختار «شبكة المحل» أو «الجهاز ده بس» من شاشة الإعدادات.');
+    // الخزنة والبنك: الحساب المختار لازم يكون موجود ونوعه صح
+    if (b.shiftCloseDeposits !== undefined && !['0', '1'].includes(String(b.shiftCloseDeposits)))
+      fail('اختيار «الإيداع عند قفل الوردية» غير صحيح.', 'افتح الخيار أو اقفله من شاشة الإعدادات.');
+    for (const [k, type, what] of [['shiftCloseSafeId', 'SAFE', 'الخزنة'], ['shiftCloseBankId', 'BANK', 'الحساب البنكي']] as const) {
+      if (b[k] === undefined || String(b[k]) === '') continue;
+      const acc = await this.db.moneyAccount.findFirst({ where: { id: Number(b[k]) || 0, type, active: true } });
+      if (!acc) fail(`${what} المختار مش موجود.`, 'اختار حساب من القايمة، أو سيبها فاضية واعمل حساب من شاشة «الخزنة والبنك».');
+    }
     if (b.labelCodeLen !== undefined && !['6', '8', '13'].includes(String(b.labelCodeLen)))
       fail('طول باركود الملصق غير صحيح.', 'اختار 6 أو 8 أو 13 رقم.');
     if (b.maxDiscountMode !== undefined && !['NONE', 'PCT', 'AMOUNT'].includes(String(b.maxDiscountMode))) fail('اختيار «أقصى خصم للكاشير» غير صحيح.', 'اختار «بدون حد» أو «نسبة» أو «مبلغ» من شاشة الإعدادات.');
