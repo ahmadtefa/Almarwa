@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseIntPipe, Post, Req } from '@nestjs/c
 import { PrismaService } from '../prisma.service';
 import { Need } from '../auth/guard';
 import { fail } from '../common/errors';
+import { activityIdOrNull } from '../common/activity-context';
 
 /** Reorder alerts: what reached its minimum and still needs ordering. An alert closes only by a purchase or a reasoned dismissal. */
 @Need('purchase')
@@ -21,9 +22,37 @@ export class AlertsController {
     return out;
   }
 
-  /** التنبيهات مقسومة نوعين: OUT = صنف خلص من المخزون (نواقص)، LOW = وصل حد الطلب لسه فيه منه. */
-  @Get() async open() {
-    const alerts = await this.db.stockAlert.findMany({ where: { resolvedAt: null }, orderBy: { createdAt: 'asc' }, include: { item: true } });
+  /**
+   * مفتاح ثابت لكل تنبيه: الصنف أو القسط. «مسح الكل» بيحفظ المفاتيح دي، والتنبيه بيفضل مخفي
+   * لحد ما حالته تتغيّر (الصنف يتعمّر ويرجع ينقص تاني) — ساعتها المفتاح يكون اتشال ويرجع يظهر.
+   */
+  private alertKey(r: any): string {
+    if (r.kind === 'INSTALLMENT') return `inst:${r.id}`;
+    return `item:${r.item?.id ?? r.id}`;
+  }
+
+  private clearedSettingKey(): string { return `alertsCleared:${activityIdOrNull() ?? 1}`; }
+
+  /** المفاتيح اللي اتقفلت بـ«مسح الكل» ولسه حالتها زي ما هي. */
+  private async clearedKeys(): Promise<string[]> {
+    try {
+      const r = await this.db.setting.findUnique({ where: { key: this.clearedSettingKey() } });
+      const list = JSON.parse(r?.value ?? '[]');
+      return Array.isArray(list) ? list.filter((k: any) => typeof k === 'string') : [];
+    } catch { return []; }
+  }
+
+  private async putClearedKeys(keys: string[]) {
+    const key = this.clearedSettingKey();
+    const value = JSON.stringify(keys);
+    await this.db.setting.upsert({ where: { key }, create: { key, value }, update: { value } });
+  }
+
+  /** التنبيهات المفتوحة كلها قبل أي مسح: النواقص، حد الطلب، والأقساط المتأخرة. */
+  private async compose() {
+    // تنبيه مفتوح لصنف بقى فوق حد الطلب (اتعمّر) مش تنبيه: بيختفي من الشاشة، ويرجع لو نقص تاني
+    const openAlerts = await this.db.stockAlert.findMany({ where: { resolvedAt: null }, orderBy: { createdAt: 'asc' }, include: { item: true } });
+    const alerts = openAlerts.filter(a => a.item.active && (a.item.stock <= 0 || a.item.stock <= a.item.minStock));
     const rows = await this.withDetails(alerts);
     // صنف كان في المحل وخلص ومفيش عليه تنبيه مفتوح (مثال: حد الطلب صفر) لسه لازم يظهر في النواقص عشان يتعمّر.
     // الصنف اللي لسه ما دخلش المخزن أصلاً مش «ناقص»: بيتجاهل لحد أول استلام.
@@ -46,9 +75,38 @@ export class AlertsController {
     const inst = late.map(i => ({ id: i.id, createdAt: i.dueAt, kind: 'INSTALLMENT', item: null, stock: 0, minStock: 0, suggestedQty: 0,
       supplierId: null, supplierName: null, partyId: i.plan.partyId, partyName: i.plan.party.name, phone: i.plan.party.phone,
       amountPiasters: i.amountPiasters, dueAt: i.dueAt, seq: i.seq }));
-    const all = [...rows, ...extra, ...inst];
-    const out = all.filter(r => r.kind === 'OUT').length;
-    return { count: all.length, counts: { out, low: all.filter(r => r.kind === 'LOW').length, installment: inst.length }, rows: all };
+    return [...rows, ...extra, ...inst];
+  }
+
+  /**
+   * التنبيهات اللي على الشاشة: OUT = صنف خلص من المخزون (نواقص)، LOW = وصل حد الطلب لسه فيه منه.
+   * اللي اتقفل بـ«مسح الكل» مش بيرجع مع تحديث ولا إعادة فتح، وبيترجع بس لما حالته تتغيّر.
+   */
+  @Get() async open() {
+    const all = await this.compose();
+    const cleared = new Set(await this.clearedKeys());
+    const rows = cleared.size ? all.filter(r => !cleared.has(this.alertKey(r))) : all;
+    // الأصناف اللي بقت تمام: مفتاحها بيتشال من المسح، فلو نقصت تاني تظهر من جديد
+    const live = new Set(all.map(r => this.alertKey(r)));
+    const kept = [...cleared].filter(k => live.has(k));
+    if (kept.length !== cleared.size) await this.putClearedKeys(kept);
+    const out = rows.filter(r => r.kind === 'OUT').length;
+    return { count: rows.length, counts: { out, low: rows.filter(r => r.kind === 'LOW').length,
+      installment: rows.filter(r => r.kind === 'INSTALLMENT').length }, rows };
+  }
+
+  /**
+   * «مسح الكل»: التنبيهات المفتوحة كلها تختفي، والجرس يرجع صفر.
+   * مابيتمسحش أي بيانات: الصنف رصيده زي ما هو، والقسط لسه على العميل — اللي بيتشال هو التنبيه بس،
+   * وبيرجع لو حالته اتغيّرت (اتعمّر ونقص تاني، أو قسط جديد اتأخر).
+   */
+  @Post('clear') async clear() {
+    const all = await this.compose();
+    const already = new Set(await this.clearedKeys());
+    const visible = all.filter(r => !already.has(this.alertKey(r)));
+    if (!visible.length) return { cleared: 0 };
+    await this.putClearedKeys([...new Set([...already, ...visible.map(r => this.alertKey(r))])]);
+    return { cleared: visible.length };
   }
 
   /** Closed alerts: ordered (with the purchase number) or dismissed (with who, when and why). */

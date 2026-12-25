@@ -47,6 +47,16 @@ class _AlertsScreenState extends State<AlertsScreen> {
     if (mounted) setState(() { open = ((r as Map?)?['rows'] as List?) ?? []; history = (hst as List?) ?? []; loyaltyEvents = tiers; busy = false; });
   }
 
+  /// «مسح الكل»: كل التنبيهات المفتوحة تختفي، واللي يجي بعد كده بس هو اللي يظهر.
+  /// اللي بيتشال هو التنبيه مش البيانات: الصنف رصيده زي ما هو والقسط لسه على العميل،
+  /// والتنبيه بيرجع لو حالته اتغيّرت (الصنف اتعمّر ونقص تاني، أو قسط جديد اتأخر).
+  Future<void> _clearAll() async {
+    final r = await guard(context, () => widget.api.post('/alerts/clear', {}));
+    if (r == null || !mounted) return;
+    widget.api.dataVersion.value++; // القايمة والجرس في الشريط يقرأوا العدد الجديد
+    if (mounted) toast(context, 'اتمسحت التنبيهات. الجديد بس هو اللي هيظهر.');
+  }
+
   Future<void> _dismiss(Map<String, dynamic> a) async {
     final reason = await ask(context, 'إخفاء تنبيه «${a['item']['name']}»', label: 'السبب (إجباري) - مثال: الصنف اتوقف');
     if (reason == null || !mounted) return;
@@ -68,6 +78,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
           Text('مركز التنبيهات', style: Theme.of(context).textTheme.titleMedium),
           Text('نواقص ${shortages.length}  -  وصلت حد الطلب ${lows.length}${installments.isNotEmpty ? '  -  أقساط متأخرة ${installments.length}' : ''}', key: const Key('alertsCounts'), style: Theme.of(context).textTheme.bodySmall),
         ])),
+        // «مسح الكل»: بضغطة واحدة التنبيهات المفتوحة تختفي والجرس يرجع صفر
+        TextButton.icon(key: const Key('alertsClearAll'), onPressed: open.isEmpty ? null : _clearAll,
+          icon: const Icon(Icons.clear_all), label: const Text('مسح الكل')),
         TextButton.icon(key: const Key('alertsHistoryBtn'), onPressed: () => setState(() => showHistory = !showHistory),
           icon: const Icon(Icons.history), label: Text(showHistory ? 'التنبيهات المفتوحة' : 'المقفولة')),
       ]),
