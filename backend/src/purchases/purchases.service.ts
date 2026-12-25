@@ -6,13 +6,15 @@ import { fail } from '../common/errors';
 import { marginSettings, repriceAfterCost } from '../common/reprice';
 import { autoPrice } from '../common/pricing';
 import { lineAmount } from '../common/money';
+import { AccountsService } from '../accounts/accounts.service';
 
-export type PaySource = 'DRAWER' | 'OUTSIDE' | 'CREDIT';
+export type PaySource = 'DRAWER' | 'OUTSIDE' | 'CREDIT' | 'ACCOUNT';
 export interface PurchaseInput {
   supplierId?: number;
   note?: string;
   paidPiasters?: number;
   paySource?: PaySource; // where the paid money came from; omitted = OUTSIDE when something is paid, CREDIT when nothing is
+  paidFromAccountId?: number; // الخزنة أو البنك اللي اتدفعت منه (مع paySource = ACCOUNT)
   supplierInvoiceNo?: string; // the paper invoice's own number
   dueDate?: string; // yyyy-mm-dd, when the rest is due
   chargesPiasters?: number; // freight or other charges added to the invoice
@@ -24,7 +26,7 @@ const pad8 = (n: number) => String(n).padStart(8, '0');
 
 @Injectable()
 export class PurchasesService {
-  constructor(private db: PrismaService, private stock: StockService) {}
+  constructor(private db: PrismaService, private stock: StockService, private accounts: AccountsService) {}
 
   /** Gapless number per counter name, serialised by a row lock. */
   private async nextNumber(tx: any, name: string) {
@@ -128,12 +130,14 @@ export class PurchasesService {
         if (isNaN(dueDate.getTime())) fail('تاريخ الاستحقاق غير صحيح.', 'اختار التاريخ من التقويم.');
       }
       const total = lines.reduce((a, l) => a + l.amountPiasters, 0) + charges;
-      const src: PaySource = input.paySource === 'DRAWER' || input.paySource === 'CREDIT' ? input.paySource
+      const fromAccount = input.paidFromAccountId != null ? Number(input.paidFromAccountId) : null;
+      const src: PaySource = fromAccount ? 'ACCOUNT'
+        : input.paySource === 'DRAWER' || input.paySource === 'CREDIT' ? input.paySource
         : input.paySource === 'OUTSIDE' ? 'OUTSIDE'
         // a shop types the goods first and the money later: an empty paid amount is a full credit (آجل),
         // and only a number the user wrote makes it cash. An explicit source still wins.
         : (input.paidPiasters ?? 0) > 0 ? 'OUTSIDE' : 'CREDIT';
-      if (src === 'CREDIT' && (input.paidPiasters ?? 0) > 0) fail('اخترت آجل ومع كده كتبت مبلغ مدفوع.', 'خلي المدفوع فاضي (صفر)، أو غيّر المصدر لـ«من الدرج» أو «من برّه الدرج».');
+      if (src === 'CREDIT' && (input.paidPiasters ?? 0) > 0) fail('اخترت آجل ومع كده كتبت مبلغ مدفوع.', 'خلي المدفوع فاضي (صفر)، أو غيّر المصدر لـ«من الدرج» أو «من برّه الدرج» أو حساب من الخزنة/البنك.');
       const paid = src === 'CREDIT' ? 0 : (input.paidPiasters ?? total);
       if (!Number.isInteger(paid) || paid < 0 || paid > total) fail('المدفوع غير صحيح.', 'المدفوع من صفر لحد إجمالي الفاتورة. الباقي بينزل على حساب المورد.');
       const credit = total - paid;
@@ -153,9 +157,14 @@ export class PurchasesService {
       const note = (input.note ?? '').trim().slice(0, 200) || null;
       const number = await this.nextNumber(tx, `purchase:${act()}`);
       const purchase = await tx.purchase.create({ data: { activityId: act(), 
-        number, supplierId: supplierId ?? null, userId, totalPiasters: total, paidPiasters: paid, creditPiasters: credit, paySource: src, shiftId: shiftId ?? null, note,
+        number, supplierId: supplierId ?? null, userId, totalPiasters: total, paidPiasters: paid, creditPiasters: credit, paySource: src,
+        paidFromAccountId: src === 'ACCOUNT' ? fromAccount : null, shiftId: shiftId ?? null, note,
         supplierInvoiceNo, dueDate, chargesPiasters: charges, chargesLabel,
         lines: { create: lines.map(({ item, ...rest }) => rest) } }, include: { lines: { include: { item: { select: { name: true, unitType: true } } } } } });
+      // مدفوعة من الخزنة أو البنك: المبلغ ينزل من رصيد الحساب جوه نفس المعاملة،
+      // ولو الرصيد مش كفاية الفاتورة كلها بتترجع (مافيش بضاعة ولا فلوس اتسجلت)
+      if (src === 'ACCOUNT' && fromAccount && paid > 0)
+        await this.accounts.draw(tx, fromAccount, paid, `فاتورة شراء ${pad8(number)}`, 'PURCHASE', purchase.id, userId);
       for (const l of [...lines].sort((a, b) => a.itemId - b.itemId))
         await this.receiveWithCost(tx, l.item, l.qty, this.landedUnit(lines, charges, l), userId, `فاتورة شراء ${pad8(number)}`);
       // أول مورد يتشرى منه صنف بيبقى «المورد المعتاد» له (لو لسه ملوش مورد)
@@ -244,6 +253,9 @@ export class PurchasesService {
         if (l.item.stock < l.qty) fail(`مينفعش إلغاء الفاتورة: «${l.item.name}» اتباع منه (الرصيد ${l.item.stock} والفاتورة ${l.qty}).`, 'سجّل مرتجع شراء بالكمية اللي لسه متباعش بدل الإلغاء.');
       for (const l of [...p!.lines].sort((a, b) => a.itemId - b.itemId))
         await this.returnWithCost(tx, l.item, l.qty, this.landedUnit(p!.lines, p!.chargesPiasters, l), userId, `إلغاء فاتورة شراء ${pad8(number)}`);
+      // اتلغت: اللي اتدفع منها بيرجع لنفس الحساب اللي اتدفعت منه
+      if (p!.paySource === 'ACCOUNT' && p!.paidFromAccountId != null && p!.paidPiasters > 0)
+        await this.accounts.deposit(tx, p!.paidFromAccountId, p!.paidPiasters, `إلغاء فاتورة شراء ${pad8(number)}`, 'PURCHASE', p!.id, userId);
       if (p!.supplierId && p!.creditPiasters > 0)
         await tx.partyEntry.create({ data: { activityId: act(),  partyId: p!.supplierId, at: new Date(), kind: 'PURCHASE_RETURN', amountPiasters: p!.creditPiasters, note: `إلغاء فاتورة شراء ${pad8(number)}`, userId } });
       return tx.purchase.update({ where: { id: p!.id }, data: { status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId } });

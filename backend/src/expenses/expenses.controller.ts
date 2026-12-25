@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { Need } from '../auth/guard';
 import { fail } from '../common/errors';
+import { AccountsService } from '../accounts/accounts.service';
 
 const DEFAULTS = ['إيجار', 'مرتبات', 'مياه', 'كهرباء', 'إنترنت', 'مواصلات', 'صيانة', 'أخرى'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -12,7 +13,7 @@ const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d
 @Need('reports')
 @Controller('expenses')
 export class ExpensesController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private accounts: AccountsService) {}
 
   private async categories() {
     if ((await this.db.expenseCategory.count()) === 0)
@@ -41,10 +42,19 @@ export class ExpensesController {
     const cat = new Map<string, number>(), day = new Map<string, number>(), month = new Map<string, number>();
     for (const e of rows) { add(cat, e.category.name, e.amountPiasters); add(day, dayKey(e.at), e.amountPiasters); add(month, dayKey(e.at).slice(0, 7), e.amountPiasters); }
     const arr = (m: Map<string, number>, k: string) => [...m].sort().map(([key, totalPiasters]) => ({ [k]: key, totalPiasters }));
-    return { from: f, to: t, rows, totalPiasters: rows.reduce((a, e) => a + e.amountPiasters, 0), byCategory: arr(cat, 'category'), byDay: arr(day, 'day'), byMonth: arr(month, 'month') };
+    // المصدر اللي الفلوس خرجت منه فعلًا: الدرج، أو حساب بالاسم، أو من برّه — كل مصروف مرة واحدة
+    const accounts = await this.db.moneyAccount.findMany({ where: { active: true }, select: { id: true, name: true } });
+    const nameOf = new Map(accounts.map(a => [a.id, a.name]));
+    const src = new Map<string, number>();
+    for (const e of rows) {
+      const key = e.paidFromAccountId != null ? (nameOf.get(e.paidFromAccountId) ?? 'حساب') : e.fromDrawer ? 'من الدرج' : 'من برّه';
+      src.set(key, (src.get(key) ?? 0) + e.amountPiasters);
+    }
+    return { from: f, to: t, rows, totalPiasters: rows.reduce((a, e) => a + e.amountPiasters, 0), byCategory: arr(cat, 'category'), byDay: arr(day, 'day'), byMonth: arr(month, 'month'),
+      bySource: [...src.entries()].map(([source, piasters]) => ({ source, piasters })) };
   }
 
-  @Post() async add(@Body() b: { date?: string; categoryId?: number; amountPiasters?: number; note?: string; fromDrawer?: boolean }, @Req() r: any) {
+  @Post() async add(@Body() b: { date?: string; categoryId?: number; amountPiasters?: number; note?: string; fromDrawer?: boolean; paidFromAccountId?: number }, @Req() r: any) {
     await this.categories();
     if (!Number.isInteger(b.amountPiasters) || (b.amountPiasters as number) <= 0 || (b.amountPiasters as number) > 1_000_000_000)
       fail('المبلغ غير صحيح.', 'اكتب المبلغ بالأرقام (أكبر من صفر).');
@@ -58,6 +68,16 @@ export class ExpensesController {
       const s = await this.db.shift.findFirst({ where: { userId: r.user.sub, closedAt: null } });
       if (!s) fail('مفيش وردية مفتوحة عشان نخصم من الدرج.', 'افتح وردية الأول، أو اختار «مدفوع من برّه الدرج».');
       shiftId = s!.id;
+    }
+    // من الخزنة أو البنك: المصروف ينزل من رصيد الحساب في نفس المعاملة (ولو الرصيد مش كفاية مايتسجلش مصروف)
+    const fromAccount = b.paidFromAccountId != null ? Number(b.paidFromAccountId) : null;
+    if (fromAccount) {
+      return this.db.$transaction(async tx => {
+        const e = await tx.expense.create({ data: { activityId: act(),  at, categoryId: cat!.id, amountPiasters: b.amountPiasters as number,
+          note: (b.note ?? '').trim().slice(0, 200) || null, fromDrawer: false, paidFromAccountId: fromAccount, shiftId: null, userId: r.user.sub } });
+        await this.accounts.draw(tx, fromAccount, b.amountPiasters as number, `مصروف: ${cat!.name}`, 'EXPENSE', e.id, r.user.sub);
+        return e;
+      });
     }
     return this.db.expense.create({ data: { activityId: act(),  at, categoryId: cat!.id, amountPiasters: b.amountPiasters as number, note: (b.note ?? '').trim().slice(0, 200) || null, fromDrawer: !!b.fromDrawer, shiftId, userId: r.user.sub } });
   }

@@ -3,10 +3,11 @@ import { PrismaService } from '../prisma.service';
 import { activityId as act } from '../common/activity-context';
 import { fail } from '../common/errors';
 import { audit } from '../common/audit';
+import { AccountsService } from '../accounts/accounts.service';
 
 @Injectable()
 export class ShiftsService {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private accounts: AccountsService) {}
   current(userId: number) { return this.db.shift.findFirst({ where: { userId, closedAt: null } }); }
   async open(userId: number, floatPiasters: number) {
     if (await this.current(userId)) fail('عندك وردية مفتوحة بالفعل.', 'اقفلها الأول أو كمّل البيع عليها.');
@@ -60,9 +61,39 @@ export class ShiftsService {
     const sm = await this.summary(s!.id);
     const expected = sm.expectedPiasters;
     const closed = await this.db.shift.update({ where: { id: s!.id }, data: { closedAt: new Date(), countedPiasters: counted, expectedPiasters: expected } });
+    await this.depositOnClose(s!.id, counted, sm.cardSalesPiasters, s!.userId);
     const diff = counted - expected;
     if (blind && !(await this.cashierSeesDrawer())) return { id: closed.id, closedAt: closed.closedAt, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
     return { ...closed, summary: sm, differencePiasters: diff, result: diff === 0 ? 'MATCH' : diff > 0 ? 'OVER' : 'SHORT' };
+  }
+
+  /**
+   * قفل الوردية بيودّع الفلوس: الكاش اللي اتعد في الدرج بيروح الخزنة، وإجمالي الفيزا بيروح البنك.
+   * حركتين مربوطين بالوردية، ومش بيتكرروا لو الوردية اتقفلت تاني (أو الإعداد مقفول).
+   * القفل مش بيغيّر ربح ولا مصروف: الفلوس بتتنقل بين مكانين بس.
+   */
+  private async depositOnClose(shiftId: number, cashPiasters: number, cardPiasters: number, userId: number) {
+    const on = (await this.db.setting.findUnique({ where: { key: 'shiftCloseDeposits' } }))?.value !== '0';
+    if (!on) return;
+    const already = await this.db.accountMove.findFirst({ where: { refType: 'SHIFT_CLOSE', refId: shiftId } });
+    if (already) return;
+    const cash = Math.max(0, cashPiasters), card = Math.max(0, cardPiasters);
+    // الخزنة والبنك اللي بيتودع فيهم بيتحددوا مرة في الإعدادات؛ ولو مفيش، أول حساب من النوع ده
+    const safeId = await this.closeAccount('shiftCloseSafeId', 'SAFE');
+    const bankId = await this.closeAccount('shiftCloseBankId', 'BANK');
+    if (cash > 0 && safeId) await this.accounts.deposit(this.db as any, safeId, cash, `إيداع وردية ${shiftId}`, 'SHIFT_CLOSE', shiftId, userId);
+    if (card > 0 && bankId) await this.accounts.deposit(this.db as any, bankId, card, `فيزا وردية ${shiftId}`, 'SHIFT_CLOSE', shiftId, userId);
+  }
+
+  /** الحساب اللي بيتودع فيه عند القفل: من الإعدادات، ولو مش متحدد أول حساب من النوع ده. */
+  private async closeAccount(settingKey: string, type: 'SAFE' | 'BANK'): Promise<number | null> {
+    const v = Number((await this.db.setting.findUnique({ where: { key: settingKey } }))?.value ?? '');
+    if (Number.isInteger(v) && v > 0) {
+      const a = await this.db.moneyAccount.findFirst({ where: { id: v, active: true } });
+      if (a) return a.id;
+    }
+    const first = await this.db.moneyAccount.findFirst({ where: { type, active: true }, orderBy: { id: 'asc' } });
+    return first?.id ?? null;
   }
 
   /** Cash added to or taken out of the open shift's drawer with a reason (not a sale, not an expense). */

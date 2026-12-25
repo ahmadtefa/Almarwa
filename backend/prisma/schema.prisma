@@ -80,6 +80,9 @@ model Activity {
   partyEntrys PartyEntry[]
   installmentPlans InstallmentPlan[]
   installments Installment[]
+  moneyAccounts MoneyAccount[]
+  accountMoves AccountMove[]
+  accountTransfers AccountTransfer[]
   auditLogs AuditLog[]
 }
 
@@ -451,7 +454,8 @@ model Purchase {
   totalPiasters  Int
   paidPiasters   Int             @default(0) // المدفوع للمورد وقت الفاتورة
   creditPiasters Int             @default(0) // الباقي على حساب المورد
-  paySource      String          @default("OUTSIDE") // DRAWER: المدفوع نزل من درج الوردية | OUTSIDE: من برّه الدرج أو بنك | CREDIT: آجل كله على المورد
+  paySource      String          @default("OUTSIDE") // DRAWER: نزل من درج الوردية | OUTSIDE: من برّه | CREDIT: آجل | ACCOUNT: من خزنة أو بنك
+  paidFromAccountId Int?         // الحساب اللي اتدفعت منه (خزنة أو بنك) لما paySource = ACCOUNT
   shiftId        Int?            // الوردية اللي نزل من درجها المدفوع (DRAWER فقط)
   shift          Shift?          @relation(fields: [activityId, shiftId], references: [activityId, id])
   status         PurchaseStatus  @default(POSTED)
@@ -585,6 +589,7 @@ model Expense {
   amountPiasters Int
   note          String?
   fromDrawer    Boolean         @default(false)
+  paidFromAccountId Int?        // اتدفع من خزنة أو بنك (مش من الدرج)
   shiftId       Int?
   shift         Shift?          @relation(fields: [activityId, shiftId], references: [activityId, id])
   userId        Int
@@ -833,4 +838,60 @@ model Installment {
   @@unique([activityId, planId, seq])
   @@unique([activityId, id])
   @@index([activityId, dueAt])
+}
+
+/// الخزنة أو البنك: قايمة حسابات، لكل واحد اسم ونوع ورصيد وحركات. المحل يقدر يعمل أكتر من خزنة
+/// وأكتر من حساب بنكي. الدرج بتاع الوردية حاجة تانية، والدرج بيروح للحسابات عند قفل الوردية.
+model MoneyAccount {
+  id              Int      @id @default(autoincrement())
+  activityId      Int
+  activity        Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  type            String   // SAFE (خزنة) | BANK (حساب بنكي)
+  name            String
+  balancePiasters Int      @default(0)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  moves           AccountMove[]
+
+  @@unique([activityId, id])
+  @@index([activityId, type])
+}
+
+/// حركة على حساب: إيداع أو سحب، بسبب مكتوب، ومصدرها (فاتورة شراء، مصروف، قفل وردية، أو بإيد).
+/// مربوطة بالحساب برقمه، فتغيير الاسم مابيكسرش ربط أي مستند قديم.
+model AccountMove {
+  id             Int          @id @default(autoincrement())
+  activityId     Int
+  activity       Activity     @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  accountId      Int
+  account        MoneyAccount @relation(fields: [activityId, accountId], references: [activityId, id], onDelete: Cascade)
+  at             DateTime     @default(now())
+  kind           String       // IN | OUT
+  amountPiasters Int
+  reason         String
+  refType        String?      // PURCHASE | EXPENSE | SHIFT_CLOSE | MANUAL | TRANSFER
+  refId          Int?
+  transferId     Int?         // التحويل اللي الحركة دي طرف فيه (الطرفين مربوطين بيه)
+  userId         Int
+  createdAt      DateTime     @default(now())
+
+  @@unique([activityId, id])
+  @@index([activityId, accountId, at])
+}
+
+/// تحويل بين حسابين: مستند واحد بطرفين — سحب من المصدر وإيداع في المستلم، مربوطين ببعض.
+/// التحويل مش مصروف ولا إيراد: الفلوس بتتنقل بين مكانين، والربح والأرقام مابتتغيّرش.
+model AccountTransfer {
+  id             Int      @id @default(autoincrement())
+  activityId     Int
+  activity       Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  at             DateTime @default(now())
+  fromAccountId  Int
+  toAccountId    Int
+  amountPiasters Int
+  reason         String
+  userId         Int
+  createdAt      DateTime @default(now())
+
+  @@unique([activityId, id])
 }

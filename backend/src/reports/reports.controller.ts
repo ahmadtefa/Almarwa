@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma.service';
 import { Need } from '../auth/guard';
 import { fail } from '../common/errors';
 import { lineAmount } from '../common/money';
+import { ShiftsService } from '../shifts/shifts.service';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -23,7 +24,7 @@ function range(from?: string, to?: string) {
 
 @Controller('reports')
 export class ReportsController {
-  constructor(private db: PrismaService) {}
+  constructor(private db: PrismaService, private shiftsService: ShiftsService) {}
 
   private async load(q: { start: Date; end: Date }) {
     const sales = await this.db.sale.findMany({ where: { at: { gte: q.start, lt: q.end }, status: { not: 'VOID' } }, orderBy: { number: 'asc' },
@@ -208,6 +209,58 @@ export class ReportsController {
     return { date: d, count: s._count, totalPiasters: s._sum.totalPiasters ?? 0, cashPiasters: s._sum.cashPiasters ?? 0,
       cardPiasters: s._sum.cardPiasters ?? 0, profitEstimatePiasters: Number(p[0]?.profit ?? 0) };
   }
+  /**
+   * مكان الفلوس دلوقتي: الدرج (المفروض في ورديات مفتوحة) + كل خزنة وكل حساب بنكي، والإجمالي.
+   * ومعاهم حركة الفترة (إيداع/سحب لكل حساب) والمصروفات مقسومة على مصدرها.
+   * التحويلات بين الحسابات بتتعرض لوحدها ومابتتحسبش لا إيداع ولا مصروف — الفلوس بتتنقل بين مكانين.
+   */
+  @Need('reports') @Get('money') async money(@Query('from') from?: string, @Query('to') to?: string) {
+    const q = range(from, to);
+    const accounts = await this.db.moneyAccount.findMany({ where: { active: true }, orderBy: [{ type: 'asc' }, { id: 'asc' }] });
+    const openShifts = await this.db.shift.findMany({ where: { closedAt: null } });
+    let drawer = 0;
+    for (const sh of openShifts) drawer += (await this.shiftsService.summary(sh.id)).expectedPiasters;
+    const moves = await this.db.accountMove.findMany({ where: { at: { gte: q.start, lt: q.end } } });
+    const perAccount = accounts.map(a => {
+      const mine = moves.filter(m => m.accountId === a.id);
+      const real = mine.filter(m => m.refType !== 'TRANSFER');
+      return { id: a.id, name: a.name, type: a.type, typeName: a.type === 'BANK' ? 'حساب بنكي' : 'خزنة', balancePiasters: a.balancePiasters,
+        inPiasters: real.filter(m => m.kind === 'IN').reduce((x, m) => x + m.amountPiasters, 0),
+        outPiasters: real.filter(m => m.kind === 'OUT').reduce((x, m) => x + m.amountPiasters, 0),
+        transferInPiasters: mine.filter(m => m.refType === 'TRANSFER' && m.kind === 'IN').reduce((x, m) => x + m.amountPiasters, 0),
+        transferOutPiasters: mine.filter(m => m.refType === 'TRANSFER' && m.kind === 'OUT').reduce((x, m) => x + m.amountPiasters, 0) };
+    });
+    const safePiasters = accounts.filter(a => a.type === 'SAFE').reduce((x, a) => x + a.balancePiasters, 0);
+    const bankPiasters = accounts.filter(a => a.type === 'BANK').reduce((x, a) => x + a.balancePiasters, 0);
+    // المصروفات: كل مصروف بيتحسب مرة واحدة، على المصدر اللي اتدفع منه فعلاً
+    const expenses = await this.db.expense.findMany({ where: { at: { gte: q.start, lt: q.end } }, include: { category: { select: { name: true } } } });
+    const nameOf = new Map(accounts.map(a => [a.id, a.name]));
+    const bySourceMap = new Map<string, { source: string; label: string; piasters: number }>();
+    const addSrc = (key: string, label: string, piasters: number) => {
+      const row = bySourceMap.get(key) ?? { source: key, label, piasters: 0 };
+      row.piasters += piasters; bySourceMap.set(key, row);
+    };
+    for (const e of expenses) {
+      if (e.paidFromAccountId != null) addSrc(`account:${e.paidFromAccountId}`, nameOf.get(e.paidFromAccountId) ?? 'حساب', e.amountPiasters);
+      else if (e.fromDrawer) addSrc('drawer', 'من الدرج', e.amountPiasters);
+      else addSrc('outside', 'من برّه (مش من الدرج ولا حساب)', e.amountPiasters);
+    }
+    const bySource = [...bySourceMap.values()];
+    const transfers = await this.db.accountTransfer.findMany({ where: { at: { gte: q.start, lt: q.end } } });
+    return {
+      from: q.from, to: q.to,
+      cash: { drawerPiasters: drawer, safePiasters, bankPiasters, totalPiasters: drawer + safePiasters + bankPiasters, openShifts: openShifts.length },
+      accounts: perAccount,
+      period: {
+        inPiasters: perAccount.reduce((x, a) => x + a.inPiasters, 0),
+        outPiasters: perAccount.reduce((x, a) => x + a.outPiasters, 0),
+        transferPiasters: transfers.reduce((x, t) => x + t.amountPiasters, 0),
+        transferCount: transfers.length,
+      },
+      expenses: { totalPiasters: expenses.reduce((x, e) => x + e.amountPiasters, 0), bySource },
+    };
+  }
+
   @Need('reports') @Get('stock-value') async stockValue() {
     const r = await this.db.$queryRaw<{ v: bigint | null }[]>`SELECT SUM(CASE WHEN "unitType" = 'WEIGHT' THEN ROUND(stock::numeric * "costPiasters" / 1000) ELSE stock::numeric * "costPiasters" END) AS v FROM "Item" WHERE "activityId" = ${act()} AND active`;
     return { stockValueAtCostPiasters: Number(r[0]?.v ?? 0) };
