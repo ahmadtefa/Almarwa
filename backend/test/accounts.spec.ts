@@ -27,6 +27,9 @@ describe('accounts: safe and bank', () => {
   });
   afterAll(async () => { await app.close(); });
 
+  // تقرير الفلوس بيقرأ يوم واحد افتراضيًا (النهارده)، فتاريخ التحويل لازم يكون النهارده.
+  // التاريخ الثابت كان بيخلي التست يعدّي يوم ويفشل تاني يوم من غير أي تغيير في الكود.
+  const todayKey = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
   const safe = async () => (await get('/accounts').expect(200)).body.accounts.find((a: any) => a.type === 'SAFE');
   const bank = async () => (await get('/accounts').expect(200)).body.accounts.find((a: any) => a.type === 'BANK');
 
@@ -85,7 +88,7 @@ describe('accounts: safe and bank', () => {
     const profitBefore = (await get('/reports/daily').expect(200)).body.profitEstimatePiasters;
     const expensesBefore = (await get('/expenses').expect(200)).body.totalPiasters;
 
-    await post('/accounts/transfer', { fromAccountId: s.id, toAccountId: b.id, amountPiasters: 20000, reason: 'توريد للبنك', date: '2026-12-25' }).expect(201);
+    await post('/accounts/transfer', { fromAccountId: s.id, toAccountId: b.id, amountPiasters: 20000, reason: 'توريد للبنك', date: todayKey() }).expect(201);
     expect((await safe()).balancePiasters).toBe(30000);
     expect((await bank()).balancePiasters).toBe(20000);
 
