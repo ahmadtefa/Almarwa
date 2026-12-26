@@ -667,7 +667,7 @@ jobs:
             foreach ($t in $rows.PSObject.Properties) { if ([int]$t.Value -gt 0) { $withRows += "$($t.Name)=$($t.Value)" } }
             $proof['tablesWithRows'] = $withRows
             Write-Host ("tables with rows on a fresh install: " + ($withRows -join ', '))
-            $mustBeZero = @('Item','Category','Party','PartyEntry','Sale','SaleLine','SaleReturn','SaleReturnLine','Purchase','PurchaseLine','PurchaseReturn','PurchaseReturnLine','StockMove','StockBatch','StockAlert','Expense','ExpenseCategory','Shift','DrawerMove','ItemPriceLog','LoyaltyEvent','LoyaltyReset','KayanItem','CompanyItem','CompanyCustomer','KayanCount','KayanSale','KayanReturn','ItemImage','ItemUnit')
+            $mustBeZero = @('Item','Category','Party','PartyEntry','Sale','SaleLine','SaleReturn','SaleReturnLine','Purchase','PurchaseLine','PurchaseReturn','PurchaseReturnLine','StockMove','StockBatch','StockAlert','Expense','ExpenseCategory','Shift','DrawerMove','ItemPriceLog','LoyaltyEvent','LoyaltyReset','KayanItem','CompanyItem','CompanyCustomer','KayanCount','KayanSale','KayanReturn','ItemImage','ItemUnit','ActivityBrand','Stocktake','StocktakeLine','InstallmentPlan','Installment','AccountTransfer','KayanOp')
             $proof['mustBeZero'] = $mustBeZero
             foreach ($t in $mustBeZero) { if ([int]$rows.$t -gt 0) { $proof.wrong += "$t=$($rows.$t)" } }
           }

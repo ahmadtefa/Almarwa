@@ -9,20 +9,32 @@ import { PrismaService } from '../prisma.service';
 import { fail } from '../common/errors';
 import { activityId as act, runInActivity } from '../common/activity-context';
 
-// Order matters for restore (parents first).
-const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'MoneyAccount', 'AccountMove', 'AuditLog'] as const;
-const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', StockBatch: 'stockBatch', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', KayanItem: 'kayanItem', CompanyItem: 'companyItem', CompanyCustomer: 'companyCustomer', KayanCount: 'kayanCount', KayanSale: 'kayanSale', KayanReturn: 'kayanReturn', MoneyAccount: 'moneyAccount', AccountMove: 'accountMove', AuditLog: 'auditLog' };
+// Order matters for restore (parents first): a row is inserted after the rows its foreign keys point at.
+// ActivityBrand comes before Sale (the invoice remembers the brand it was printed with), Stocktake before
+// StocktakeLine, InstallmentPlan after Sale and Party, Installment after its plan, MoneyAccount before AccountMove.
+const TABLES = ['User', 'Setting', 'Category', 'Party', 'Item', 'ItemImage', 'ItemUnit', 'ActivityBrand', 'Shift', 'Sale', 'SaleLine', 'SaleReturn', 'SaleReturnLine', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockMove', 'ExpenseCategory', 'Expense', 'StockAlert', 'StockBatch', 'PartyEntry', 'Counter', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'MoneyAccount', 'AccountTransfer', 'AccountMove', 'Stocktake', 'StocktakeLine', 'InstallmentPlan', 'Installment', 'KayanOp', 'AuditLog'] as const;
+const DELEGATE: Record<string, string> = { User: 'user', Setting: 'setting', Category: 'category', Party: 'party', PartyEntry: 'partyEntry', Item: 'item', ItemImage: 'itemImage', ItemUnit: 'itemUnit', ActivityBrand: 'activityBrand', Shift: 'shift', Sale: 'sale', SaleLine: 'saleLine', SaleReturn: 'saleReturn', SaleReturnLine: 'saleReturnLine', Purchase: 'purchase', PurchaseLine: 'purchaseLine', PurchaseReturn: 'purchaseReturn', PurchaseReturnLine: 'purchaseReturnLine', StockMove: 'stockMove', ExpenseCategory: 'expenseCategory', Expense: 'expense', StockAlert: 'stockAlert', StockBatch: 'stockBatch', Counter: 'counter', DrawerMove: 'drawerMove', ItemPriceLog: 'itemPriceLog', LoyaltyEvent: 'loyaltyEvent', LoyaltyReset: 'loyaltyReset', KayanItem: 'kayanItem', CompanyItem: 'companyItem', CompanyCustomer: 'companyCustomer', KayanCount: 'kayanCount', KayanSale: 'kayanSale', KayanReturn: 'kayanReturn', MoneyAccount: 'moneyAccount', AccountTransfer: 'accountTransfer', AccountMove: 'accountMove', Stocktake: 'stocktake', StocktakeLine: 'stocktakeLine', InstallmentPlan: 'installmentPlan', Installment: 'installment', KayanOp: 'kayanOp', AuditLog: 'auditLog' };
 const SHARED = ['User', 'Setting'];
-/** The KAYAN link tables hold what is still waiting to be sent to the company (sales, returns, counts) and the copies of its items and customers.
- *  A restore that left them out would silently drop invoices that were never sent. They are plain tables (the activity proxy does not scope them), so they are read by activity here. */
-const PLAIN = ['KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn'];
+/**
+ * Tables the activity proxy in PrismaService does not scope (its list holds only the older models), so every read
+ * here names the activity itself. Without that a shop running three activities (سوبر ماركت / شنط / ملابس) would put
+ * another activity's accounts, stocktakes or instalments in this activity's file, and a restore would copy them in.
+ * - The KAYAN link tables hold what is still waiting to be sent to the company (sales, returns, counts) and the copies
+ *   of its items and customers: a restore that left them out would silently drop invoices that were never sent.
+ * - The money accounts and their moves came later, and the instalment, stocktake, brand and office-log documents too.
+ */
+const PLAIN = ['KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'MoneyAccount', 'AccountTransfer', 'AccountMove', 'Stocktake', 'StocktakeLine', 'InstallmentPlan', 'Installment', 'ActivityBrand', 'KayanOp'];
+/** Tables a file written before 26/12/2026 does not carry (the backup left them out). Such a file still restores:
+ *  the tables it does carry are replaced from it, and the ones it never knew about keep what this machine already
+ *  has instead of being emptied behind the owner's back. */
+const MAY_BE_MISSING = ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'MoneyAccount', 'AccountTransfer', 'AccountMove', 'AuditLog', 'ActivityBrand', 'Stocktake', 'StocktakeLine', 'InstallmentPlan', 'Installment', 'KayanOp'];
 /** Tables with no serial `id` column: their sequence is not reset after a restore. */
 const NO_ID = ['ItemImage', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanSale', 'KayanReturn'];
 const COUNTERS = ['sale', 'return', 'purchase', 'purchase_return'];
 const counterNames = (a: number) => COUNTERS.map(n => `${n}:${a}`);
 /** A backup file belongs to one activity: almarwa-a<id>-... (files from before activities are activity 1's). */
 const fileActivity = (f: string) => Number(/^almarwa-a(\d+)-/.exec(f)?.[1] ?? 1);
-const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt', 'lastTryAt', 'resolvedAt', 'dueDate'];
+const DATE_FIELDS = ['at', 'openedAt', 'closedAt', 'returnedAt', 'badgeSetAt', 'updatedAt', 'createdAt', 'voidedAt', 'priceChangedAt', 'seenAt', 'lastTryAt', 'resolvedAt', 'dueDate', 'postedAt', 'firstDueAt', 'dueAt', 'paidAt'];
 /** Settings that belong to THIS PC (activation / trial start): a restored copy must never replace them. */
 // machineUuid too: the machine id is derived from it, so replacing it would unbind an activation made on this PC.
 // kept on this PC and never replaced by a restore: the activation, the trial's start, the machine's own id, and the
@@ -199,7 +211,7 @@ export class BackupService implements OnModuleInit {
       fail('ملف النسخة الاحتياطية مش موجود.', 'اختار ملف من قائمة النسخ المتاحة.', 404);
     let snap: any;
     try { snap = JSON.parse(this.unpack(readFileSync(join(this.dir(), file)))); } catch { snap = null; }
-    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || ['ItemImage', 'ItemUnit', 'Party', 'PartyEntry', 'SaleReturn', 'SaleReturnLine', 'ExpenseCategory', 'Expense', 'Purchase', 'PurchaseLine', 'PurchaseReturn', 'PurchaseReturnLine', 'StockAlert', 'StockBatch', 'DrawerMove', 'ItemPriceLog', 'LoyaltyEvent', 'LoyaltyReset', 'KayanItem', 'CompanyItem', 'CompanyCustomer', 'KayanCount', 'KayanSale', 'KayanReturn', 'MoneyAccount', 'AccountMove', 'AuditLog'].includes(t)))
+    if (!snap || !snap.data || !TABLES.every(t => Array.isArray(snap.data[t]) || MAY_BE_MISSING.includes(t)))
       fail('ملف النسخة دي تالف ومينفعش نرجّعه. بياناتك الحالية ما اتغيرتش.', 'اختار نسخة تانية من القايمة (الأحدث اللي قبلها).');
     if (![1, 2].includes(snap.version)) fail('النسخة دي من إصدار مش مدعوم.', 'استخدم نسخة اتعملت من نفس البرنامج.');
     if (await this.db.shift.findFirst({ where: { closedAt: null } }))
@@ -211,15 +223,52 @@ export class BackupService implements OnModuleInit {
     if (from !== A) fail(`النسخة دي بتاعة نشاط تاني${snap.activityName ? ` («${snap.activityName}»)` : ''}، ومش هترجع هنا.`, 'افتح النشاط اللي النسخة بتاعته من القايمة فوق وبعدين ارجّعها. بيانات النشاط الحالي ما اتغيرتش.', 409);
     // «سجل العمليات» مش بيتلمس في الاستعادة: لا صفوفه بتتمسح ولا صفوف من الملف بتتدخل — السجل بيفضل زي ما هو
     const SCOPED_TABLES = TABLES.filter(t => !SHARED.includes(t) && t !== 'Counter' && t !== 'AuditLog');
+    // A table the file does not carry is left exactly as this machine has it. A file from before 26/12/2026 has no
+    // instalment plans, no stocktakes and no brand versions in it; emptying those tables because the file is silent
+    // would throw away the shop's instalments and count sheets while telling it the restore succeeded.
+    const carried = (t: string) => Array.isArray(snap.data[t]);
+    const notInFile = TABLES.filter(t => !carried(t));
+    // Old file, no ActivityBrand in it: the brand number a sale carries may point at a brand row that is not here.
+    // A brand this activity still has stays linked; any other number is dropped instead of failing the whole restore
+    // on a foreign key (the invoice then prints with the activity's current brand name and logo).
+    const brandIds = new Set<number>(carried('ActivityBrand')
+      ? (snap.data.ActivityBrand as any[]).map(b => Number(b.id))
+      : (await this.db.activityBrand.findMany({ where: { activityId: A }, select: { id: true } })).map(b => b.id));
     try {
       await this.db.$transaction(async tx => {
       // only THIS activity's rows are replaced. Other activities, the users and the settings are not touched.
-      for (const t of [...SCOPED_TABLES].reverse()) await tx.$executeRawUnsafe(`DELETE FROM "${t}" WHERE "activityId" = ${A}`);
+      // صف في جدول مش في الملف بيفضل زي ما هو — إلا لو أبوه في الملف: ساعتها الأب بيتمسح، والابن المعلّق عليه
+      // لازم يمشي معاه، وإلا الحذف بيتصادم مع مفتاح الربط (مستند اتشال وأقساطه لسه موجودة).
+      // صف في جدول مش في الملف بيفضل زي ما هو (زي أقساط قديمة على فاتورة موجودة في النسخة).
+      // بس الفاتورة نفسها بتتمسح وتترجع في نفس المعاملة، ومفتاح الربط بيمنع المسح والابن لسه موجود —
+      // فبنشيل الأبناء اللي أبوهم في الملف، ونرجّعهم زي ما كانوا بعد ما الأب يرجع. مفيش صف بيضيع.
+      const KEEP_AROUND: Array<[string, string, string]> = [
+        ['InstallmentPlan', 'saleId', 'Sale'],
+        ['InstallmentPlan', 'partyId', 'Party'],
+        ['StocktakeLine', 'stocktakeId', 'Stocktake'],
+        ['StocktakeLine', 'itemId', 'Item'],
+        ['AccountMove', 'accountId', 'MoneyAccount'],
+      ];
+      const held: Array<{ table: string; rows: any[] }> = [];
+      const hold = async (child: string, where: any) => {
+        if (carried(child)) return;
+        const rows = await (tx as any)[DELEGATE[child]].findMany({ where });
+        if (rows.length) { await (tx as any)[DELEGATE[child]].deleteMany({ where }); held.push({ table: child, rows }); }
+      };
+      // الأقساط الأول: مسح الخطة بيمسح أقساطها معاها (Cascade)، فلو اتأخرنا هنلاقيهم راحوا
+      if (!carried('Installment')) {
+        const planIds = (await (tx as any).installmentPlan.findMany({ where: { activityId: A }, select: { id: true } })).map((x: any) => x.id);
+        if (planIds.length) await hold('Installment', { planId: { in: planIds } });
+      }
+      for (const [child, col, parent] of KEEP_AROUND) if (carried(parent)) await hold(child, { [col]: { in: ((snap.data[parent] ?? []) as any[]).map(r => Number(r.id)) } });
+      for (const t of [...SCOPED_TABLES].reverse()) if (carried(t)) await tx.$executeRawUnsafe(`DELETE FROM "${t}" WHERE "activityId" = ${A}`);
       await tx.$executeRawUnsafe(`DELETE FROM "Counter" WHERE name IN (${counterNames(A).map(n => `'${n}'`).join(',')})`);
       for (const t of TABLES) {
+        if (!carried(t)) continue;
         const rows = ((snap.data[t] ?? []) as any[]).map(r => {
           for (const k of DATE_FIELDS) if (r[k]) r[k] = new Date(r[k]);
           if (t === 'Counter' && snap.version === 1) r = { ...r, name: `${r.name}:${A}` };
+          if (t === 'Sale' && r.brandId != null && !brandIds.has(r.brandId)) r = { ...r, brandId: null };
           if (!SHARED.includes(t) && t !== 'Counter') r = { ...r, activityId: A };
           return r;
         });
@@ -240,6 +289,11 @@ export class BackupService implements OnModuleInit {
         if (t === 'AuditLog') continue; // صفوف السجل اللي في الملف ما بتتدخلش — السجل بيتكتب من البرنامج بس
         await (tx as any)[DELEGATE[t]].createMany(SHARED.includes(t) ? { data: keep, skipDuplicates: true } : { data: keep });
       }
+      // اللي شلناه بيرجع زي ما كان: الخطة قبل أقساطها، والسطور بعد أبوها
+      for (const t of ['InstallmentPlan', 'StocktakeLine', 'AccountMove', 'Installment']) {
+        const rows = held.find(h => h.table === t)?.rows ?? [];
+        if (rows.length) await (tx as any)[DELEGATE[t]].createMany({ data: rows });
+      }
       for (const t of ['User', ...SCOPED_TABLES.filter(x => !NO_ID.includes(x))])
         await tx.$executeRawUnsafe(`SELECT setval(pg_get_serial_sequence('"${t}"','id'), COALESCE((SELECT MAX(id) FROM "${t}"),0)+1, false)`);
       }, { timeout: 120_000 });
@@ -252,6 +306,8 @@ export class BackupService implements OnModuleInit {
     }
     const { audit } = await import('../common/audit');
     await audit(this.db, { action: 'backup_restore', ref: file, detail: `استرجاع النسخة الاحتياطية ${file}` });
-    return { restored: file };
+    // notInFile says which tables this file never carried (an old file, or a table the backup did not know yet):
+    // those kept this machine's rows. The app can tell the owner instead of letting it believe the file covered them.
+    return { restored: file, notInFile };
   }
 }
