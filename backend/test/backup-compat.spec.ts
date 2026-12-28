@@ -161,6 +161,7 @@ describe('a backup file from an older version, and one activity at a time', () =
     // نشاط تاني زي ما هو: حسابه وحركته وجرده وبرانده مامسوهش
     expect(await other()).toEqual(before);
     expect(await db.installmentPlan.count()).toBe(1);
-    expect(await db.stocktake.count()).toBe(2); // واحد للنشاط الأول وواحد للتاني
+    // الاستعلام الخام لأن db.stocktake بقت متقيّدة بالنشاط الحالي، وإحنا عايزين عدد النشاطين
+    expect(Number((((await db.$queryRawUnsafe('SELECT count(*)::int AS n FROM "Stocktake"')) as any[])[0]).n)).toBe(2); // واحد للنشاط الأول وواحد للتاني
   });
 });
