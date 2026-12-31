@@ -118,7 +118,6 @@ class _ItemsScreenState extends State<ItemsScreen> {
       for (final t in ((it['priceTiers'] as List?) ?? const []))
         [TextEditingController(text: '${t['minQty']}'), TextEditingController(text: fmtMoney(t['pricePiasters'] as int).replaceAll(',', ''))],
     ];
-    String? err;
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
       scrollable: true,
       title: Text('شرائح سعر الكمية — ${it['name']}'),
@@ -134,7 +133,6 @@ class _ItemsScreenState extends State<ItemsScreen> {
               decoration: const InputDecoration(labelText: 'سعر القطعة'))),
             IconButton(key: Key('tierDel-$n'), icon: const Icon(Icons.close), onPressed: () => setD(() => rows.removeAt(n))),
           ]),
-        if (err != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(err!, style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
         Align(alignment: Alignment.centerRight, child: TextButton.icon(key: const Key('tierAdd'), icon: const Icon(Icons.add),
           label: const Text('شريحة'), onPressed: () => setD(() => rows.add([TextEditingController(), TextEditingController()])))),
       ])),
