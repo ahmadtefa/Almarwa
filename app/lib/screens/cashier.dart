@@ -507,10 +507,12 @@ class _CashierScreenState extends State<CashierScreen> {
       final scaled = i['scaleWeightGrams'] as int?; // a scale label already carries the weight
       if (scaled != null) { qty = scaled; }
       else {
-        final g = await askWeight(context, 'الوزن - ${i['name']}');
+        // بيع بالمبلغ: الزبون يقول «هات بـ٥٠ جنيه» — المبلغ بيتحوّل لوزن بسعر الكيلو،
+        // والحوار بيوري الإجمالي قبل التأكيد. الوزن اليدوي زي ما هو في نفس الحوار.
+        final w = await askWeightOrAmount(context, 'الوزن - ${i['name']}', pricePerKgPiasters: listPrice);
         _refocus();
-        if (g == null) return;
-        qty = g;
+        if (w == null) return;
+        qty = w.grams;
       }
     }
     setState(() {
