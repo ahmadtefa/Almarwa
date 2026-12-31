@@ -13,6 +13,7 @@ import { businessDate, businessDayWindow } from '../kayan/kayan-map';
 import { KayanService } from '../kayan/kayan.service';
 import { schedule } from '../installments/installments.controller';
 import { PRICE_DEFAULTS, instalmentPrice, pctOf } from '../common/pricing';
+import { PartyBalanceService } from '../parties/party-balance.service';
 
 export interface ReturnInput {
   lines?: { saleLineId: number; qty: number }[];
@@ -24,6 +25,8 @@ export interface ReturnInput {
 }
 
 export interface SaleInput {
+  /** موافقة مدير/مالك (اسم وكلمة مرور) على تعدية حد ائتمان العميل. */
+  approver?: { username: string; password: string };
   lines: { itemId: number; qty: number; unitId?: number; lineDiscountPiasters?: number; unitPricePiasters?: number; overridePricePiasters?: number; priceList?: 'RETAIL' | 'WHOLESALE' | 'INSTALMENT' }[];
   /** التقسيط: عدد الشهور اللي بيحدد سعر السطور (سعر التقسيط بيتحسب هنا، مش في الشاشة). */
   installmentMonths?: number;
@@ -40,7 +43,8 @@ export interface SaleInput {
 
 @Injectable()
 export class SalesService {
-  constructor(private db: PrismaService, private stock: StockService, private auth: AuthService, private kayan: KayanService) {}
+  constructor(private db: PrismaService, private stock: StockService, private auth: AuthService, private kayan: KayanService,
+    private partyBalance: PartyBalanceService) {}
 
   async create(userId: number, input: SaleInput) {
     const key = typeof input.clientKey === 'string' && input.clientKey.length > 0 && input.clientKey.length <= 100 ? input.clientKey : undefined;
@@ -189,7 +193,7 @@ export class SalesService {
       const vatPiasters = vatPct > 0 ? Math.round((total * vatPct) / (100 + vatPct)) : 0;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
       if (cash < 0 || card < 0 || card > total) fail('مبلغ الدفع غير صحيح.', 'مبلغ الكارت لا يزيد عن الإجمالي والنقدي صفر أو أكبر.');
-      let credit = 0;
+      let credit = 0, creditApprovedById: number | undefined, creditOverPiasters = 0;
       if (cash + card < total) {
         // unpaid rest goes on a customer's account: only owner/manager, and only for a registered customer
         const party = partyForSale ? await tx.party.findUnique({ where: { id: partyForSale } }) : null;
@@ -198,6 +202,23 @@ export class SalesService {
         // the phone is how a customer is known (in Lite and at KAYAN alike): a credit with no phone has no owner
         if (!(party.phone ?? '').trim()) fail('البيع الآجل محتاج رقم تليفون للعميل.', 'ضيف رقم التليفون في بطاقة العميل، أو اختار عميل عنده رقم.');
         credit = total - cash - card;
+        // حد الائتمان اللي المالك حطّه على بطاقة العميل (فاضي = من غير حد، وسلوك المحل زي ما هو).
+        // الرصيد بييجي من نفس مكان كشف الحساب (PartyBalanceService)، فمفيش رقمين مختلفين للرصيد.
+        if (party.creditLimitPiasters != null) {
+          const limit = party.creditLimitPiasters;
+          const used = await this.partyBalance.remaining(party.id);
+          const after = used + credit;
+          if (after > limit) {
+            const m = (v: number) => (v / 100).toFixed(2);
+            if (!input.approver?.username) {
+              const what = `العميل «${party.name}» عدّى حد الائتمان: الحد ${m(limit)}، المستخدم ${m(used)}، والزيادة المطلوبة ${m(credit)} اللي عدّت الحد بـ ${m(after - limit)}.`;
+              const fix = 'حصّل من العميل الأول، أو قلّل الآجل، أو خلي المدير أو المالك يوافق بالاسم وكلمة المرور.';
+              throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'NEEDS_APPROVAL' }, 403);
+            }
+            creditApprovedById = await this.auth.verifyApprover(input.approver.username, input.approver.password ?? '');
+            creditOverPiasters = after - limit;
+          }
+        }
       }
       const change = Math.max(0, cash + card - total);
       if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت.');
@@ -212,6 +233,10 @@ export class SalesService {
         activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
         totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters, brandId: brand?.id ?? null,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
+      // موافقة على تعدية حد الائتمان: بتتسجل في سجل العمليات باسم اللي وافق
+      if (creditApprovedById) await audit(tx, { userId, action: 'credit_limit_override', ref: String(sale.number),
+        detail: `فاتورة آجلة ${(credit / 100).toFixed(2)} عدّت الحد بـ ${(creditOverPiasters / 100).toFixed(2)} — وافق عليها المستخدم ${creditApprovedById}`,
+        amountPiasters: credit });
       // التقسيط: نفس الباقي اللي اتسجل على العميل بيتقسم على أقساط بتاريخ أول قسط، كله في نفس المعاملة
       if (input.installments) {
         if (credit <= 0) fail('التقسيط محتاج مبلغ متبقي على العميل.', 'اكتب مقدم أقل من إجمالي الفاتورة، أو شيل التقسيط.');
