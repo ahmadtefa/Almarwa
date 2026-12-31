@@ -35,6 +35,9 @@ export interface SaleInput {
   partyId?: number;
   cashPiasters?: number;
   cardPiasters?: number;
+  /** محفظة (فودافون كاش) وإنستاباي: زي الكارت، مابيدخلوش الدرج. */
+  walletPiasters?: number;
+  instapayPiasters?: number;
   /** The optional phone number typed at payment: keys the loyalty count, and ties the sale to the customer when it matches one. */
   loyaltyPhone?: string;
   /** التقسيط: الباقي بعد المقدم بيتقسم على أقساط على حساب العميل (محتاج عميل، زي أي دفع ناقص). */
@@ -192,16 +195,20 @@ export class SalesService {
       const vatPct = taxMap.get('vatRegistered') === '1' ? Number(taxMap.get('vatPct') ?? 0) : 0;
       const vatPiasters = vatPct > 0 ? Math.round((total * vatPct) / (100 + vatPct)) : 0;
       const cash = input.cashPiasters ?? total, card = input.cardPiasters ?? 0;
-      if (cash < 0 || card < 0 || card > total) fail('مبلغ الدفع غير صحيح.', 'مبلغ الكارت لا يزيد عن الإجمالي والنقدي صفر أو أكبر.');
+      const wallet = input.walletPiasters ?? 0, instapay = input.instapayPiasters ?? 0;
+      if (cash < 0 || card < 0 || wallet < 0 || instapay < 0) fail('مبلغ الدفع غير صحيح.', 'كل مبلغ لازم يكون صفر أو أكبر.');
+      if (card + wallet + instapay > total) fail(`الدفع بالكارت والمحفظة والإنستاباي أكبر من إجمالي الفاتورة (${(total / 100).toFixed(2)}).`,
+        'قلّل المبالغ غير النقدية، أو خلّي الباقي في خانة النقدي.');
+      const paidAll = cash + card + wallet + instapay;
       let credit = 0, creditApprovedById: number | undefined, creditOverPiasters = 0;
-      if (cash + card < total) {
+      if (paidAll < total) {
         // unpaid rest goes on a customer's account: only owner/manager, and only for a registered customer
         const party = partyForSale ? await tx.party.findUnique({ where: { id: partyForSale } }) : null;
         if (!party || party.kind !== 'CUSTOMER' || !party.active) fail(`المدفوع أقل من الإجمالي بمقدار ${(total - cash - card) / 100}.`, 'زوّد المبلغ المدفوع، أو اختار عميل لو الباقي آجل.');
         if (!can(user!, 'credit_sale')) fail('البيع الآجل مش متاح للكاشير.', 'اطلب من المدير أو صاحب المحل يكمل الفاتورة.', 403);
         // the phone is how a customer is known (in Lite and at KAYAN alike): a credit with no phone has no owner
         if (!(party.phone ?? '').trim()) fail('البيع الآجل محتاج رقم تليفون للعميل.', 'ضيف رقم التليفون في بطاقة العميل، أو اختار عميل عنده رقم.');
-        credit = total - cash - card;
+        credit = total - paidAll;
         // حد الائتمان اللي المالك حطّه على بطاقة العميل (فاضي = من غير حد، وسلوك المحل زي ما هو).
         // الرصيد بييجي من نفس مكان كشف الحساب (PartyBalanceService)، فمفيش رقمين مختلفين للرصيد.
         if (party.creditLimitPiasters != null) {
@@ -220,8 +227,9 @@ export class SalesService {
           }
         }
       }
-      const change = Math.max(0, cash + card - total);
-      if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت.');
+      // الباقي بيتحسب من النقدي بس: المحفظة والكارت والإنستاباي مابيرجعوش فكة
+      const change = Math.max(0, paidAll - total);
+      if (change > cash) fail('الباقي أكبر من النقدي.', 'قلّل مبلغ الكارت أو المحفظة، أو زوّد النقدي.');
 
       // gapless receipt number (row lock serialises concurrent sales; short transaction)
       const counter = `sale:${act()}`; // the receipt counter belongs to the activity: each activity starts at 1
@@ -231,7 +239,7 @@ export class SalesService {
       const brand = await tx.activityBrand.findFirst({ where: { activityId: act() }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
       const sale = await tx.sale.create({ data: {
         activityId: act(), number: c[0].value, clientKey, loyaltyPhone, partyId: partyForSale, creditPiasters: credit, shiftId: shift!.id, userId, subtotalPiasters: subtotal, discountPiasters: discount,
-        totalPiasters: total, cashPiasters: cash, cardPiasters: card, changePiasters: change, vatPct, vatPiasters, brandId: brand?.id ?? null,
+        totalPiasters: total, cashPiasters: cash, cardPiasters: card, walletPiasters: wallet, instapayPiasters: instapay, changePiasters: change, vatPct, vatPiasters, brandId: brand?.id ?? null,
         lines: { create: lines.map(({ unitType, ...rest }) => rest) } }, include: { lines: true } });
       // موافقة على تعدية حد الائتمان: بتتسجل في سجل العمليات باسم اللي وافق
       if (creditApprovedById) await audit(tx, { userId, action: 'credit_limit_override', ref: String(sale.number),
@@ -380,19 +388,50 @@ export class SalesService {
         const offset = Math.min(total, Math.max(0, s!.creditPiasters - offsetSoFar));
         const moneyBack = total - offset;
         // how the money goes back
-        const keptCash = s!.cashPiasters - s!.changePiasters, paidCard = s!.cardPiasters;
-        const rc = s!.returns.reduce((a, r) => a + r.refundCashPiasters, 0), rd = s!.returns.reduce((a, r) => a + r.refundCardPiasters, 0);
-        const remCash = Math.max(0, keptCash - rc), remCard = Math.max(0, paidCard - rd);
-        let cash = 0, card = 0;
-        if (method === 'CASH') cash = moneyBack;
-        else if (method === 'CARD') {
-          if (moneyBack > remCard) fail('مفيش كارت كفاية يتردّ عليه المبلغ ده.', 'الفاتورة اتدفع منها بالكارت أقل من المطلوب. اختار نقدي أو زي طريقة الدفع.');
+        const keptCash = s!.cashPiasters - s!.changePiasters;
+        // اللي فضل من كل طريقة بعد المرتجعات اللي قبل كده: الرد مابيزيدش عن اللي اتدفع فعلًا
+        const rem = {
+          cash: Math.max(0, keptCash - s!.returns.reduce((a, r) => a + r.refundCashPiasters, 0)),
+          card: Math.max(0, s!.cardPiasters - s!.returns.reduce((a, r) => a + r.refundCardPiasters, 0)),
+          wallet: Math.max(0, s!.walletPiasters - s!.returns.reduce((a, r) => a + r.refundWalletPiasters, 0)),
+          instapay: Math.max(0, s!.instapayPiasters - s!.returns.reduce((a, r) => a + r.refundInstapayPiasters, 0)),
+        };
+        let cash = 0, card = 0, wallet = 0, instapay = 0;
+        if (method === 'CASH') {
+          // الرد النقدي مابيزيدش عن النقدي اللي دخل الدرج فعلًا. لو الكاشير عايز يرد كاش على فاتورة
+          // اتدفعت كارت أو محفظة، الدرج هيطلع عجز والفلوس راجعة على الكارت: مرفوض إلا بموافقة مدير.
+          if (moneyBack > rem.cash) {
+            const m = (v: number) => (v / 100).toFixed(2);
+            const what = `الرد النقدي المطلوب ${m(moneyBack)}، واللي اتدفع نقدي في الفاتورة ${m(rem.cash)} بس ` +
+              `(الباقي اتدفع كارت ${m(s!.cardPiasters)} ومحفظة ${m(s!.walletPiasters)} وإنستاباي ${m(s!.instapayPiasters)}).`;
+            const fix = 'اختار «زي طريقة الدفع» عشان المبلغ يرجع على الطريقة اللي اتدفع بيها، أو «كارت»، ' +
+              'أو اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره للموافقة.';
+            if (!input.approver?.username) {
+              throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'NEEDS_APPROVAL' }, 403);
+            }
+            const overrideId = await this.auth.verifyApprover(input.approver.username, input.approver.password ?? '');
+            await audit(tx, { userId, action: 'cash_refund_override', ref: String(s!.number),
+              detail: `رد نقدي ${m(moneyBack)} على فاتورة اتدفع نقدي ${m(rem.cash)} بس — وافق عليه المستخدم ${overrideId}`,
+              amountPiasters: moneyBack });
+          }
+          cash = moneyBack;
+        } else if (method === 'CARD') {
+          if (moneyBack > rem.card) fail(`اللي اتدفع كارت في الفاتورة مش كفاية (${(rem.card / 100).toFixed(2)}).`,
+            'اختار نقدي أو «زي طريقة الدفع».');
           card = moneyBack;
-        } else {
-          card = keptCash + paidCard > 0 ? Math.min(remCard, Math.round((moneyBack * paidCard) / (keptCash + paidCard))) : 0;
-          cash = moneyBack - card;
-          if (cash > remCash) { card += cash - remCash; cash = remCash; }
-          if (card > remCard) { cash += card - remCard; card = remCard; }
+        } else if (moneyBack > 0) {
+          // زي طريقة الدفع: المبلغ بيتوزّع على الطرق اللي اتدفعت بنسب اللي فضل منها، والباقي بيقرّب لأكبر طريقة
+          const keys = ['cash', 'card', 'wallet', 'instapay'] as const;
+          const totalRem = keys.reduce((a, k) => a + rem[k], 0);
+          if (totalRem <= 0) fail('مفيش مبلغ متبقي يترد منه على الفاتورة دي.', 'الفاتورة دي اتردّت بالكامل قبل كده.');
+          const share: Record<string, number> = {};
+          let left = moneyBack;
+          for (const k of keys) { const v = Math.floor((moneyBack * rem[k]) / totalRem); share[k] = v; left -= v; }
+          // الفكة اللي فضلت من التقريب تروح لأكبر طريقة اتدفع بيها
+          const biggest = keys.filter(k => rem[k] > 0).sort((a, b) => rem[b] - rem[a])[0];
+          share[biggest] += left;
+          for (const k of keys) if (share[k] > rem[k]) fail('مبلغ المرتجع أكبر من اللي اتدفع في الفاتورة.', 'قلّل مبلغ المرتجع أو اختار طريقة رد تانية.');
+          cash = share.cash; card = share.card; wallet = share.wallet; instapay = share.instapay;
         }
 
         const counter = `return:${act()}`;
@@ -400,7 +439,8 @@ export class SalesService {
         const c = await tx.$queryRaw<{ value: number }[]>`UPDATE "Counter" SET value = value + 1 WHERE name = ${counter} RETURNING value`;
         const doc = await tx.saleReturn.create({ data: {
           activityId: act(), number: c[0].value, saleId: s!.id, userId, approvedById, shiftId: shift!.id, reason, method: method as any, damaged: !!input.damaged,
-          refundTotalPiasters: total, creditOffsetPiasters: offset, refundCashPiasters: cash, refundCardPiasters: card, clientKey: key,
+          refundTotalPiasters: total, creditOffsetPiasters: offset, refundCashPiasters: cash, refundCardPiasters: card,
+          refundWalletPiasters: wallet, refundInstapayPiasters: instapay, clientKey: key,
           lines: { create: rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, qty: r.qty, amountPiasters: r.amount })) } }, include: { lines: true } });
         if (!input.damaged)
           for (const r of [...rows].sort((a, b) => a.line.itemId - b.line.itemId))
@@ -425,6 +465,7 @@ export class SalesService {
   private returnResult(d: any, saleNumber: number, lines?: any[], status?: string) {
     return { id: d.id, returnNumber: d.number, number: saleNumber, at: d.at, reason: d.reason, damaged: d.damaged, status,
       refundPiasters: d.refundTotalPiasters, refundCashPiasters: d.refundCashPiasters, refundCardPiasters: d.refundCardPiasters,
+      refundWalletPiasters: d.refundWalletPiasters, refundInstapayPiasters: d.refundInstapayPiasters,
       lines: lines ?? d.lines.map((l: any) => ({ saleLineId: l.saleLineId, itemId: l.itemId, qty: l.qty, amountPiasters: l.amountPiasters })) };
   }
 
@@ -449,7 +490,8 @@ export class SalesService {
       const done = await tx.sale.update({ where: { id: s!.id }, data: {
         status: 'VOID', voidReason: r, voidedAt: new Date(), voidById: userId,
         creditPiasters: 0, returnedAt: new Date(), returnShiftId: shift!.id,
-        refundCashPiasters: s!.cashPiasters - s!.changePiasters, refundCardPiasters: s!.cardPiasters } });
+        refundCashPiasters: s!.cashPiasters - s!.changePiasters, refundCardPiasters: s!.cardPiasters,
+        refundWalletPiasters: s!.walletPiasters, refundInstapayPiasters: s!.instapayPiasters } });
       await audit(tx, { userId, action: 'sale_void', ref: String(number), detail: r, amountPiasters: s!.totalPiasters });
       return done;
     });

@@ -10,7 +10,9 @@ import 'images.dart';
 class ApiError implements Exception {
   final String message;
   final int status;
-  ApiError(this.message, this.status);
+  ApiError(this.message, this.status, [this.code]);
+  /// كود السيرفر لما يكون الرد محتاج تصرّف معيّن (مثال: NEEDS_APPROVAL لموافقة مدير)
+  final String? code;
   @override
   String toString() => message;
 }
@@ -117,7 +119,7 @@ class Api {
     final data = text.isEmpty ? null : jsonDecode(text);
     if (r.statusCode >= 400) {
       final msg = data is Map && data['message'] is String ? data['message'] as String : 'حصل خطأ غير متوقع. جرّب تاني.';
-      throw ApiError(msg, r.statusCode);
+      throw ApiError(msg, r.statusCode, (data is Map ? data['code'] : null) as String?);
     }
     if (method != 'GET') dataVersion.value++;
     return data;

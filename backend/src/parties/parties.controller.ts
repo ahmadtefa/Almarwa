@@ -38,7 +38,7 @@ export class PartiesController {
     const nameIds = q ? await idsByNameKey(this.db, 'Party', q) : [];
     const rows = await this.db.party.findMany({ where: { active: true, ...(kind ? { kind } : {}),
       ...(q ? { OR: [{ id: { in: nameIds } }, { phone: { contains: digitsLatin(q) } }] } : {}) },
-      select: { id: true, name: true, phone: true, kind: true, discountPct: true, code: true, address: true }, orderBy: { name: 'asc' } });
+      select: { id: true, name: true, phone: true, kind: true, discountPct: true, code: true, address: true, creditLimitPiasters: true }, orderBy: { name: 'asc' } });
     const soldRows = await this.db.sale.findMany({ where: { partyId: { not: null }, status: { not: 'VOID' } },
       select: { partyId: true, totalPiasters: true, returns: { select: { refundTotalPiasters: true } } } });
     const boughtRows = await this.db.purchase.findMany({ where: { supplierId: { not: null }, status: { not: 'VOID' } },
@@ -109,7 +109,7 @@ export class PartiesController {
     return phone;
   }
 
-  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string; discountPct?: number; code?: string; address?: string }) {
+  @Need('reports') @Post() async add(@Body() b: { name?: string; phone?: string; kind?: string; discountPct?: number; code?: string; address?: string; creditLimitPiasters?: number | null }) {
     const name = (b.name ?? '').trim(), kind = b.kind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER';
     if (!name || name.length > 60) fail('الاسم غير صحيح.', 'اكتب الاسم (حتى 60 حرف).');
     if (await this.db.party.findUnique({ where: { activityId_kind_name: { activityId: act(), kind, name } } })) fail('الاسم ده موجود قبل كده.', 'افتح الحساب الموجود.', 409);
@@ -118,11 +118,11 @@ export class PartiesController {
     if ((b.phone ?? '').trim() && kind === 'SUPPLIER') phone = b.phone!.trim(); // a supplier may have a landline: kept as typed
     else if ((b.phone ?? '').trim()) phone = await this.customerPhone(b.phone);
     return this.db.party.create({ data: { activityId: act(),  name, kind, phone, discountPct: this.discountPctOf(b, kind),
-      code: this.codeOf(b), address: this.addressOf(b) } });
+      code: this.codeOf(b), address: this.addressOf(b), creditLimitPiasters: this.creditLimitOf(b.creditLimitPiasters) } });
   }
 
   /** Edit a customer's name, phone or standing discount (suppliers: name and phone only). */
-  @Need('reports') @Patch(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: { name?: string; phone?: string; discountPct?: number; code?: string; address?: string }) {
+  @Need('reports') @Patch(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: { name?: string; phone?: string; discountPct?: number; code?: string; address?: string; creditLimitPiasters?: number | null }) {
     const p = await this.db.party.findUnique({ where: { id } });
     if (!p) fail('الحساب ده مش موجود.', 'حدّث القايمة.', 404);
     const data: any = {};
@@ -139,8 +139,17 @@ export class PartiesController {
     if (b.discountPct !== undefined) data.discountPct = this.discountPctOf(b, p.kind);
     if (b.code !== undefined) data.code = this.codeOf(b);
     if (b.address !== undefined) data.address = this.addressOf(b);
+    if (b.creditLimitPiasters !== undefined) data.creditLimitPiasters = this.creditLimitOf(b.creditLimitPiasters);
     if (!Object.keys(data).length) fail('مفيش تعديل.', 'غيّر الاسم أو التليفون أو الخصم الأول.');
     return this.db.party.update({ where: { id }, data });
+  }
+
+  /** حد الائتمان: فاضي (null) = من غير حد. أي رقم سالب أو مش صحيح بيترفض برسالة فيها الحل. */
+  private creditLimitOf(v: number | null | undefined): number | null {
+    if (v === null || v === undefined || `${v}`.trim() === '') return null;
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 0) fail('حد الائتمان غير صحيح.', 'اكتب مبلغ صحيح بالجنيه (صفر أو أكبر)، أو سيب الخانة فاضية يعني من غير حد.');
+    return n;
   }
 
   /** One date typed by the owner, read in the shop's own clock: «من» starts at 00:00 that day, «إلى» ends at 00:00 the day after. */

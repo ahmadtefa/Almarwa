@@ -147,13 +147,16 @@ class Cart {
   }
 
   /// Held (parked) carts are kept in memory by the cashier screen.
-  Map<String, dynamic> toSaleJson({required int cash, required int card, String? loyaltyPhone}) => {
+  Map<String, dynamic> toSaleJson({required int cash, required int card, int wallet = 0, int instapay = 0, String? loyaltyPhone}) => {
         'clientKey': clientKey,
         if (loyaltyPhone != null && loyaltyPhone.trim().isNotEmpty) 'loyaltyPhone': loyaltyPhone.trim(),
         'lines': [for (final l in lines) {'itemId': l.itemId, if (l.unitId != null) 'unitId': l.unitId, 'qty': l.qty, 'lineDiscountPiasters': l.lineDiscountPiasters, 'unitPricePiasters': l.pricePiasters, 'priceList': l.priceList, if (l.overridePricePiasters != null) 'overridePricePiasters': l.overridePricePiasters}],
         'discountPiasters': discountPiasters,
         'cashPiasters': cash,
         'cardPiasters': card,
+        // بتتبعت بس لو مستخدمة: فاتورة كاش/كارت زي ما هي بالحرف
+        if (wallet > 0) 'walletPiasters': wallet,
+        if (instapay > 0) 'instapayPiasters': instapay,
       };
 
   String describe() => lines.map((l) => '${l.label} × ${fmtQty(l.isWeight, l.qty)} = ${fmtMoney(l.total)}').join('\n');

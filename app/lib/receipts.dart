@@ -38,6 +38,7 @@ ReceiptData receiptFromSale(Map<String, dynamic> d, ShopInfo shop, {bool reprint
               code: '${l['item']['barcode'] ?? '#${l['item']['id']}'}'),
       ],
       subtotal: d['subtotalPiasters'], discount: d['discountPiasters'], total: d['totalPiasters'], cash: d['cashPiasters'], card: d['cardPiasters'], change: d['changePiasters'],
+      wallet: (d['walletPiasters'] as int?) ?? 0, instapay: (d['instapayPiasters'] as int?) ?? 0,
       vatPct: d['vatPct'] as int? ?? 0, vatPiasters: d['vatPiasters'] as int? ?? 0,
       reprint: reprint);
 
@@ -46,4 +47,5 @@ ReceiptData receiptFromReturn(Map<String, dynamic> r, List<ReceiptLine> lines, S
       shopName: shop.name, footer: shop.footer, address: shop.address, phone: shop.phone, logo: decodeLogo(shop.logoB64),
       number: r['returnNumber'], refSale: r['number'], at: DateTime.tryParse('${r['at']}')?.toLocal() ?? DateTime.now(), cashier: cashier, reason: '${r['reason'] ?? ''}',
       lines: lines, subtotal: r['refundPiasters'], discount: 0, total: r['refundPiasters'], cash: r['refundCashPiasters'], card: r['refundCardPiasters'], change: 0,
+      wallet: (r['refundWalletPiasters'] as int?) ?? 0, instapay: (r['refundInstapayPiasters'] as int?) ?? 0,
       isReturn: true, reprint: reprint);

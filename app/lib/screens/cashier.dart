@@ -813,20 +813,23 @@ class _CashierScreenState extends State<CashierScreen> {
     final total = cart.total;
     final cash = pay['cash'] as int;
     final card = (pay['card'] as int?) ?? 0;
+    final wallet = (pay['wallet'] as int?) ?? 0;
+    final instapay = (pay['instapay'] as int?) ?? 0;
+    final paidAll = cash + card + wallet + instapay;
     final loyaltyPhone = '${pay['phone'] ?? ''}';
     int? partyId;
     Map<String, dynamic>? installments;
-    if (cash + card < total) {
+    if (paidAll < total) {
       // مفيش دفع ناقص من غير عميل: البرنامج بيوقف ويطلب تحديد العميل، والباقي بيتسجل عليه والفاتورة تفضل مفتوحة
       if (!widget.api.can('credit_sale')) {
         if (mounted) toast(context, 'المدفوع أقل من الفاتورة، والباقي على حساب العميل — ده للمدير أو صاحب المحل. زوّد المدفوع أو اطلب منه يكمل.', error: true);
         _refocus();
         return;
       }
-      partyId = await _pickCustomerForCredit(total - cash - card);
+      partyId = await _pickCustomerForCredit(total - paidAll);
       if (partyId == null) { _refocus(); return; }
       if (installmentsOn) {
-        installments = await _instalmentSchedule(total - cash - card, installmentMonths!);
+        installments = await _instalmentSchedule(total - paidAll, installmentMonths!);
         if (installments == null) { _refocus(); return; }
       }
     } else if (installmentsOn) {
@@ -834,7 +837,7 @@ class _CashierScreenState extends State<CashierScreen> {
       _refocus();
       return;
     }
-    final payload = {...cart.toSaleJson(cash: cash, card: card, loyaltyPhone: loyaltyPhone),
+    final payload = {...cart.toSaleJson(cash: cash, card: card, wallet: wallet, instapay: instapay, loyaltyPhone: loyaltyPhone),
       if (installmentMonths != null) 'installmentMonths': installmentMonths,
       if (partyId != null) 'partyId': partyId, if (installments != null) 'installments': installments};
     dynamic sale;
@@ -846,14 +849,47 @@ class _CashierScreenState extends State<CashierScreen> {
         _enqueue(payload);
         return;
       }
-      if (mounted) setState(() => _saleError = e.message);
-      if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
-      _refocus();
-      return;
+      if (e.status == 403 && e.code == 'NEEDS_APPROVAL') {
+        // البيع محتاج موافقة مدير (حد ائتمان العميل مثلًا): بنطلب اسمه وكلمة مروره وبنعيد بنفس الفاتورة
+        final ap = await _askApprover(e.message);
+        if (ap == null) { if (mounted) setState(() => _saleError = e.message); _refocus(); return; }
+        try {
+          sale = await widget.api.post('/sales', {...payload, 'approver': ap});
+        } on ApiError catch (e2) {
+          if (mounted) setState(() => _saleError = e2.message);
+          _refocus();
+          return;
+        }
+      } else {
+        if (mounted) setState(() => _saleError = e.message);
+        if (e.status == 409) await _refreshPrices(); // a price changed after the scan: show the new prices, nothing was sold
+        _refocus();
+        return;
+      }
     }
     if (!mounted) return;
     await _markSynced();
     await _saleDone(sale, cash);
+  }
+
+  /// موافقة مدير على البيع: اسم وكلمة مرور، زي حوار المرتجعات بالظبط.
+  Future<Map<String, String>?> _askApprover(String why) async {
+    final u = TextEditingController(), p = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+      scrollable: true,
+      title: const Text('محتاج موافقة مدير'),
+      content: SizedBox(width: 380, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(why),
+        const SizedBox(height: 10),
+        TextField(key: const Key('apUser'), controller: u, autofocus: true, decoration: const InputDecoration(labelText: 'اسم المدير أو المالك')),
+        const SizedBox(height: 8),
+        TextField(key: const Key('apPass'), controller: p, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور'), onSubmitted: (_) => Navigator.pop(c, true)),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('apOk'), onPressed: () => Navigator.pop(c, true), child: const Text('موافقة'))],
+    ));
+    if (ok != true || u.text.trim().isEmpty) return null;
+    return {'username': u.text.trim(), 'password': p.text};
   }
 
   /// ما بعد البيع الناجح: الدرج، الطباعة، إيصال الباقي، وتفضية الفاتورة.
@@ -868,7 +904,9 @@ class _CashierScreenState extends State<CashierScreen> {
         title: Text('فاتورة رقم ${fmtInvNo(sale['number'])}'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('الإجمالي: ${fmtMoney(sale['totalPiasters'])}', style: const TextStyle(fontSize: 18)),
-          Text('نقدي: ${fmtMoney(sale['cashPiasters'])}   كارت: ${fmtMoney(sale['cardPiasters'])}'),
+          Text(['نقدي: ${fmtMoney(sale['cashPiasters'])}', 'كارت: ${fmtMoney(sale['cardPiasters'])}',
+            if (((sale['walletPiasters'] as int?) ?? 0) > 0) 'محفظة: ${fmtMoney(sale['walletPiasters'])}',
+            if (((sale['instapayPiasters'] as int?) ?? 0) > 0) 'إنستاباي: ${fmtMoney(sale['instapayPiasters'])}'].join('   ')),
           const SizedBox(height: 12),
           Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(key: const Key('salePreview'), onPressed: () async {
             await showPdfPreview(context, 'preview', () => buildReceiptPdf(receiptFromSale(sale as Map<String, dynamic>, shopInfo, reprint: true)));
@@ -2036,12 +2074,17 @@ class _PayDialogState extends State<PayDialog> {
   late final TextEditingController c = TextEditingController(text: fmtMoney(widget.subtotal - widget.discount).replaceAll(',', ''));
   /// الكارت اللي العميل دخّله بنفسه. مفيش أي حالة البرنامج بيكتب فيها كارت من عنده.
   final card = TextEditingController();
+  /// محفظة (فودافون كاش) وإنستاباي: زي الكارت، مابيدخلوش الدرج ومابيرجعوش فكة.
+  final wallet = TextEditingController();
+  final instapay = TextEditingController();
   /// The one optional thing at payment: a phone number. Blank means an ordinary sale and nothing changes.
   final phone = TextEditingController();
   int? get cash => parseMoney(c.text);
   int get cardValue => parseMoney(card.text) ?? 0;
-  /// اللي اتدفع فعلًا: كاش + كارت.
-  int? get paid => cash == null ? null : cash! + cardValue;
+  int get walletValue => parseMoney(wallet.text) ?? 0;
+  int get instapayValue => parseMoney(instapay.text) ?? 0;
+  /// اللي اتدفع فعلًا: كاش + كارت + محفظة + إنستاباي.
+  int? get paid => cash == null ? null : cash! + cardValue + walletValue + instapayValue;
   /// The standing discount of the customer whose phone is typed (null = no card discount on this sale).
   int? autoDisc, autoPct;
   String? custName;
@@ -2057,7 +2100,7 @@ class _PayDialogState extends State<PayDialog> {
   }
 
   @override
-  void dispose() { _deb?.cancel(); c.dispose(); card.dispose(); phone.dispose(); super.dispose(); }
+  void dispose() { _deb?.cancel(); c.dispose(); card.dispose(); wallet.dispose(); instapay.dispose(); phone.dispose(); super.dispose(); }
 
   void _phoneChanged() {
     _deb?.cancel();
@@ -2088,7 +2131,8 @@ class _PayDialogState extends State<PayDialog> {
   void _ok() {
     final v = cash;
     if (v == null) return;
-    Navigator.pop(context, {'cash': v, 'card': cardValue, 'phone': phone.text.trim(), if (autoDisc != null && autoDisc! > 0) 'discount': autoDisc});
+    Navigator.pop(context, {'cash': v, 'card': cardValue, 'wallet': walletValue, 'instapay': instapayValue,
+      'phone': phone.text.trim(), if (autoDisc != null && autoDisc! > 0) 'discount': autoDisc});
   }
 
   @override
@@ -2113,6 +2157,20 @@ class _PayDialogState extends State<PayDialog> {
             decoration: const InputDecoration(labelText: 'كارت', hintText: '0', helperText: 'اكتب المبلغ اللي اتدفع بالكارت، وسيب الكاش بالباقي.'),
             onChanged: (_) => setState(() {}),
           ),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: TextField(
+              key: const Key('walletField'), controller: wallet, keyboardType: TextInputType.number, style: const TextStyle(fontSize: 20),
+              decoration: const InputDecoration(labelText: 'محفظة', hintText: '0', helperText: 'فودافون كاش وغيره'),
+              onChanged: (_) => setState(() {}),
+            )),
+            const SizedBox(width: 10),
+            Expanded(child: TextField(
+              key: const Key('instapayField'), controller: instapay, keyboardType: TextInputType.number, style: const TextStyle(fontSize: 20),
+              decoration: const InputDecoration(labelText: 'إنستاباي', hintText: '0', helperText: 'تحويل بنكي فوري'),
+              onChanged: (_) => setState(() {}),
+            )),
+          ]),
           const SizedBox(height: 10),
           TextField(
             key: const Key('loyaltyPhone'), controller: phone, keyboardType: TextInputType.phone,

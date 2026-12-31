@@ -13,9 +13,12 @@ class ReceiptLine {
 class ReceiptData {
   ReceiptData({required this.shopName, required this.footer, required this.number, required this.at, required this.lines,
       required this.subtotal, required this.discount, required this.total, required this.cash, required this.card, required this.change,
-      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.paperKind = 'ROLL', this.reprint = false, this.isReturn = false, this.refSale, this.reason = '', this.vatPct = 0, this.vatPiasters = 0});
+      this.address = '', this.phone = '', this.cashier = '', this.logo, this.paperMm = 80, this.paperKind = 'ROLL', this.reprint = false, this.isReturn = false, this.refSale, this.reason = '', this.vatPct = 0, this.vatPiasters = 0,
+      this.wallet = 0, this.instapay = 0});
   final String shopName, footer, address, phone, cashier, reason;
   final int number, subtotal, discount, total, cash, card, change, paperMm;
+  /// محفظة وإنستاباي: زي الكارت، مابيدخلوش الدرج
+  final int wallet, instapay;
   /// ROLL (80/58 mm thermal), A4 or A5.
   final String paperKind;
   final DateTime at;
@@ -86,6 +89,8 @@ Future<Uint8List> buildReceiptPdf(ReceiptData r) async {
       if (!r.isReturn && r.vatPct > 0) _row('منها ض.ق.م ${r.vatPct}٪ (الأسعار شاملة)', fmtMoney(r.vatPiasters)),
       if (r.cash > 0) _row(r.isReturn ? 'رُدّ نقدي' : 'نقدي', fmtMoney(r.cash)),
       if (r.card > 0) _row(r.isReturn ? 'رُدّ على الكارت' : 'كارت', fmtMoney(r.card)),
+      if (r.wallet > 0) _row(r.isReturn ? 'رُدّ على المحفظة' : 'محفظة', fmtMoney(r.wallet)),
+      if (r.instapay > 0) _row(r.isReturn ? 'رُدّ إنستاباي' : 'إنستاباي', fmtMoney(r.instapay)),
       if (r.change > 0) _row('الباقي', fmtMoney(r.change)),
       pw.SizedBox(height: 6),
       if (!r.isReturn) pw.Center(child: pw.SizedBox(height: narrow ? 28 : 36, width: narrow ? 130 : 170, child: pw.BarcodeWidget(barcode: pw.Barcode.code128(), data: 'S${r.number}', drawText: false))),

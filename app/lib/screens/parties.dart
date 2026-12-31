@@ -260,7 +260,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
 
   Future<void> _add() async {
     final name = TextEditingController(), phone = TextEditingController(), disc = TextEditingController(),
-        code = TextEditingController(), addr = TextEditingController();
+        code = TextEditingController(), addr = TextEditingController(), limit = TextEditingController();
     var supplier = isSupplier;
     final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(scrollable: true, 
       title: Text(isSupplier ? 'مورد جديد' : 'عميل جديد'),
@@ -271,6 +271,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
         if (!supplier) TextField(key: const Key('partyAddress'), controller: addr, decoration: const InputDecoration(labelText: 'العنوان (اختياري)', helperText: 'بيطبع على كشف حسابه.')),
         if (!supplier) TextField(key: const Key('partyDiscount'), controller: disc, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
+        if (!supplier) TextField(key: const Key('partyCreditLimit'), controller: limit, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'حد الائتمان بالجنيه (اختياري)', helperText: 'فاضي = من غير حد. لو الآجل عدّاه، الفاتورة محتاجة موافقة مدير.')),
         if (!isSupplier) CheckboxListTile(key: const Key('partySupplier'), contentPadding: EdgeInsets.zero, value: supplier, onChanged: (v) => setD(() => supplier = v ?? false), title: const Text('ده مورّد (بنشتري منه)')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(key: const Key('partySave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
@@ -278,7 +280,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
     if (ok != true || !mounted) return;
     final r = await guard(context, () => widget.api.post('/parties', {'name': name.text, 'phone': phone.text, 'kind': supplier ? 'SUPPLIER' : 'CUSTOMER',
       if (disc.text.trim().isNotEmpty) 'discountPct': int.tryParse(disc.text.trim()) ?? -1,
-      if (!supplier) 'code': code.text, if (!supplier) 'address': addr.text}));
+      if (!supplier) 'code': code.text, if (!supplier) 'address': addr.text,
+      if (!supplier) 'creditLimitPiasters': limit.text.trim().isEmpty ? null : parseMoney(limit.text)}));
     if (r != null) { await _load(); _open(r['id'] as int); }
   }
 
@@ -288,7 +291,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
     final supplier = p['kind'] == 'SUPPLIER';
     final name = TextEditingController(text: '${p['name']}'), phone = TextEditingController(text: '${p['phone'] ?? ''}'),
         disc = TextEditingController(text: (p['discountPct'] as int? ?? 0) > 0 ? '${p['discountPct']}' : ''),
-        code = TextEditingController(text: '${p['code'] ?? ''}'), addr = TextEditingController(text: '${p['address'] ?? ''}');
+        code = TextEditingController(text: '${p['code'] ?? ''}'), addr = TextEditingController(text: '${p['address'] ?? ''}'),
+        limit = TextEditingController(text: (p['creditLimitPiasters'] as int?) != null ? '${((p['creditLimitPiasters'] as int) / 100).toStringAsFixed(2)}' : '');
     final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(scrollable: true,
       title: Text('تعديل ${p['name']}'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -298,6 +302,8 @@ class _PartiesScreenState extends State<PartiesScreen> {
         if (!supplier) TextField(key: const Key('editPartyAddress'), controller: addr, decoration: const InputDecoration(labelText: 'العنوان (اختياري)', helperText: 'بيطبع على كشف حسابه.')),
         if (!supplier) TextField(key: const Key('editPartyDiscount'), controller: disc, keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'خصم ثابت % (اختياري)', helperText: 'صفر أو فاضي = مفيش خصم. بيتحسب لوحده في شاشة البيع لما رقمه يتكتب.')),
+        if (!supplier) TextField(key: const Key('editPartyCreditLimit'), controller: limit, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'حد الائتمان بالجنيه (اختياري)', helperText: 'فاضي = من غير حد. لو الآجل عدّاه، الفاتورة محتاجة موافقة مدير.')),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')), FilledButton(key: const Key('editPartySave'), onPressed: () => Navigator.pop(context, true), child: const Text('حفظ'))],
     ));
@@ -306,6 +312,7 @@ class _PartiesScreenState extends State<PartiesScreen> {
       'name': name.text, 'phone': phone.text,
       if (!supplier) 'discountPct': disc.text.trim().isEmpty ? 0 : int.tryParse(disc.text.trim()) ?? -1,
       if (!supplier) 'code': code.text, if (!supplier) 'address': addr.text,
+      if (!supplier) 'creditLimitPiasters': limit.text.trim().isEmpty ? null : parseMoney(limit.text),
     }));
     if (r != null) { toast(context, 'اتحفظ التعديل.'); await _load(); _open(p['id'] as int); }
   }

@@ -70,4 +70,20 @@ describe('customer credit limit', () => {
     await db.party.update({ where: { id: partyId }, data: { creditLimitPiasters: null } });
     await sale(6_000).expect(201);
   });
+
+  it('المالك بيحط الحد من بطاقة العميل، والقايمة بترجّعه', async () => {
+    await request(h()).patch(`/parties/${partyId}`).set(A()).send({ creditLimitPiasters: 250_000 }).expect(200);
+    const list = (await request(h()).get('/parties?kind=CUSTOMER').set(A()).expect(200)).body;
+    const row = (Array.isArray(list) ? list : list.rows).find((x: any) => x.id === partyId);
+    expect(row.creditLimitPiasters).toBe(250_000);
+    // فاضي = من غير حد
+    await request(h()).patch(`/parties/${partyId}`).set(A()).send({ creditLimitPiasters: null }).expect(200);
+    expect((await db.party.findFirst({ where: { id: partyId } }))!.creditLimitPiasters).toBeNull();
+  });
+
+  it('حد سالب أو مش رقم بيترفض برسالة فيها الحل', async () => {
+    const r = await request(h()).patch(`/parties/${partyId}`).set(A()).send({ creditLimitPiasters: -5 });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(r.body)).toContain('حد الائتمان غير صحيح');
+  });
 });

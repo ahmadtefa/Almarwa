@@ -283,6 +283,9 @@ model Sale {
   totalPiasters      Int
   cashPiasters       Int          @default(0)
   cardPiasters       Int          @default(0)
+  // محفظة (فودافون كاش) وإنستاباي: زي الكارت، مش في الدرج، والفواتير القديمة بتقرا صفر
+  walletPiasters     Int          @default(0)
+  instapayPiasters   Int          @default(0)
   changePiasters     Int          @default(0)
   vatPct             Int          @default(0) // ض.ق.م وقت الفاتورة (0 = مش مسجّل)
   vatPiasters        Int          @default(0) // جزء الضريبة جوه الإجمالي الشامل
@@ -293,6 +296,8 @@ model Sale {
   returnShiftId      Int? // shift whose drawer paid the refund
   refundCashPiasters Int          @default(0)
   refundCardPiasters Int          @default(0)
+  refundWalletPiasters Int        @default(0)
+  refundInstapayPiasters Int      @default(0)
   lines              SaleLine[]
   returns            SaleReturn[]
   installmentPlan    InstallmentPlan?
@@ -400,6 +405,8 @@ model SaleReturn {
   refundTotalPiasters Int
   refundCashPiasters  Int              @default(0)
   refundCardPiasters  Int              @default(0)
+  refundWalletPiasters Int            @default(0)
+  refundInstapayPiasters Int          @default(0)
   creditOffsetPiasters Int             @default(0) // part of the refund that cancelled unpaid account balance instead of paying money back
   clientKey           String?          
   lines               SaleReturnLine[]

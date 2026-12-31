@@ -47,10 +47,11 @@ export class ReportsController {
   private async dayRows(q: { from: string; to: string; start: Date; end: Date }) {
     const { sales, returns } = await this.load(q);
     const days = new Map<string, any>();
-    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, vatPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0, collectCashPiasters: 0, collectCardPiasters: 0 }); return days.get(k); };
+    const row = (k: string) => { if (!days.has(k)) days.set(k, { day: k, count: 0, grossPiasters: 0, cashPiasters: 0, cardPiasters: 0, walletPiasters: 0, instapayPiasters: 0, discountPiasters: 0, returnsPiasters: 0, retailPiasters: 0, wholesalePiasters: 0, vatPiasters: 0, netPiasters: 0, profitPiasters: 0, expensesPiasters: 0, profitAfterExpensesPiasters: 0, collectCashPiasters: 0, collectCardPiasters: 0 }); return days.get(k); };
     for (const s of sales) {
       const r = row(dayKey(s.at));
       r.count++; r.grossPiasters += s.totalPiasters; r.cashPiasters += s.cashPiasters - s.changePiasters; r.cardPiasters += s.cardPiasters;
+      r.walletPiasters += s.walletPiasters; r.instapayPiasters += s.instapayPiasters;
       // the tax inside the totals, at the rate each sale stored: zero for a shop that is not registered
       r.vatPiasters += s.vatPiasters ?? 0;
       r.discountPiasters += s.discountPiasters; r.profitPiasters += s.totalPiasters - this.saleCost(s);
@@ -68,7 +69,7 @@ export class ReportsController {
     for (const e of exps) row(dayKey(e.at)).expensesPiasters += e.amountPiasters;
     const rows = [...days.values()].sort((a, b) => a.day.localeCompare(b.day)).map(r => ({ ...r, netPiasters: r.grossPiasters - r.returnsPiasters, profitAfterExpensesPiasters: r.profitPiasters - r.expensesPiasters }));
     const sum = (k: string) => rows.reduce((a, r) => a + r[k], 0);
-    return { rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'),
+    return { rows, totals: { count: sum('count'), grossPiasters: sum('grossPiasters'), cashPiasters: sum('cashPiasters'), cardPiasters: sum('cardPiasters'), walletPiasters: sum('walletPiasters'), instapayPiasters: sum('instapayPiasters'),
       discountPiasters: sum('discountPiasters'), returnsPiasters: sum('returnsPiasters'), retailPiasters: sum('retailPiasters'), wholesalePiasters: sum('wholesalePiasters'), vatPiasters: sum('vatPiasters'), netPiasters: sum('netPiasters'), profitPiasters: sum('profitPiasters'), expensesPiasters: sum('expensesPiasters'), profitAfterExpensesPiasters: sum('profitAfterExpensesPiasters'),
       collectCashPiasters: sum('collectCashPiasters'), collectCardPiasters: sum('collectCardPiasters') } };
   }
@@ -158,7 +159,7 @@ export class ReportsController {
     const shifts = await this.db.shift.findMany({ where: { openedAt: { gte: q.start, lt: q.end } }, orderBy: { id: 'asc' } });
     const m = new Map<number, any>();
     const row = (id: number) => { if (!m.has(id)) m.set(id, { userId: id, name: name.get(id) ?? '-', shifts: 0, openShifts: 0, count: 0,
-      salesPiasters: 0, cashPiasters: 0, cardPiasters: 0, creditPiasters: 0, returnsPiasters: 0, expectedPiasters: 0, countedPiasters: 0, differencePiasters: 0 }); return m.get(id); };
+      salesPiasters: 0, cashPiasters: 0, cardPiasters: 0, walletPiasters: 0, instapayPiasters: 0, creditPiasters: 0, returnsPiasters: 0, expectedPiasters: 0, countedPiasters: 0, differencePiasters: 0 }); return m.get(id); };
     for (const s of shifts) {
       const r = row(s.userId); r.shifts++;
       if (s.closedAt == null) r.openShifts++;
@@ -168,7 +169,10 @@ export class ReportsController {
     for (const s of sales) {
       const r = row(s.userId); r.count++; r.salesPiasters += s.totalPiasters;
       const cash = s.cashPiasters - s.changePiasters;
-      r.cashPiasters += cash; r.cardPiasters += s.cardPiasters; r.creditPiasters += s.totalPiasters - cash - s.cardPiasters;
+      r.cashPiasters += cash; r.cardPiasters += s.cardPiasters;
+      // المحفظة والإنستاباي مابيدخلوش الدرج: بيتفرزوا لوحدهم والآجل بيتحسب بعدهم
+      r.walletPiasters += s.walletPiasters; r.instapayPiasters += s.instapayPiasters;
+      r.creditPiasters += s.totalPiasters - cash - s.cardPiasters - s.walletPiasters - s.instapayPiasters;
     }
     for (const x of returns) row(x.userId).returnsPiasters += x.refundTotalPiasters;
     const rows = [...m.values()].sort((a, b) => b.salesPiasters - a.salesPiasters);
