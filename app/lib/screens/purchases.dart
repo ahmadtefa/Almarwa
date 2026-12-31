@@ -1,6 +1,7 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import '../api.dart';
+import '../item_pick.dart';
 import '../party_pick.dart';
 import '../money.dart';
 import 'ui.dart';
@@ -217,12 +218,11 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           ]),
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(child: DropdownButtonFormField<int?>(
-              key: const Key('pItem'), isExpanded: true, decoration: const InputDecoration(labelText: 'الصنف'),
-              items: [for (final i in items.where((x) => !lines.any((l) => l['itemId'] == x['id']))) DropdownMenuItem<int?>(value: i['id'] as int, child: Text(i['name'], overflow: TextOverflow.ellipsis))],
-              onChanged: (v) async {
-                if (v == null) return;
-                final it = items.firstWhere((x) => x['id'] == v);
+            Expanded(child: ItemPickField(
+              key: const Key('pItem'), label: 'الصنف', items: items, api: widget.api, value: null, onPick: (_) {},
+              exclude: [for (final l in lines) if (l['itemId'] is int) l['itemId'] as int],
+              onPickItem: (it) async {
+                final v = it['id'] as int;
                 final isW = it['unitType'] == 'WEIGHT';
                 final qtyT = TextEditingController(), costT = TextEditingController(text: fmtMoney((it['costPiasters'] as int?) ?? 0).replaceAll(',', '')), discT = TextEditingController();
                 final ok = await showDialog<bool>(context: ctx, builder: (lctx) => AlertDialog(scrollable: true,
