@@ -112,6 +112,47 @@ class _ItemsScreenState extends State<ItemsScreen> {
     )));
   }
 
+  /// شرائح سعر الكمية: من ١٢ قطعة بسعر، ومن ٢٤ بسعر أقل. القايمة الفاضية = السعر العادي.
+  Future<void> _editTiers(Map<String, dynamic> it) async {
+    final rows = <List<TextEditingController>>[
+      for (final t in ((it['priceTiers'] as List?) ?? const []))
+        [TextEditingController(text: '${t['minQty']}'), TextEditingController(text: fmtMoney(t['pricePiasters'] as int).replaceAll(',', ''))],
+    ];
+    String? err;
+    final ok = await showDialog<bool>(context: context, builder: (_) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+      scrollable: true,
+      title: Text('شرائح سعر الكمية — ${it['name']}'),
+      content: SizedBox(width: 460, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('الكمية اللي توصلها الشريحة بتبيع بالسعر ده بدل سعر الرف. سيبها فاضية لو الصنف مالوش شرائح.'),
+        const SizedBox(height: 8),
+        for (var n = 0; n < rows.length; n++)
+          Row(children: [
+            Expanded(child: TextField(key: Key('tierQty-$n'), controller: rows[n][0], keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'من كمية'))),
+            const SizedBox(width: 8),
+            Expanded(child: TextField(key: Key('tierPrice-$n'), controller: rows[n][1], keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'سعر القطعة'))),
+            IconButton(key: Key('tierDel-$n'), icon: const Icon(Icons.close), onPressed: () => setD(() => rows.removeAt(n))),
+          ]),
+        if (err != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(err!, style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
+        Align(alignment: Alignment.centerRight, child: TextButton.icon(key: const Key('tierAdd'), icon: const Icon(Icons.add),
+          label: const Text('شريحة'), onPressed: () => setD(() => rows.add([TextEditingController(), TextEditingController()])))),
+      ])),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(key: const Key('tierSave'), onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+    )));
+    if (ok != true || !mounted) return;
+    final tiers = <Map<String, int>>[];
+    for (var n = 0; n < rows.length; n++) {
+      if (rows[n][0].text.trim().isEmpty && rows[n][1].text.trim().isEmpty) continue;
+      final q = int.tryParse(rows[n][0].text.trim()), pr = parseMoney(rows[n][1].text.trim());
+      if (q == null || pr == null) { toast(context, 'شريحة رقم ${n + 1}: اكتب الكمية والسعر بالأرقام. سيب الشريحة فاضية لو مش عايزها.', error: true); return; }
+      tiers.add({'minQty': q, 'pricePiasters': pr});
+    }
+    final r = await guard(context, () => widget.api.put('/items/${it['id']}/tiers', {'tiers': tiers}));
+    if (r != null) { toast(context, tiers.isEmpty ? 'اتشالت شرائح الكمية: الصنف رجع لسعره العادي.' : 'اتحفظت شرائح الكمية.'); await _load(); }
+  }
+
   /// The refusal a paired till shows instead of an edit form.
   Future<void> _refuse(String text) async {
     await showDialog<void>(
@@ -235,6 +276,11 @@ class _ItemsScreenState extends State<ItemsScreen> {
           TextField(controller: price, keyboardType: TextInputType.number,
             decoration: InputDecoration(labelText: weight ? 'سعر بيع الكيلو' : 'سعر البيع'),
             onChanged: (_) { priceTouched = true; setD(() {}); }), // تعديل السعر بإيدك بيغيّر سعر التقسيط المعروض فورًا
+          if (it != null)
+            Align(alignment: Alignment.centerRight, child: OutlinedButton.icon(
+              key: const Key('editTiers'), icon: const Icon(Icons.stairs_outlined), label: const Text('شرائح سعر الكمية'),
+              onPressed: () => _editTiers(it),
+            )),
           TextField(key: const Key('wholesaleField'), controller: ws, keyboardType: TextInputType.number,
             decoration: InputDecoration(labelText: weight ? 'سعر الكيلو للجملة (اختياري)' : 'سعر الجملة (اختياري)',
               helperText: 'بتتحسب لوحدها من التكلفة × نسبة الجملة. لو كتبت فيها بإيدك، البرنامج مابيغيّرهاش. سيبها فاضية لو الصنف مالوش سعر جملة: البيع بالجملة يرجع لسعر القطاعي.'),

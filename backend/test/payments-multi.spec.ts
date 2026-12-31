@@ -119,9 +119,9 @@ describe('several payment methods on one receipt', () => {
       .send({ lines: [{ saleLineId: line.id, qty: 1 }], reason: 'عيب', method: 'CASH' });
     expect(no.status).toBe(403);
     const said = JSON.stringify(no.body);
-    expect(said).toContain('الرد النقدي المطلوب 100.00');
-    expect(said).toContain('اللي اتدفع نقدي في الفاتورة 0.00');
-    expect(said).toContain('موافقة');
+    expect(said).toContain('المطلوب رده 100.00 نقدي');
+    expect(said).toContain('نقدي 0.00');
+    expect(said).toContain('يوافق على الاستثناء');
 
     // المدير يوافق: الرد النقدي بيعدي، والدرج هو اللي بيدفع، والموافقة بتتسجل باسمه
     const yes = await request(h()).post(`/sales/${r.body.number}/return`).set(A())
@@ -129,9 +129,30 @@ describe('several payment methods on one receipt', () => {
         approver: { username: 'admin', password: 'newpass123' } }).expect(201);
     expect(yes.body.refundCashPiasters).toBe(10_000);
     expect(yes.body.refundWalletPiasters).toBe(0);
-    const log = await db.auditLog.findFirst({ where: { action: 'cash_refund_override' }, orderBy: { id: 'desc' } });
+    const log = await db.auditLog.findFirst({ where: { action: 'refund_method_override' }, orderBy: { id: 'desc' } });
     expect(log).not.toBeNull();
-    expect(log!.detail).toContain('رد نقدي 100.00');
+    expect(log!.detail).toContain('100.00');
     expect(log!.ref).toBe(String(r.body.number));
+  });
+
+  it('رد كاش أكتر من اللي اتدفع نقدي: محتاج موافقة مدير، والرسالة بتقول اتدفع إيه', async () => {
+    const r = await request(h()).post('/sales').set(A())
+      .send({ lines: [{ itemId, qty: 1 }], cashPiasters: 2_000, cardPiasters: 8_000 }).expect(201);
+    const line = (await request(h()).get(`/sales/${r.body.number}`).set(A()).expect(200)).body.lines[0];
+    // الفاتورة اتدفعت ٢٠ نقدي و٨٠ كارت: رد ١٠٠ نقدي مرفوض
+    const bad = await request(h()).post(`/sales/${r.body.number}/return`).set(A())
+      .send({ lines: [{ saleLineId: line.id, qty: 1 }], reason: 'عيب', method: 'CASH' });
+    expect(bad.status).toBe(403);
+    const body = JSON.stringify(bad.body);
+    expect(body).toContain('نقدي 20.00');
+    expect(body).toContain('كارت 80.00');
+    expect(body).toContain('NEEDS_APPROVAL');
+    // وبموافقة المالك بتعدّي وبتتسجل
+    const ok = await request(h()).post(`/sales/${r.body.number}/return`).set(A())
+      .send({ lines: [{ saleLineId: line.id, qty: 1 }], reason: 'عيب', method: 'CASH', approver: { username: 'admin', password: 'newpass123' } });
+    expect(ok.status).toBe(201);
+    const ret = await db.saleReturn.findFirst({ orderBy: { id: 'desc' } });
+    expect(ret!.refundCashPiasters).toBe(10_000);
+    expect(await db.auditLog.findFirst({ where: { action: 'refund_method_override' } })).toBeTruthy();
   });
 });

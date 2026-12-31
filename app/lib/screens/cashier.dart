@@ -458,16 +458,34 @@ class _CashierScreenState extends State<CashierScreen> {
     if (now != null && now != before && mounted) toast(context, now, error: true);
   }
 
+  /// الأصناف اللي الشاشة شافتها: بتحتاجها شرائح سعر الكمية لما الكمية تتغيّر.
+  final Map<int, Map<String, dynamic>> _seen = {};
+
+  /// سعر شريحة الكمية: أعلى شريحة الكمية وصلت لها. من غير شرائح = السعر اللي على الصنف.
+  int? _tierPrice(Map<String, dynamic>? it, int qty) {
+    final tiers = (it?['priceTiers'] as List?) ?? const [];
+    int? best;
+    var bestMin = -1;
+    for (final t in tiers) {
+      final m = (t['minQty'] as num?)?.toInt() ?? 0, p = (t['pricePiasters'] as num?)?.toInt();
+      if (p == null || p <= 0) continue;
+      if (qty >= m && m > bestMin) { bestMin = m; best = p; }
+    }
+    return best;
+  }
+
   /// كل تغيير كمية في الشاشة بيعدي من هنا، فالتحذير بيطلع مع نفس الضغطة مش بعدها.
   void _setQty(CartLine l, int q) {
     final before = _stockProblem();
-    setState(() => cart.setQty(l.itemId, q, unitId: l.unitId));
+    final tier = l.priceList == 'RETAIL' && l.unitId == null ? _tierPrice(_seen[l.itemId], q) : null;
+    setState(() => cart.setQty(l.itemId, q, unitId: l.unitId, price: tier ?? _seen[l.itemId]?['pricePiasters'] as int?));
     _stockCheck(before);
   }
 
   Future<void> _addItem(Map<String, dynamic> i) async {
     final stockBefore = _stockProblem();
     _rememberStock(i);
+    if (i['id'] is int) _seen[i['id'] as int] = i;
     final isW = i['unitType'] == 'WEIGHT';
     final viaScale = i['viaScale'] == true; // the weight came off a scale label, not off a code on the product
     var qty = 1;
@@ -487,7 +505,11 @@ class _CashierScreenState extends State<CashierScreen> {
     }
     final wPrice = (i['wholesalePricePiasters'] as int?) ?? 0;
     final useWholesale = wholesale && wPrice > 0;
-    final listPrice = useWholesale ? wPrice : (i['pricePiasters'] as int);
+    // سعر شريحة الكمية بيدخل بدل سعر الرف، والشاشة بتعرض نفس اللي السيرفر هيحاسب بيه.
+    // المهم الكمية بعد الإضافة: مسحة تانية بتزيد الكمية، فممكن تدخل شريحة جديدة.
+    final already = cart.lines.where((l) => l.itemId == i['id'] && l.unitId == null).fold<int>(0, (a, l) => a + l.qty);
+    final tierPrice = useWholesale ? null : _tierPrice(i, already + qty);
+    final listPrice = useWholesale ? wPrice : (tierPrice ?? (i['pricePiasters'] as int));
     final listName = useWholesale ? 'WHOLESALE' : 'RETAIL';
     final baseCost = i['costPiasters'] as int?;
     if (baseCost != null) _costs['${i['id']}'] = baseCost;

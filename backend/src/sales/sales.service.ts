@@ -80,6 +80,19 @@ export class SalesService {
       const ids = [...new Set(input.lines.map(l => l.itemId))].sort((a, b) => a - b); // fixed order: no deadlocks
       const items = await tx.item.findMany({ where: { id: { in: ids }, active: true } });
       const byId = new Map(items.map(i => [i.id, i]));
+      // قوايم سعر الكمية (اختيارية): مفيش صفوف = السعر العادي زي ما هو
+      const tierRows = await tx.itemPriceTier.findMany({ where: { itemId: { in: [...byId.keys()] } }, orderBy: { minQty: 'asc' } });
+      const tiersByItem = new Map<number, { minQty: number; pricePiasters: number }[]>();
+      // سعر القايمة لسطر معيّن: شريحة الكمية لو موجودة، وإلا السعر العادي
+      const tierPrice = (itemId: number, qty: number): number | null => {
+        const fit = (tiersByItem.get(itemId) ?? []).filter(t => qty >= t.minQty).pop();
+        return fit ? fit.pricePiasters : null;
+      };
+      for (const t of tierRows) {
+        const list = tiersByItem.get(t.itemId) ?? [];
+        list.push({ minQty: t.minQty, pricePiasters: t.pricePiasters });
+        tiersByItem.set(t.itemId, list);
+      }
       const unitIds = input.lines.map(l => l.unitId).filter((x): x is number => typeof x === 'number');
       const unitRows = unitIds.length ? await tx.itemUnit.findMany({ where: { id: { in: unitIds } } }) : [];
       const unitOf = (l: { itemId: number; unitId?: number }) => {
@@ -100,8 +113,11 @@ export class SalesService {
       // An instalment line is exempt too: its price is not a list price the screen showed, it is computed below.
       const changed = input.lines.flatMap(l => {
         const it = byId.get(l.itemId);
-        const cur = unitOf(l)?.pricePiasters ?? it?.pricePiasters;
-        return it && l.overridePricePiasters === undefined && l.priceList !== 'INSTALMENT' && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
+        const base = unitOf(l)?.pricePiasters ?? it?.pricePiasters;
+        // سطر ليه شريحة كمية: الفرق بين سعر الشاشة والشريحة مش «سعر اتغير»، فمش بنوقف البيع عليه
+        const tier = unitOf(l) || l.priceList === 'WHOLESALE' || l.priceList === 'INSTALMENT' ? null : tierPrice(l.itemId, l.qty);
+        const cur = tier ?? base;
+        return it && l.overridePricePiasters === undefined && l.priceList !== 'INSTALMENT' && tier == null && l.unitPricePiasters !== undefined && l.unitPricePiasters !== cur
           ? [{ itemId: it.id, name: it.name, oldPrice: l.unitPricePiasters, newPrice: cur as number }] : [];
       });
       if (changed.length) {
@@ -142,7 +158,12 @@ export class SalesService {
         const priceList = l.priceList === 'WHOLESALE' ? 'WHOLESALE' : l.priceList === 'INSTALMENT' ? 'INSTALMENT' : 'RETAIL';
         // a wholesale line uses the item's wholesale price when it has one, otherwise the retail price
         const retailPrice = u?.pricePiasters ?? it!.pricePiasters;
-        const list = priceList === 'WHOLESALE' && !u && it!.wholesalePricePiasters > 0 ? it!.wholesalePricePiasters : retailPrice;
+        let list = priceList === 'WHOLESALE' && !u && it!.wholesalePricePiasters > 0 ? it!.wholesalePricePiasters : retailPrice;
+        // سعر بيتغيّر بالكمية: بياخد أعلى شريحة الكمية بتاعتها وصلت، وسطر الجملة والتقسيط مابيتغيّروش
+        if (priceList === 'RETAIL' && !u) {
+          const t = tierPrice(it!.id, l.qty);
+          if (t != null) list = t;
+        }
         let price = list, overridden = false;
         if (priceList === 'INSTALMENT') {
           // سعر التقسيط = سعر البيع (الكاش) × (1 + نسبة الشهر × الشهور)، لأقرب قرش
@@ -324,6 +345,8 @@ export class SalesService {
     const reason = (input.reason ?? '').trim() || 'أخرى';
     if (reason.length > 100) fail('سبب المرتجع طويل.', 'اكتب سبب أقصر من 100 حرف.');
     const method = input.method ?? 'SAME';
+    // موافقة على الرد بطريقة أكتر من اللي اتدفع بيها: بتتسجل في سجل العمليات
+    let refundApprovedById: number | undefined, refundOverPiasters = 0;
     if (!['SAME', 'CASH', 'CARD'].includes(method)) fail('طريقة رد المبلغ غير صحيحة.', 'اختار نقدي أو كارت أو زي طريقة الدفع.');
     // the cash refund leaves the drawer of the shift that is open now, so it is counted on that shift
     const shift = await this.db.shift.findFirst({ where: { userId, closedAt: null } });
@@ -397,27 +420,23 @@ export class SalesService {
           instapay: Math.max(0, s!.instapayPiasters - s!.returns.reduce((a, r) => a + r.refundInstapayPiasters, 0)),
         };
         let cash = 0, card = 0, wallet = 0, instapay = 0;
+        // الرد بطريقة معيّنة مابيزيدش عن اللي اتدفع بيها فعلًا (وإلا الدرج بيطلع ناقص)،
+        // والمدير أو المالك يقدر يوافق على استثناء ويتسجل في سجل العمليات.
+        const m2 = (v: number) => (v / 100).toFixed(2);
+        const paidMix = `الفاتورة اتدفعت نقدي ${m2(keptCash)} وكارت ${m2(s!.cardPiasters)} ومحفظة ${m2(s!.walletPiasters)} وإنستاباي ${m2(s!.instapayPiasters)}`;
+        const allowMore = async (want: number, have: number, how: string) => {
+          if (want <= have) return;
+          const what = `${paidMix}، والمطلوب رده ${m2(moneyBack)} ${how} — يعني ${m2(want - have)} أكتر من اللي اتدفع بيه.`;
+          const fix = 'اختار «زي طريقة الدفع»، أو قلّل مبلغ المرتجع، أو خلي المدير أو المالك يوافق على الاستثناء.';
+          if (!input.approver?.username) throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'NEEDS_APPROVAL' }, 403);
+          refundApprovedById = await this.auth.verifyApprover(input.approver.username, input.approver.password ?? '');
+          refundOverPiasters = want - have;
+        };
         if (method === 'CASH') {
-          // الرد النقدي مابيزيدش عن النقدي اللي دخل الدرج فعلًا. لو الكاشير عايز يرد كاش على فاتورة
-          // اتدفعت كارت أو محفظة، الدرج هيطلع عجز والفلوس راجعة على الكارت: مرفوض إلا بموافقة مدير.
-          if (moneyBack > rem.cash) {
-            const m = (v: number) => (v / 100).toFixed(2);
-            const what = `الرد النقدي المطلوب ${m(moneyBack)}، واللي اتدفع نقدي في الفاتورة ${m(rem.cash)} بس ` +
-              `(الباقي اتدفع كارت ${m(s!.cardPiasters)} ومحفظة ${m(s!.walletPiasters)} وإنستاباي ${m(s!.instapayPiasters)}).`;
-            const fix = 'اختار «زي طريقة الدفع» عشان المبلغ يرجع على الطريقة اللي اتدفع بيها، أو «كارت»، ' +
-              'أو اطلب من المدير أو صاحب المحل يكتب اسمه وكلمة مروره للموافقة.';
-            if (!input.approver?.username) {
-              throw new HttpException({ message: `${what} ${fix}`, what, fix, code: 'NEEDS_APPROVAL' }, 403);
-            }
-            const overrideId = await this.auth.verifyApprover(input.approver.username, input.approver.password ?? '');
-            await audit(tx, { userId, action: 'cash_refund_override', ref: String(s!.number),
-              detail: `رد نقدي ${m(moneyBack)} على فاتورة اتدفع نقدي ${m(rem.cash)} بس — وافق عليه المستخدم ${overrideId}`,
-              amountPiasters: moneyBack });
-          }
+          await allowMore(moneyBack, rem.cash, 'نقدي');
           cash = moneyBack;
         } else if (method === 'CARD') {
-          if (moneyBack > rem.card) fail(`اللي اتدفع كارت في الفاتورة مش كفاية (${(rem.card / 100).toFixed(2)}).`,
-            'اختار نقدي أو «زي طريقة الدفع».');
+          await allowMore(moneyBack, rem.card, 'على الكارت');
           card = moneyBack;
         } else if (moneyBack > 0) {
           // زي طريقة الدفع: المبلغ بيتوزّع على الطرق اللي اتدفعت بنسب اللي فضل منها، والباقي بيقرّب لأكبر طريقة
@@ -448,6 +467,9 @@ export class SalesService {
         const allBack = s!.lines.every(l => (doneQty.get(l.id) ?? 0) + (rows.find(r => r.line.id === l.id)?.qty ?? 0) === l.qty);
         await tx.sale.update({ where: { id: s!.id }, data: { status: allBack ? 'RETURNED' : 'PARTIALLY_RETURNED', returnedAt: new Date() } });
         await audit(tx, { userId, action: 'return', ref: String(number), detail: `مرتجع رقم ${doc.number}: ${reason}`, amountPiasters: total });
+        if (refundApprovedById) await audit(tx, { userId, action: 'refund_method_override', ref: String(number),
+          detail: `رد ${(total / 100).toFixed(2)} بطريقة أكتر من اللي اتدفع بيها بـ ${(refundOverPiasters / 100).toFixed(2)} — وافق عليه المستخدم ${refundApprovedById}`,
+          amountPiasters: total });
         return this.returnResult(doc, number, rows.map(r => ({ saleLineId: r.line.id, itemId: r.line.itemId, name: r.line.item.name + (r.line.unitName ? ` (${r.line.unitName})` : ''), qty: r.qty, amountPiasters: r.amount, isWeight: r.line.item.unitType === 'WEIGHT' })), allBack ? 'RETURNED' : 'PARTIALLY_RETURNED');
       });
       // the office hears about the return at once, not on the queue's next turn

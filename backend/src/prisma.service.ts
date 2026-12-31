@@ -10,7 +10,7 @@ const SCOPED = new Set([
   // الخزنة والبنك والتحويلات: من غير السطر ده شاشة الخزنة بتوريه حسابات كل الأنشطة
   'moneyAccount', 'accountMove', 'accountTransfer',
   // التقسيط والجرد واسم/لوجو القسم: نفس الحكاية، الكاشير في نشاط كان بيشوف خطط وجرد نشاط تاني
-  'installmentPlan', 'installment', 'stocktake', 'stocktakeLine', 'activityBrand',
+  'installmentPlan', 'installment', 'stocktake', 'stocktakeLine', 'activityBrand', 'itemPriceTier',
 ]);
 
 const READS = new Set(['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy']);

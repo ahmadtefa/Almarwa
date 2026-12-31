@@ -35,7 +35,7 @@ export class ItemsController {
     const nameIds = q && searchKey(q) ? await idsByNameKey(this.db, 'Item', q) : [];
     const where: any = { active: true, ...(categoryId ? { categoryId: Number(categoryId) } : {}), ...(shelf ? { shelf } : {}), ...(q ? { OR: [
       { id: { in: nameIds } }, { barcode: q }, ...(digitsLatin(q) !== q ? [{ barcode: digitsLatin(q) }] : [])] } : {}) };
-    const rows = await this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS }, where, orderBy: { name: 'asc' }, take, skip });
+    const rows = await this.db.item.findMany({ include: { category: true, image: IMG, units: UNITS, priceTiers: { orderBy: { minQty: 'asc' } } }, where, orderBy: { name: 'asc' }, take, skip });
     return rows.map(withV); // a full page means there may be more: the screen asks for the next offset
   }
 
@@ -327,6 +327,29 @@ export class ItemsController {
     }
     fail('مقدرناش نجهّز باركود للملصق.', 'جرّب تطبع الملصق تاني، أو اكتب باركود للصنف بإيدك من كارت الصنف.');
   }
+  /**
+   * قوايم سعر الكمية: من ١٢ قطعة بسعر، ومن ٢٤ بسعر أقل. بترسل القايمة كاملة وبتستبدل القديمة،
+   * وقايمة فاضية = رجوع للسعر العادي. مفيش شرائح = البيع زي ما هو بالظبط.
+   */
+  @Need('items_edit') @Put(':id/tiers') async setTiers(@Param('id', ParseIntPipe) id: number, @Body() b: { tiers?: { minQty?: number; pricePiasters?: number }[] }) {
+    const item = await this.db.item.findUnique({ where: { id } });
+    if (!item) fail('الصنف ده مش موجود.', 'حدّث القايمة.', 404);
+    const rows = Array.isArray(b.tiers) ? b.tiers : [];
+    if (rows.length > 10) fail('أقصى عدد شرائح سعر للصنف ١٠.', 'قلّل الشرائح، أو استخدم سعر الجملة.');
+    const clean = rows.map(t => ({ minQty: Number(t.minQty), pricePiasters: Number(t.pricePiasters) }));
+    for (const t of clean) {
+      if (!Number.isInteger(t.minQty) || t.minQty < 2) fail('أقل كمية في الشريحة لازم تكون ٢ أو أكتر.', 'الكمية ١ سعرها هو سعر الصنف العادي.');
+      if (!Number.isInteger(t.pricePiasters) || t.pricePiasters < 0) fail('سعر الشريحة غير صحيح.', 'اكتب السعر بالأرقام (مثال: 9.50).');
+    }
+    if (new Set(clean.map(t => t.minQty)).size !== clean.length) fail('في شريحتين بنفس أقل كمية.', 'خلي كل شريحة كمية مختلفة.');
+    clean.sort((a, b2) => a.minQty - b2.minQty);
+    await this.db.$transaction(async tx => {
+      await tx.itemPriceTier.deleteMany({ where: { itemId: id } });
+      if (clean.length) await tx.itemPriceTier.createMany({ data: clean.map(t => ({ activityId: act(), itemId: id, minQty: t.minQty, pricePiasters: t.pricePiasters })) });
+    });
+    return { itemId: id, tiers: clean };
+  }
+
   @Need('items_edit') @Put(':id') async update(@Param('id', ParseIntPipe) id: number, @Body() b: any, @Req() r: any) {
     await this.locked('priceEdit');
     this.check(b);

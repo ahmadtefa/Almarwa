@@ -16,7 +16,7 @@ class CartLine {
   final bool isWeight;
   final int itemId;
   final String name;
-  final int pricePiasters; // the list price
+  int pricePiasters; // the list price (a quantity tier can change it while the line is open)
   /// Price typed during the sale (price_edit permission). null = sells at the list price.
   int? overridePricePiasters;
   int get effectivePricePiasters => overridePricePiasters ?? pricePiasters;
@@ -106,16 +106,21 @@ class Cart {
     if (i >= 0) {
       lines[i].qty += qty;
       lines[i].viaScale = lines[i].viaScale || viaScale;
+      // كمية زادت وممكن تدخل شريحة سعر جديدة: السعر بيتحدّث، إلا لو الكاشير عدّله بإيده
+      if (price > 0 && lines[i].overridePricePiasters == null) lines[i].pricePiasters = price;
     } else {
       lines.add(CartLine(itemId: id, name: name, pricePiasters: price, qty: qty, isWeight: isWeight, unitId: unitId, unitName: unitName, code: code, priceList: priceList, blind: blind, viaScale: viaScale));
     }
   }
 
-  void setQty(int id, int qty, {int? unitId}) {
+  void setQty(int id, int qty, {int? unitId, int? price}) {
     if (qty <= 0) {
       lines.removeWhere((l) => l.itemId == id && l.unitId == unitId);
     } else {
-      lines.firstWhere((l) => l.itemId == id && l.unitId == unitId).qty = qty;
+      final l = lines.firstWhere((l) => l.itemId == id && l.unitId == unitId);
+      l.qty = qty;
+      // سعر شريحة الكمية بيتغيّر مع الكمية، إلا لو الكاشير عدّل السعر بإيده
+      if (price != null && price > 0 && l.overridePricePiasters == null) l.pricePiasters = price;
     }
   }
 
