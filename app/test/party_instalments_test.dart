@@ -14,16 +14,20 @@ void main() {
   http.Response js(Object o, [int code = 200]) =>
       http.Response(jsonEncode(o), code, headers: {'content-type': 'application/json; charset=utf-8'});
 
+  // تواريخ نسبية من النهارده: التست مايفضلش يفشل كل ما الشهر يتغيّر (كان بيحصل مع بداية يناير)
+  final today = DateTime.now();
+  String d(int days) { final x = DateTime(today.year, today.month, today.day).add(Duration(days: days)); return x.toIso8601String(); }
+  String day(int days) => d(days).substring(0, 10);
   final plan = {
     'id': 7, 'partyId': 1, 'name': 'مروة عبد الرحيم على قاسم',
-    'remainingPiasters': 108332, 'lateCount': 1, 'nextDueAt': '2026-12-01T00:00:00.000Z', 'nextPiasters': 27083,
+    'remainingPiasters': 108332, 'lateCount': 1, 'nextDueAt': d(-1), 'nextPiasters': 27083,
     'installments': [
-      {'id': 1, 'seq': 1, 'dueAt': '2026-09-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': '2026-09-02T10:00:00.000Z', 'late': false},
-      {'id': 2, 'seq': 2, 'dueAt': '2026-10-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': '2026-10-03T09:00:00.000Z', 'late': false},
-      {'id': 3, 'seq': 3, 'dueAt': '2026-11-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': '2026-11-01T12:00:00.000Z', 'late': false},
-      {'id': 4, 'seq': 4, 'dueAt': '2026-12-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': null, 'late': true},
-      {'id': 5, 'seq': 5, 'dueAt': '2027-01-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': null, 'late': false},
-      {'id': 6, 'seq': 6, 'dueAt': '2027-02-01T00:00:00.000Z', 'amountPiasters': 27083, 'paidAt': null, 'late': false},
+      {'id': 1, 'seq': 1, 'dueAt': d(-120), 'amountPiasters': 27083, 'paidAt': d(-119), 'late': false},
+      {'id': 2, 'seq': 2, 'dueAt': d(-90), 'amountPiasters': 27083, 'paidAt': d(-88), 'late': false},
+      {'id': 3, 'seq': 3, 'dueAt': d(-60), 'amountPiasters': 27083, 'paidAt': d(-60), 'late': false},
+      {'id': 4, 'seq': 4, 'dueAt': d(-1), 'amountPiasters': 27083, 'paidAt': null, 'late': true},
+      {'id': 5, 'seq': 5, 'dueAt': d(1), 'amountPiasters': 27083, 'paidAt': null, 'late': false},
+      {'id': 6, 'seq': 6, 'dueAt': d(31), 'amountPiasters': 27083, 'paidAt': null, 'late': false},
     ],
   };
 
@@ -59,7 +63,7 @@ void main() {
     // الملخص
     expect(find.byKey(const Key('instMonthly')), findsOneWidget);
     expect(t.widget<Text>(find.byKey(const Key('instMonthly'))).data, contains('270.83'));
-    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains('2026-11-01'));
+    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains(day(-60)));
     expect(t.widget<Text>(find.byKey(const Key('instRemainingMonths'))).data, contains('3'));
     expect(t.widget<Text>(find.byKey(const Key('instRemainingMoney'))).data, contains('812.49'));
     // الحساب كله 1,083.32 ≠ خطة التقسيط 812.49 → بيظهر سطر يوضّح الفرق
@@ -73,7 +77,7 @@ void main() {
     expect(find.text('متأخر'), findsWidgets);
     expect(find.text('مستحق'), findsNWidgets(2));
     // تاريخ السداد بيظهر لللي اتدفع، و«—» لللي لسه
-    expect(find.text('2026-09-02'), findsOneWidget);
+    expect(find.text(day(-119)), findsOneWidget);
     expect(find.text('—'), findsNWidgets(3));
   });
 }

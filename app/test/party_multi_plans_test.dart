@@ -15,7 +15,11 @@ void main() {
   http.Response js(Object o) =>
       http.Response(jsonEncode(o), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 
-  // ٣ خطط بأقساط متداخلة الشهور (٩/٢٠٢٦ → ٣/٢٠٢٧)، والنهارده ١٩/١٢/٢٠٢٦
+  // ٣ خطط بأقساط متداخلة الشهور. الشهور محسوبة من «النهارده» مش من تاريخ ثابت،
+  // وإلا التست يفشل كل ما الشهر يتغيّر (حصل مع بداية يناير ٢٠٢٧).
+  final now = DateTime.now();
+  DateTime mo(int offset, int day) => DateTime.utc(now.year, now.month + offset, day);
+  String moDay(int offset, int day) { final x = mo(offset, day); return '${x.year.toString().padLeft(4, '0')}-${x.month.toString().padLeft(2, '0')}-${x.day.toString().padLeft(2, '0')}'; }
   // الفواتير اللي الشاشة هتقراها برقمها — تست بيغيّرها عشان يورّي فاتورة مش متطابقة
   final salesMock = <int, Map>{};
 
@@ -25,8 +29,8 @@ void main() {
     'installments': [
       for (var i = 1; i <= 6; i++)
         {'id': i, 'seq': i, 'amountPiasters': 27083,
-         'dueAt': DateTime.utc(2026, 8 + i, 1).toIso8601String(),
-         'paidAt': i <= 3 ? DateTime.utc(2026, 8 + i, 2).toIso8601String() : null,
+         'dueAt': mo(i - 4, 1).toIso8601String(),
+         'paidAt': i <= 3 ? mo(i - 4, 2).toIso8601String() : null,
          'late': i == 4},
     ],
   };
@@ -36,8 +40,8 @@ void main() {
     'installments': [
       for (var i = 1; i <= 4; i++)
         {'id': 20 + i, 'seq': i, 'amountPiasters': 50000,
-         'dueAt': DateTime.utc(2026, 9 + i, 15).toIso8601String(),
-         'paidAt': i <= 2 ? DateTime.utc(2026, 9 + i, 15).toIso8601String() : null,
+         'dueAt': mo(i - 3, 15).toIso8601String(),
+         'paidAt': i <= 2 ? mo(i - 3, 15).toIso8601String() : null,
          'late': i == 3},
     ],
   };
@@ -47,7 +51,7 @@ void main() {
     'installments': [
       for (var i = 1; i <= 3; i++)
         {'id': 40 + i, 'seq': i, 'amountPiasters': 30000,
-         'dueAt': DateTime.utc(2026, 12 + i, 20).toIso8601String(), 'paidAt': null, 'late': false},
+         'dueAt': mo(i, 20).toIso8601String(), 'paidAt': null, 'late': false},
     ],
   };
 
@@ -138,7 +142,7 @@ void main() {
     expect(total(), contains('كل الخطط'));
     expect(late(), contains('2'));
     expect(unpaidCount(), contains('8'));
-    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains('2026-11-15'));
+    expect(t.widget<Text>(find.byKey(const Key('instLastPaid'))).data, contains(moDay(-1, 15)));
     final before = [total(), late(), unpaidCount()];
 
     // تاب فاتورة ٢٧: أقساطها بس، والإجمالي زي ما هو
