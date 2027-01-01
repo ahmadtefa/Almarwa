@@ -5,6 +5,7 @@ import '../party_pick.dart';
 import '../money.dart';
 import '../print_actions.dart';
 import '../receipts.dart';
+import '../whatsapp_receipt.dart';
 import 'parties.dart';
 import 'ui.dart';
 import 'table.dart';
@@ -146,6 +147,10 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
       ])),
       actions: [
         OutlinedButton(key: const Key('invoiceReprint'), onPressed: () => _reprint(ctx, number), child: const Text('طباعة')),
+        // نفس الإيصال اللي بيتطبع، بس ملف PDF + محادثة واتساب العميل
+        OutlinedButton.icon(key: const Key('invoiceWhatsapp'), icon: const Icon(Icons.chat, color: Colors.green),
+          onPressed: () => sendReceiptOnWhatsApp(ctx, sale: s as Map<String, dynamic>, shop: shop,
+            phone: (s['party'] as Map?)?['phone'] as String?), label: const Text('واتساب')),
         // كشف الحساب من الفاتورة نفسها: زرار بيظهر بس لما الفاتورة على عميل (فاتورة نقدية بلا اسم مالهاش كشف)
         if (s['partyId'] != null)
           OutlinedButton(key: const Key('invoiceStatement'), onPressed: () { Navigator.pop(ctx); _statementFor((s['partyId'] as num).toInt()); }, child: const Text('كشف حساب العميل')),

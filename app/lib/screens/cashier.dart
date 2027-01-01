@@ -17,6 +17,7 @@ import '../money.dart';
 import '../print_actions.dart';
 import '../printing_pdf.dart';
 import '../receipts.dart';
+import '../whatsapp_receipt.dart';
 import 'returns.dart';
 import '../pending.dart';
 import '../party_pick.dart';
@@ -937,6 +938,13 @@ class _CashierScreenState extends State<CashierScreen> {
           Text(fmtMoney(sale['changePiasters']), key: const Key('change'), style: TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Brand.money)),
         ]),
         actions: [
+          TextButton.icon(
+            key: const Key('waReceipt'),
+            icon: const Icon(Icons.chat, color: Colors.green),
+            onPressed: () => sendReceiptOnWhatsApp(context, sale: sale as Map<String, dynamic>, shop: shopInfo,
+              phone: (sale['party'] as Map?)?['phone'] as String?),
+            label: const Text('واتساب'),
+          ),
           TextButton(
             key: const Key('printReceipt'),
             onPressed: () => _printSale(sale, cart, reprint: false),
